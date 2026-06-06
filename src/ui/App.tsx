@@ -1139,7 +1139,18 @@ function GalleryRoom({
   }
 
   const theme = room.theme;
-  const heldStyle = heldArt ? ARTIFACT_BY_ID[heldArt].style : null;
+  // heldArt may be an owned-art id, or "loan:<loanId>" — resolve
+  // either to the underlying work's style for the drop-target hint
+  let heldStyle: string | null = null;
+  if (heldArt) {
+    if (heldArt.startsWith('loan:')) {
+      const loanId = heldArt.slice(5);
+      const loan = E.activeMuseum(state).loans.find(l => l.id === loanId);
+      if (loan) heldStyle = ARTIFACT_BY_ID[loan.artifactId].style;
+    } else {
+      heldStyle = ARTIFACT_BY_ID[heldArt]?.style ?? null;
+    }
+  }
   const droppable = !!theme && heldStyle === theme && !E.roomIsFull(room);
 
   if (!theme) {
