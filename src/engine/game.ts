@@ -7,12 +7,15 @@ import type {
 import { ARTIFACTS } from '../data/artifacts';
 import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING } from '../data/decor';
+import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { RARITY_BANDS, rarityIndex, placementKind, STYLES } from '../data/styles';
 import {
   HOUSES, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
   LEVEL_UNLOCKS, UNLOCK, RIVALS,
 } from '../data/world';
-import { S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, clearSave } from './store';
+import {
+  S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave,
+} from './store';
 import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
   playerRank, nice,
@@ -43,9 +46,8 @@ function freshRooms(buildingId: string): Record<string, RoomState> {
 const emptyDay = (day: number): LedgerDay =>
   ({ day, visitors: 0, tickets: 0, donations: 0, shop: 0, loans: 0, rent: 0, other: 0 });
 
-export function newGame(name: string) {
-  clearSave();
-  const s: GameState = {
+function blankState(name: string): GameState {
+  return {
     version: 1,
     museumName: name.trim() || 'My Museum',
     started: false,
@@ -74,14 +76,117 @@ export function newGame(name: string) {
     goalsDone: [],
     counters: {},
   };
-  setState(s);
-  rollMarket(true);
+}
+
+/** start a new museum. The old save is only replaced once the starters are chosen. */
+export function newGame(name: string) {
+  setState(blankState(name));
+}
+
+/* ============================================================
+   LOADING A SAVE — tolerate old, partial or damaged data
+   ============================================================ */
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? v as T[] : []);
+
+/** 'ok' with a usable state, 'none' when nothing is saved, 'bad' when a save exists but cannot be read */
+export function loadGame(): { status: 'ok' | 'none' | 'bad'; state?: GameState } {
+  const raw = readSave();
+  if (raw === null) return { status: 'none' };
+  try {
+    const parsed = JSON.parse(raw) as Partial<GameState> | null;
+    if (!parsed || typeof parsed !== 'object' || num(parsed.version, 0) < 1 || num(parsed.version, 0) > 1) {
+      return { status: 'bad' };
+    }
+    return { status: 'ok', state: sanitize(parsed) };
+  } catch {
+    return { status: 'bad' };
+  }
+}
+
+function sanitize(p: Partial<GameState>): GameState {
+  const s: GameState = { ...blankState(typeof p.museumName === 'string' ? p.museumName : ''), ...p } as GameState;
+  s.version = 1;
+  s.speed = 0;                                   // always resume paused
+  s.started = !!p.started;
+  s.money = num(p.money, START_MONEY);
+  s.day = Math.max(1, Math.floor(num(p.day, 1)));
+  s.clock = Math.min(0.999, Math.max(0, num(p.clock, 0)));
+  s.ticket = Math.max(0, Math.round(num(p.ticket, 3)));
+  s.autoTicket = p.autoTicket !== false;
+  s.buzz = Math.min(100, Math.max(0, num(p.buzz, 30)));
+  s.marketingDays = Math.max(0, num(p.marketingDays, 0));
+  s.rentStrikes = Math.max(0, num(p.rentStrikes, 0));
+  s.level = Math.min(10, Math.max(1, num(p.level, 1)));
+  s.lifetimeVisitors = Math.max(0, num(p.lifetimeVisitors, 0));
+  s.bestRank = num(p.bestRank, RIVALS.length + 1);
+  s.lastEventDay = num(p.lastEventDay, 0);
+  s.gameOver = !!p.gameOver;
+  s.counters = p.counters && typeof p.counters === 'object' ? p.counters : {};
+  s.goalsDone = arr<string>(p.goalsDone).filter(g => typeof g === 'string');
+  s.news = arr<GameState['news'][number]>(p.news).filter(n => n && typeof n.text === 'string').slice(-40);
+  s.ledger = arr<LedgerDay>(p.ledger).filter(d => d && Number.isFinite(d.day)).slice(-60);
+  s.today = { ...emptyDay(s.day), ...(p.today && typeof p.today === 'object' ? p.today : {}) };
+
+  // building and rooms
+  if (!BUILDING_BY_ID[s.buildingId]) s.buildingId = 'shop';
+  const fresh = freshRooms(s.buildingId);
+  const savedRooms = (p.rooms && typeof p.rooms === 'object' ? p.rooms : {}) as Record<string, Partial<RoomState>>;
+  for (const id of Object.keys(fresh)) {
+    const r = savedRooms[id];
+    if (!r) continue;
+    fresh[id] = {
+      id,
+      rented: fresh[id].rented || !!r.rented,
+      theme: r.theme && STYLES[r.theme] ? r.theme : null,
+      floor: r.floor && FLOOR_BY_ID[r.floor] ? r.floor : 'concrete',
+      wall: r.wall && WALL_BY_ID[r.wall] ? r.wall : 'plaster',
+      lighting: Math.min(LIGHTING.length - 1, Math.max(0, Math.floor(num(r.lighting, 0)))),
+    };
+  }
+  s.rooms = fresh;
+
+  // things in the building: drop unknown ids, clear placements that no longer fit
+  const floorUsed = new Set<string>(), wallUsed = new Set<string>();
+  const fits = (pl: Placement | null | undefined, kind: 'floor' | 'wall'): pl is Placement => {
+    if (!pl || pl.kind !== kind || !s.rooms[pl.roomId]?.rented) return false;
+    const geo = roomGeo(pl.roomId);
+    if (kind === 'floor') {
+      const k = pl.roomId + '|' + tkey(pl.x, pl.z);
+      if (!geo.tileSet.has(tkey(pl.x, pl.z)) || geo.doorFront.has(tkey(pl.x, pl.z)) || floorUsed.has(k)) return false;
+      floorUsed.add(k);
+      return true;
+    }
+    const k = pl.roomId + '|' + wkey(pl.x, pl.z, pl.side ?? 'N');
+    if (!geo.walls.some(w => w.x === pl.x && w.z === pl.z && w.side === pl.side && !w.door) || wallUsed.has(k)) return false;
+    wallUsed.add(k);
+    return true;
+  };
+  const seen = new Set<string>();
+  s.pieces = arr<OwnedPiece>(p.pieces).filter(x => {
+    if (!x || !ARTIFACT_BY_ID[x.artId] || seen.has(x.artId)) return false;
+    seen.add(x.artId);
+    return true;
+  }).map(x => ({ ...x, placement: fits(x.placement, placementKind(art(x.artId))) ? x.placement : null }));
+  s.decor = arr<GameState['decor'][number]>(p.decor)
+    .filter(d => d && DECOR_BY_ID[d.decorId] && fits(d.placement, DECOR_BY_ID[d.decorId].kind));
+  s.nextUid = Math.max(num(p.nextUid, 2), ...s.decor.map(d => d.uid + 1), 2);
+
+  // market
+  s.sales = arr<GameState['sales'][number]>(p.sales).filter(x => x && HOUSES.some(h => h.id === x.houseId))
+    .map(x => ({ ...x, lots: arr<string>(x.lots).filter(id => ARTIFACT_BY_ID[id] && !seen.has(id)) }))
+    .filter(x => x.lots.length > 0);
+  s.donations = arr<GameState['donations'][number]>(p.donations).filter(x => x && ARTIFACT_BY_ID[x.artId] && !seen.has(x.artId));
+  s.loanRequests = arr<GameState['loanRequests'][number]>(p.loanRequests).filter(x => x && seen.has(x.artId));
+  s.expeditions = arr<GameState['expeditions'][number]>(p.expeditions).filter(x => x && SITE_BY_ID[x.siteId] && DIG_TIERS[x.tier]);
+  s.eventCard = p.eventCard && (!p.eventCard.artId || ARTIFACT_BY_ID[p.eventCard.artId]) ? p.eventCard : null;
+  return s;
 }
 
 /* --- starters, Pokémon style ---------------------------------- */
 export function starterChoices(round: number): Artifact[] {
   const s = S();
-  const owned = new Set(s.pieces.map(p => p.artId));
+  const owned = taken();
   const [lo, hi] = round === 0 ? [14, 19] : [10, 13];
   const types = round === 0 ? ['Painting', 'Sculpture', 'Object'] : ['Object', 'Painting', 'Manuscript'];
   const out: Artifact[] = [];
@@ -98,7 +203,12 @@ export function starterChoices(round: number): Artifact[] {
 export function takeStarter(artId: string, last: boolean) {
   const s = S();
   s.pieces.push({ artId, source: 'starter', acquiredDay: 1, placement: null });
-  if (last) { s.started = true; saveGame(); }
+  if (last) {
+    s.started = true;
+    rollMarket(true);
+    backupSave();                 // keep the previous museum's save, just in case
+    saveGame();
+  }
   bumpLayout();
 }
 
@@ -115,12 +225,13 @@ function taken(): Set<string> {
 }
 export function pickArt(weights: number[], opts: { style?: StyleId; noPaintings?: boolean } = {}): Artifact | null {
   const used = taken();
+  const top = weights.reduce((m, w, i) => (w > 0 ? i : m), 0);    // rarest band on offer
   const total = weights.reduce((a, b) => a + b, 0);
   let r = rnd() * total, band = 0;
   for (let i = 0; i < weights.length; i++) { if (r < weights[i]) { band = i; break; } r -= weights[i]; }
   for (let spread = 0; spread < RARITY_BANDS.length; spread++) {
     for (const b of spread === 0 ? [band] : [band - spread, band + spread]) {
-      if (b < 0 || b >= RARITY_BANDS.length) continue;
+      if (b < 0 || b > top) continue;
       const pool = ARTIFACTS.filter(a => rarityIndex(a) === b && !used.has(a.id)
         && (!opts.style || a.style === opts.style) && (!opts.noPaintings || a.type !== 'Painting'));
       if (pool.length) return pick(pool);
@@ -269,7 +380,8 @@ function rollMarket(first: boolean) {
       const a = pickArt(h.weights);
       if (a) lots.push(a.id);
     }
-    if (!first) toast('info', `${h.name} is holding a sale today.`);
+    if (!lots.length) { s.sales.pop(); continue; }
+    if (!first) news('info', `${h.name} is holding a sale today.`);
   }
   // donors
   s.donations = s.donations.filter(d => d.expiresDay >= s.day);
@@ -281,7 +393,7 @@ function rollMarket(first: boolean) {
     if (a) {
       const donor = pick(DONOR_NAMES);
       s.donations.push({ id: s.nextUid++, donor, mood: pick(DONOR_MOODS).id, artId: a.id, expiresDay: s.day + 3 });
-      toast('info', `${donor} is thinking of donating a piece.`);
+      news('info', `${donor} is thinking of donating a piece.`);
     }
   }
   // museums asking to borrow
@@ -295,7 +407,7 @@ function rollMarket(first: boolean) {
       const fee = nice(loanFee(art(p.artId), days) * 1.6);
       const museum = pick(MUSEUM_BORROWERS);
       s.loanRequests.push({ id: s.nextUid++, museum, artId: p.artId, days, fee, expiresDay: s.day + 2 });
-      toast('info', `${museum} wants to borrow ${art(p.artId).name}.`);
+      news('info', `${museum} wants to borrow ${art(p.artId).name}.`);
     }
   }
 }
@@ -368,12 +480,14 @@ export function spend(amount: number, bucket: 'other' | 'rent' = 'other'): boole
   if (s.money < amount) { toast('bad', 'Not enough money.'); return false; }
   s.money -= amount;
   if (bucket === 'rent') s.today.rent += amount; else s.today.other -= amount;
+  scheduleSave();
   return true;
 }
 export function earn(amount: number, bucket: 'other' | 'loans' = 'other') {
   const s = S();
   s.money += amount;
   s.today[bucket] += amount;
+  scheduleSave();
 }
 const bump = (k: string) => { const c = S().counters; c[k] = (c[k] ?? 0) + 1; };
 
@@ -383,7 +497,9 @@ export function sellPiece(artId: string) {
   if (!p || p.returnDay || !isHome(p, s.day)) return;
   const v = nice(artValue(art(artId)) * SELL_RATE);
   s.pieces.splice(s.pieces.indexOf(p), 1);
+  s.loanRequests = s.loanRequests.filter(r => r.artId !== artId);
   earn(v);
+  fx.sound?.('coin');
   toast('info', `Sold ${art(artId).name} for ${fmt(v)}.`);
   bumpLayout();
 }
@@ -504,6 +620,7 @@ export function buyDecor(decorId: string, pl: Placement): boolean {
   if (!slotFree(pl)) return false;
   if (!spend(def.cost)) return false;
   s.decor.push({ uid: s.nextUid++, decorId, placement: { ...pl, rot: pl.rot ?? 0 } });
+  bump('decorBought');
   bumpLayout();
   checkProgress();
   return true;
@@ -526,7 +643,11 @@ export function sellDecor(uid: number) {
   if (i < 0) return;
   const def = DECOR_BY_ID[s.decor[i].decorId];
   s.decor.splice(i, 1);
-  if (def) earn(Math.round(def.cost / 2));
+  if (def) {
+    earn(Math.round(def.cost / 2));
+    fx.sound?.('coin');
+    toast('info', `Sold the ${def.name} for ${fmt(Math.round(def.cost / 2))}.`);
+  }
   bumpLayout();
 }
 export function rotateDecor(uid: number) {
@@ -545,11 +666,15 @@ export function canRent(roomId: string): boolean {
   if (s.rooms[roomId]?.rented) return false;
   return room.doors.some(d => d.to === 'outside' || s.rooms[d.to]?.rented);
 }
+/** days left until the weekly rent falls due (1..7) */
+export const daysToRent = () => 7 - ((S().day - 1) % 7);
+/** what a new room costs today: only the rest of this week, the full rent comes on rent night */
+export const rentNow = (roomId: string) => nice(roomInfo(roomId).room.rent * daysToRent() / 7);
 export function rentRoom(roomId: string): boolean {
   const s = S();
   const { room } = roomInfo(roomId);
   if (!canRent(roomId)) { toast('bad', 'Rent a room next to it first.'); return false; }
-  if (!spend(room.rent, 'rent')) return false;
+  if (!spend(rentNow(roomId), 'rent')) return false;
   s.rooms[roomId].rented = true;
   toast('good', `You now rent the ${room.name}.`);
   bumpLayout();
@@ -690,6 +815,7 @@ export function loanOut(artId: string, days: number, fee?: number, to?: string):
   const a = art(artId);
   const f = fee ?? loanFee(a, days);
   p.placement = null;
+  s.loanRequests = s.loanRequests.filter(r => r.artId !== artId);
   p.awayUntil = s.day + days;
   p.awayTo = to ?? pick(MUSEUM_BORROWERS);
   earn(f, 'loans');
@@ -703,7 +829,8 @@ export function acceptLoanRequest(id: number) {
   const s = S();
   const r = s.loanRequests.find(x => x.id === id);
   if (!r) return;
-  if (loanOut(r.artId, r.days, r.fee, r.museum)) declineLoanRequest(id);
+  if (!loanOut(r.artId, r.days, r.fee, r.museum)) toast('info', 'That piece is no longer available to lend.');
+  declineLoanRequest(id);
 }
 export function declineLoanRequest(id: number) {
   const s = S();
@@ -715,7 +842,9 @@ export function declineLoanRequest(id: number) {
    AUCTIONS / DONORS / EXPEDITIONS — bookkeeping around the minigames
    ============================================================ */
 export function winLot(artId: string, price: number): boolean {
+  if (owned(artId)) return false;
   if (!spend(price)) return false;
+  for (const sale of S().sales) sale.lots = sale.lots.filter(id => id !== artId);
   bump('auctionsWon');
   acquire(artId, 'auction');
   return true;
@@ -756,7 +885,8 @@ export function digRelic(expId: number): Artifact | null {
   const e = S().expeditions.find(x => x.id === expId);
   if (!e) return null;
   const site = SITE_BY_ID[e.siteId];
-  return pickArt(DIG_TIERS[e.tier].weights, { style: site.style, noPaintings: true });
+  const w = DIG_TIERS[e.tier].weights;
+  return pickArt(w, { style: site.style, noPaintings: true }) ?? pickArt(w, { noPaintings: true });
 }
 export function finishExpedition(expId: number, relicId: string | null, cash: number) {
   const s = S();

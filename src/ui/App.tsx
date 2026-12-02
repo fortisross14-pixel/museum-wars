@@ -3,12 +3,12 @@
    ============================================================ */
 import { useEffect, useRef, useState } from 'react';
 import {
-  S, hasState, ui, setUi, fx, dismissToast, loadSaved, setState, saveGame, toast,
+  S, hasState, ui, setUi, fx, dismissToast, setState, saveGame, toast,
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
   dismissEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, rotatePiece,
-  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress,
+  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress, loadGame, rentNow,
 } from '../engine/game';
 import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS } from '../engine/econ';
 import * as Game from '../engine/game';
@@ -54,14 +54,18 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     fx.sound = sfx;
-    window.addEventListener('pointerdown', unlockAudio);
-    const onHide = () => { if (hasState() && S().started) saveGame(); };
+    const UNLOCK_EVENTS = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+    for (const ev of UNLOCK_EVENTS) window.addEventListener(ev, unlockAudio);
+    const onHide = () => { if (document.visibilityState === 'hidden' && hasState()) saveGame(); };
+    const onLeave = () => { if (hasState()) saveGame(); };
     document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onLeave);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', unlockAudio);
+      for (const ev of UNLOCK_EVENTS) window.removeEventListener(ev, unlockAudio);
       document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onLeave);
       view.dispose(); setView(null);
     };
   }, []);
@@ -99,24 +103,30 @@ export default function App() {
 
 /* ------------------------------------------------------------ */
 function Title() {
-  const saved = loadSaved();
+  const [loaded] = useState(() => loadGame());
+  const saved = loaded.status === 'ok' && loaded.state?.started ? loaded.state : null;
   const [name, setName] = useState('');
+  const [sure, setSure] = useState(false);
   return (
     <div className="title-screen">
       <div className="title-card">
         <div className="title-logo">🏛</div>
         <h1>Museum Wars</h1>
         <p className="muted">Start with a tiny shop and two objects. End with a palace.</p>
-        {saved && saved.started && (
+        {saved && (
           <button className="btn big primary" onClick={() => setState(saved)}>
             Continue · {saved.museumName} · Day {saved.day}
           </button>
         )}
+        {loaded.status === 'bad' && <p className="note">A saved museum was found but could not be read.</p>}
         <input className="input" placeholder="Name your museum" maxLength={28} value={name}
           onChange={e => setName(e.target.value)} />
-        <button className={'btn big' + (saved?.started ? '' : ' primary')} onClick={() => newGame(name)}>
-          New museum
-        </button>
+        {saved && sure ? (
+          <button className="btn big danger" onClick={() => newGame(name)}>Replace {saved.museumName}?</button>
+        ) : (
+          <button className={'btn big' + (saved ? '' : ' primary')}
+            onClick={() => (saved ? setSure(true) : newGame(name))}>New museum</button>
+        )}
       </div>
     </div>
   );
@@ -179,8 +189,9 @@ function TopBar() {
         <div className={'tb-stat' + (s.money < 0 ? ' bad' : '')} title="Money"><i>💰</i><b>{fmt(s.money)}</b></div>
         <div className="tb-stat" title="Visitors today"><i>👥</i><b>{s.today.visitors.toLocaleString('en-US')}</b></div>
         <div className="tb-stat" title="Prestige"><i>⭐</i><b>{Math.round(st.prestige).toLocaleString('en-US')}</b></div>
-        <div className={'tb-stat tb-rent' + (rentWarn ? ' bad' : '')} title="Weekly rent">
+        <div className={'tb-stat tb-rent' + (rentWarn || s.rentStrikes > 0 ? ' bad' : '')} title="Weekly rent">
           <i>🏠</i><b>{fmt(st.rent)}</b><small>in {daysToRent}d</small>
+          {s.rentStrikes > 0 && <em className="strikes">⚠ {s.rentStrikes}/3</em>}
         </div>
       </div>
       <div className="tb-time">
@@ -447,10 +458,10 @@ function Modals() {
       <Modal onClose={close}>
         <h2>{room.name}</h2>
         <p className="big-num">{fmt(room.rent)}<small> / week</small></p>
-        <p className="muted">{roomGeo(m.roomId).tiles.length} floor tiles. First week is paid today.</p>
+        <p className="muted">{roomGeo(m.roomId).tiles.length} floor tiles. You pay {fmt(rentNow(m.roomId))} today for the rest of this week.</p>
         {!ok && <p className="note">Rent a room next to it first.</p>}
         <div className="row gap8 center">
-          <button className="btn big primary" disabled={!ok || s.money < room.rent}
+          <button className="btn big primary" disabled={!ok || s.money < rentNow(m.roomId)}
             onClick={() => { if (rentRoom(m.roomId)) setUi({ modal: null, focusRoom: m.roomId }); }}>
             Rent it
           </button>
@@ -466,7 +477,7 @@ function Modals() {
       <Modal onClose={close}>
         <h2>Move to {b.name}?</h2>
         <p className="big-num">{fmt(cost)}<small> to move in</small></p>
-        <p className="muted">Then {fmt(b.sections[0].rooms[0].rent)} a week for the first room. Your pieces go into storage; decorations are sold at half price.</p>
+        <p className="muted">Then {fmt(b.sections[0].rooms[0].rent)} a week for the first room. Your pieces go into storage, decorations are sold at half price, and floors, paint and themes stay behind.</p>
         <div className="row gap8 center">
           <button className="btn big primary" disabled={s.money < cost}
             onClick={() => {
@@ -490,7 +501,10 @@ function Modals() {
           <button className="btn big" onClick={() => { const n = autoPlace(ui.sectionId); checkProgress(); toast('info', n ? `Placed ${n} pieces.` : 'Nothing to place, or no room.'); close(); }}>
             Auto-place stored pieces
           </button>
-          <button className="btn big" onClick={() => { saveGame(); toast('good', 'Saved.'); close(); }}>Save now</button>
+          <button className="btn big" onClick={() => {
+            if (saveGame()) toast('good', 'Saved.'); else toast('bad', 'Could not save. Your browser storage may be full or blocked.');
+            close();
+          }}>Save now</button>
           <MuteButton />
           <ResetButton />
           <button className="btn big primary" onClick={close}>Back to the museum</button>

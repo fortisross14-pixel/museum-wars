@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { S, setUi, fx } from '../engine/store';
 import {
-  fmt, winLot, closeSale, spend, resolveDonation, digRelic, finishExpedition, digCashValue, stats,
+  fmt, winLot, closeSale, spend, resolveDonation, digRelic, finishExpedition, digCashValue, owned,
 } from '../engine/game';
 import { art, artValue } from '../engine/econ';
 import {
@@ -59,6 +59,8 @@ export function AuctionGame({ saleId }: { saleId: number }) {
   const [live, setLive] = useState(false);
   const [, force] = useState(0);
   const [bought, setBought] = useState<string[]>([]);
+  // fix the list of lots on entry: anything already owned is skipped, and wins do not shift it
+  const [lots] = useState<string[]>(() => (sale ? sale.lots.filter(id => !owned(id)) : []));
   const settled = useRef(false);
 
   useFrame(live && !!lot && !lot.over, dt => {
@@ -72,7 +74,7 @@ export function AuctionGame({ saleId }: { saleId: number }) {
     force(n => n + 1);
   });
 
-  if (!sale) return null;
+  if (!sale || !lots.length) return null;
   const house = HOUSE_BY_ID[sale.houseId];
   const leave = () => { closeSale(saleId); setUi({ modal: null, panel: bought.length ? 'collection' : null }); };
 
@@ -82,12 +84,12 @@ export function AuctionGame({ saleId }: { saleId: number }) {
         <div className="event-ico">🔨</div>
         <h2>{house.name}</h2>
         <p className="muted">{house.blurb}</p>
-        <div className="row gap8 center">{sale.lots.map(id => <ArtThumb key={id} art={art(id)} size={72} />)}</div>
+        <div className="row gap8 center">{lots.map(id => <ArtThumb key={id} art={art(id)} size={72} />)}</div>
         <p className="small muted">Bid against the room. Watch their faces: 😎 has money left, 😰 is near the limit.</p>
         <div className="row gap8 center">
           <button className="btn big primary" onClick={() => {
             if (house.fee && !spend(house.fee)) return;
-            setPaid(true); setLot(makeLot(sale.lots[0]));
+            setPaid(true); setLot(makeLot(lots[0]));
           }}>{house.fee ? `Take a paddle · ${fmt(house.fee)}` : 'Take a paddle'}</button>
           <button className="btn big" onClick={() => setUi({ modal: null })}>Leave</button>
         </div>
@@ -99,13 +101,13 @@ export function AuctionGame({ saleId }: { saleId: number }) {
   const youLead = lot.leader === -2;
   const jump = jumpAmount(lot);
   const next = () => {
-    if (index + 1 >= sale.lots.length) { leave(); return; }
+    if (index + 1 >= lots.length) { leave(); return; }
     settled.current = false;
-    setIndex(index + 1); setLot(makeLot(sale.lots[index + 1])); setLive(false);
+    setIndex(index + 1); setLot(makeLot(lots[index + 1])); setLive(false);
   };
   return (
     <Modal wide>
-      <div className="mg-top"><b>{house.name}</b><span>Lot {index + 1} of {sale.lots.length}</span><span>💰 {fmt(s.money)}</span></div>
+      <div className="mg-top"><b>{house.name}</b><span>Lot {index + 1} of {lots.length}</span><span>💰 {fmt(s.money)}</span></div>
       <PieceHeader a={a} note={`Estimate ${fmt(artValue(a))}`} />
       <div className="bidders">
         {lot.bidders.map((b, i) => (
@@ -127,8 +129,10 @@ export function AuctionGame({ saleId }: { saleId: number }) {
         </div>
       ) : lot.over ? (
         <div className="col gap8 center">
-          <div className={'verdict ' + (lot.won ? 'good' : 'warn')}>{lot.won ? `Yours for ${fmt(lot.bid)}!` : lot.line}</div>
-          <button className="btn big primary" onClick={next}>{index + 1 >= sale.lots.length ? 'Leave the saleroom' : 'Next lot'}</button>
+          <div className={'verdict ' + (bought.includes(lot.artId) ? 'good' : 'warn')}>
+            {bought.includes(lot.artId) ? `Yours for ${fmt(lot.bid)}!` : lot.won ? 'The sale fell through.' : lot.line}
+          </div>
+          <button className="btn big primary" onClick={next}>{index + 1 >= lots.length ? 'Leave the saleroom' : 'Next lot'}</button>
         </div>
       ) : (
         <div className="row gap8 center wrap">
@@ -153,7 +157,7 @@ export function AuctionGame({ saleId }: { saleId: number }) {
 export function CharmGame({ offerId }: { offerId: number }) {
   const s = S();
   const offer = s.donations.find(x => x.id === offerId);
-  const [rounds] = useState(() => offer ? makeCharm(offer.artId, stats().level) : []);
+  const [rounds] = useState(() => offer ? makeCharm(offer.artId, s.level) : []);
   const [round, setRound] = useState(-1);          // -1 intro, 0..2 playing, 3 done
   const [scores, setScores] = useState<number[]>([]);
   const [pos, setPos] = useState(0);
@@ -257,6 +261,7 @@ export function DigGame({ expId }: { expId: number }) {
   const [cash, setCash] = useState(0);
   const [, force] = useState(0);
   const [packed, setPacked] = useState(false);
+  const [lootBonus] = useState(() => (exp ? digCashValue(exp.tier) * 4 : 0));
   if (!exp || !board) return null;
   const site = SITE_BY_ID[exp.siteId];
   const tier = DIG_TIERS[exp.tier];
@@ -270,7 +275,7 @@ export function DigGame({ expId }: { expId: number }) {
   };
   const finish = () => {
     const got = board.relicFound && relic ? relic.id : null;
-    finishExpedition(expId, got, cash);
+    finishExpedition(expId, got, cash + (board.relicFound && !relic ? lootBonus : 0));
     setUi({ modal: null, panel: got ? 'collection' : null });
   };
   return (
@@ -295,8 +300,12 @@ export function DigGame({ expId }: { expId: number }) {
       {done ? (
         <div className="col gap8 center">
           {board.relicFound && relic ? <PieceHeader a={relic} note="Found it!" />
-            : <div className="verdict warn">The relic stays buried.</div>}
-          {cash > 0 && <div className="event-money good">+{fmt(cash)} in small finds</div>}
+            : board.relicFound
+              ? <div className="verdict good">The tomb was robbed long ago, but its offerings remain.</div>
+              : <div className="verdict warn">The relic stays buried.</div>}
+          {cash + (board.relicFound && !relic ? lootBonus : 0) > 0 && (
+            <div className="event-money good">+{fmt(cash + (board.relicFound && !relic ? lootBonus : 0))} in finds</div>
+          )}
           <button className="btn big primary" onClick={finish}>Head home</button>
         </div>
       ) : (

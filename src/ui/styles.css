@@ -85,6 +85,7 @@ small, .small { font-size: 12.5px; }
 .tb-stat b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .tb-stat small { color: var(--ink-soft); }
 .tb-stat.bad b { color: var(--bad); }
+.strikes { font-style: normal; font-weight: 800; color: var(--bad); font-size: 12.5px; white-space: nowrap; }
 .tb-stat.bad { background: #fde6e3; }
 .tb-time { margin-left: auto; display: flex; gap: 8px; align-items: center; padding: 4px 6px 4px 12px; }
 .tb-day { min-width: 92px; }

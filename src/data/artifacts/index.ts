@@ -14,7 +14,10 @@
    TO ADD A NEW HAND-AUTHORED BATCH:
      1. drop e.g. pass3.ts into this folder (exports an Artifact[])
      2. import it below and add it to the ARTIFACTS spread
-     3. raise PROCEDURAL_START_ID to sit after the new batch
+     3. give the new batch ids ABOVE the procedural block (0911+).
+        Never change PROCEDURAL_START_ID or PROCEDURAL_COUNT: saved
+        games store pieces by id, so renumbering would swap players'
+        pieces for different ones.
    ============================================================ */
 import type { Artifact } from '../types';
 import { ARTIFACTS_PASS1 } from './pass1';

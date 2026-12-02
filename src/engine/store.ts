@@ -25,7 +25,7 @@ export function subscribe(l: () => void) { listeners.add(l); return () => { list
 export const getVersion = () => version;
 export const getLayoutVersion = () => layoutVersion;
 /** call after anything that changes what is physically in the building */
-export function bumpLayout() { layoutVersion++; notify(); }
+export function bumpLayout() { layoutVersion++; scheduleSave(); notify(); }
 
 /* --- transient effects (never saved) ------------------------- */
 export const fx = {
@@ -38,7 +38,12 @@ export const fx = {
 };
 export function toast(kind: Toast['kind'], text: string) {
   fx.toasts.push({ id: fx.nextToast++, kind, text });
-  if (fx.toasts.length > 4) fx.toasts.shift();
+  if (fx.toasts.length > 4) {
+    // drop the least important first, so a rent warning is never the one pushed out
+    let i = fx.toasts.findIndex(t => t.kind === 'info');
+    if (i < 0) i = fx.toasts.findIndex(t => t.kind === 'good');
+    fx.toasts.splice(i < 0 || i === fx.toasts.length - 1 ? 0 : i, 1);
+  }
   if (kind !== 'info') fx.sound?.(kind);
   notify();
 }
@@ -48,21 +53,28 @@ export function dismissToast(id: number) {
 }
 
 /* --- persistence ---------------------------------------------- */
-export function saveGame() {
-  if (!state) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch { /* storage full or blocked */ }
+/** write the game to this browser. Returns false when storage is full or blocked. */
+export function saveGame(): boolean {
+  if (!state || !state.started) return false;
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); return true; } catch { return false; }
 }
-export function loadSaved(): GameState | null {
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** save shortly after a change, so arranging the museum while paused is never lost */
+export function scheduleSave() {
+  if (saveTimer || !state || !state.started) return;
+  saveTimer = setTimeout(() => { saveTimer = null; saveGame(); }, 1500);
+}
+/** the raw saved text, or null when there is none */
+export function readSave(): string | null {
+  try { return localStorage.getItem(SAVE_KEY); } catch { return null; }
+}
+/** keep a copy of the current save before a new museum overwrites it */
+export function backupSave() {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw) as GameState;
-    if (!s || s.version !== 1) return null;
-    return s;
-  } catch { return null; }
-}
-export function clearSave() {
-  try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+    if (raw) localStorage.setItem(SAVE_KEY + '.bak', raw);
+  } catch { /* ignore */ }
 }
 
 /* --- UI state shared by React and the 3D view (never saved) ---- */

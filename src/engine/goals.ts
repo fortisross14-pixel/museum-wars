@@ -30,7 +30,7 @@ export const GOALS: Goal[] = [
   { id: 'open', text: 'Open the doors: welcome 20 visitors', hint: 'Press ▶ at the top to start the day.',
     reward: 100, done: s => s.lifetimeVisitors >= 20 },
   { id: 'decor', text: 'Buy a decoration', hint: 'Open Decorate. Nicer rooms draw more visitors.',
-    reward: 100, done: s => s.decor.length >= 2 },
+    reward: 100, done: s => count(s, 'decorBought') >= 1 || s.decor.length >= 2 },
   { id: 'auction', text: 'Win a piece at auction', hint: 'Open Acquire. The flea market is cheap.',
     reward: 200, done: s => count(s, 'auctionsWon') >= 1 },
   { id: 'five', text: 'Have 5 pieces on display', hint: 'Auctions, donors and luck all help.',
