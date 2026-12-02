@@ -6,7 +6,9 @@
    ============================================================ */
 import type { GameState, Toast } from '../data/types';
 
-const SAVE_KEY = 'museum-tycoon-save-v1';
+const SAVE_KEYS = { sandbox: 'museum-tycoon-save-v1', scenario: 'museum-tycoon-campaign-v1' } as const;
+const PROGRESS_KEY = 'museum-tycoon-campaign-progress-v1';
+export type Mode = keyof typeof SAVE_KEYS;
 
 let state: GameState | null = null;
 let version = 0;
@@ -64,7 +66,7 @@ export function dismissToast(id: number) {
 export function saveGame(): boolean {
   if (!state || !state.started) return false;
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); return true; } catch { return false; }
+  try { localStorage.setItem(SAVE_KEYS[state.mode] ?? SAVE_KEYS.sandbox, JSON.stringify(state)); return true; } catch { return false; }
 }
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** save shortly after a change, so arranging the museum while paused is never lost */
@@ -72,16 +74,32 @@ export function scheduleSave() {
   if (saveTimer || !state || !state.started) return;
   saveTimer = setTimeout(() => { saveTimer = null; saveGame(); }, 1500);
 }
-/** the raw saved text, or null when there is none */
-export function readSave(): string | null {
-  try { return localStorage.getItem(SAVE_KEY); } catch { return null; }
+/** the raw saved text for a mode, or null when there is none */
+export function readSave(mode: Mode = 'sandbox'): string | null {
+  try { return localStorage.getItem(SAVE_KEYS[mode]); } catch { return null; }
 }
 /** keep a copy of the current save before a new museum overwrites it */
-export function backupSave() {
+export function backupSave(mode: Mode = 'sandbox') {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) localStorage.setItem(SAVE_KEY + '.bak', raw);
+    const raw = localStorage.getItem(SAVE_KEYS[mode]);
+    if (raw) localStorage.setItem(SAVE_KEYS[mode] + '.bak', raw);
   } catch { /* ignore */ }
+}
+
+/* --- campaign progress: which scenarios are won, and how well ---- */
+export interface ScenarioResult { medal: 'gold' | 'silver' | 'bronze'; days: number; }
+export function readProgress(): Record<string, ScenarioResult> {
+  try {
+    const p = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}') as Record<string, ScenarioResult>;
+    return p && typeof p === 'object' ? p : {};
+  } catch { return {}; }
+}
+/** record a win, keeping the better of the old and new result */
+export function writeProgress(id: string, r: ScenarioResult) {
+  const all = readProgress();
+  const old = all[id];
+  if (!old || r.days < old.days) all[id] = r;
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(all)); } catch { /* ignore */ }
 }
 
 /* --- UI state shared by React and the 3D view (never saved) ---- */

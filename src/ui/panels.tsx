@@ -467,7 +467,9 @@ function Museum() {
   const [tab, setTab] = useState<'money' | 'rooms' | 'move' | 'news'>('money');
   return (
     <>
-      <Tabs tabs={[['money', 'Money'], ['rooms', 'Rooms'], ['move', 'Locations'], ['news', 'News']]} value={tab} onChange={setTab} />
+      <Tabs tabs={S().mode === 'scenario'
+        ? [['money', 'Money'], ['rooms', 'Rooms'], ['news', 'News']]
+        : [['money', 'Money'], ['rooms', 'Rooms'], ['move', 'Locations'], ['news', 'News']]} value={tab} onChange={setTab} />
       {tab === 'money' && <Money />}
       {tab === 'rooms' && <Rooms />}
       {tab === 'move' && <Locations />}

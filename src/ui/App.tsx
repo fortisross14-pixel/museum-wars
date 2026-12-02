@@ -3,12 +3,12 @@
    ============================================================ */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast,
+  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast, readProgress,
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
   dismissEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, rotatePiece,
-  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress, loadGame, rentNow,
+  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress, loadGame, rentNow, newScenario, ackWin,
 } from '../engine/game';
 import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS } from '../engine/econ';
 import * as Game from '../engine/game';
@@ -16,6 +16,8 @@ import { ARTIFACTS } from '../data/artifacts';
 import { roomGeo, roomInfo } from '../engine/layout';
 import { MuseumView, setView, getView } from '../three/view';
 import { BUILDING_BY_ID } from '../data/buildings';
+import { SCENARIOS, SCENARIO_BY_ID } from '../data/scenarios';
+import { scenarioOf, objectiveViews, medalFor, objectiveText, MEDAL_ICON } from '../engine/scenario';
 import { DECOR_BY_ID } from '../data/decor';
 import { STYLES, placementKind, TYPE_ICON } from '../data/styles';
 import { LEVELS, LEVEL_NAMES, WEEKDAYS, UNLOCK, INTRO } from '../data/world';
@@ -132,19 +134,50 @@ export default function App() {
 }
 
 /* ------------------------------------------------------------ */
+/** drop into a freshly started (or loaded) museum with a clean interface */
+function enter(panel: string | null) {
+  const b = building();
+  setUi({ sectionId: b.sections[0].id, focusRoom: b.sections[0].rooms[0].id, panel, selected: null, placing: null, modal: null });
+}
+
 function Title() {
-  const [loaded] = useState(() => loadGame());
-  const saved = loaded.status === 'ok' && loaded.state?.started ? loaded.state : null;
-  const [name, setName] = useState('');
-  const [sure, setSure] = useState(false);
+  const [view, setView] = useState<'home' | 'sandbox' | 'campaign'>('home');
+  const progress = readProgress();
+  const won = SCENARIOS.filter(sc => progress[sc.id]).length;
+  if (view === 'sandbox') return <SandboxMenu back={() => setView('home')} />;
+  if (view === 'campaign') return <CampaignMenu back={() => setView('home')} />;
   return (
     <div className="title-screen">
       <div className="title-card">
         <div className="title-logo">🏛</div>
         <h1>Museum Wars</h1>
         <p className="muted">Start with a tiny shop and two objects. End with a palace.</p>
+        <button className="mode-card" onClick={() => setView('campaign')}>
+          <span className="mode-ico">🎯</span>
+          <span><b>Campaign</b><small>Ten scenarios with set goals. {won} of {SCENARIOS.length} won.</small></span>
+        </button>
+        <button className="mode-card" onClick={() => setView('sandbox')}>
+          <span className="mode-ico">🧱</span>
+          <span><b>Sandbox</b><small>Free play, from the corner shop to the palace.</small></span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SandboxMenu({ back }: { back: () => void }) {
+  const [loaded] = useState(() => loadGame('sandbox'));
+  const saved = loaded.status === 'ok' && loaded.state?.started ? loaded.state : null;
+  const [name, setName] = useState('');
+  const [sure, setSure] = useState(false);
+  return (
+    <div className="title-screen">
+      <div className="title-card">
+        <button className="link back" onClick={back}>‹ Back</button>
+        <h2>Sandbox</h2>
+        <p className="muted">No set goals. Grow at your own pace and climb the rankings.</p>
         {saved && (
-          <button className="btn big primary" onClick={() => setState(saved)}>
+          <button className="btn big primary" onClick={() => { setState(saved); enter(null); }}>
             Continue · {saved.museumName} · Day {saved.day}
           </button>
         )}
@@ -162,6 +195,69 @@ function Title() {
   );
 }
 
+function CampaignMenu({ back }: { back: () => void }) {
+  const [loaded] = useState(() => loadGame('scenario'));
+  const saved = loaded.status === 'ok' && loaded.state?.started && !loaded.state.gameOver ? loaded.state : null;
+  const [pick, setPick] = useState<string | null>(null);
+  const progress = readProgress();
+  const start = (id: string) => {
+    newScenario(id);
+    if (S().started) enter('collection');
+  };
+  if (pick) {
+    const sc = SCENARIO_BY_ID[pick];
+    const b = BUILDING_BY_ID[sc.buildingId];
+    const res = progress[sc.id];
+    return (
+      <div className="title-screen">
+        <div className="title-card story">
+          <button className="link back" onClick={() => setPick(null)}>‹ Scenarios</button>
+          <div className="title-logo">{sc.icon}</div>
+          <h2>{sc.name}</h2>
+          <p className="muted">{b.name} · start with {fmt(sc.money)}</p>
+          <div className="obj-list left">
+            {sc.objectives.map((o, i) => <div key={i} className="obj"><i>○</i><span>{objectiveText(o)}</span></div>)}
+          </div>
+          <p className="small muted">🥇 within {sc.gold} days · 🥈 within {sc.silver} · 🥉 any time
+            {res ? ` · your best: ${MEDAL_ICON[res.medal]} day ${res.days}` : ''}</p>
+          {saved && saved.scenarioId !== sc.id && <p className="note">Starting this replaces your run of {SCENARIO_BY_ID[saved.scenarioId ?? '']?.name}.</p>}
+          {saved && saved.scenarioId === sc.id && <p className="note">Starting again replaces your current run (day {saved.day}).</p>}
+          <button className="btn big primary" onClick={() => start(sc.id)}>{res ? 'Play again' : 'Start'}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="title-screen">
+      <div className="title-card wide">
+        <button className="link back" onClick={back}>‹ Back</button>
+        <h2>Campaign</h2>
+        {saved && (
+          <button className="btn big primary" onClick={() => { setState(saved); enter(null); }}>
+            Continue · {SCENARIO_BY_ID[saved.scenarioId ?? '']?.name} · Day {saved.day}
+          </button>
+        )}
+        <div className="scen-grid">
+          {SCENARIOS.map((sc, i) => {
+            const res = progress[sc.id];
+            const open = i === 0 || !!progress[SCENARIOS[i - 1].id] || !!res;
+            return (
+              <button key={sc.id} className={'scen' + (open ? '' : ' locked')} disabled={!open} onClick={() => setPick(sc.id)}>
+                <span className="scen-ico">{open ? sc.icon : '🔒'}</span>
+                <span className="grow">
+                  <b>{i + 1}. {sc.name}</b>
+                  <small>{open ? sc.brief : 'Win the scenario before it to unlock.'}</small>
+                </span>
+                {res && <span className="scen-medal">{MEDAL_ICON[res.medal]}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function StarterPick() {
   const [page, setPage] = useState(0);
   const [round, setRound] = useState(0);
@@ -173,8 +269,7 @@ function StarterPick() {
       setChoices(starterChoices(1));
     } else {
       takeStarter(a.id, true);
-      const b = building();
-      setUi({ sectionId: b.sections[0].id, focusRoom: b.sections[0].rooms[0].id, panel: 'collection' });
+      enter('collection');
     }
   };
   if (page < INTRO.length) {
@@ -270,9 +365,28 @@ function SideInfo() {
   const rs = st.rooms[ui.focusRoom];
   const room = s.rooms[ui.focusRoom];
   const [open, setOpen] = useState(false);
+  const sc = scenarioOf(s);
+  const objs = sc ? objectiveViews(s, st) : [];
   return (
     <div className="side-info">
-      {goal && (
+      {sc && (
+        <button className="chip goal objectives" onClick={() => setOpen(!open)}>
+          <span className="chip-ico">🎯</span>
+          <span className="chip-body">
+            <b>Objectives {objs.filter(o => o.done).length}/{objs.length}
+              <em>{s.sc.won ? ' · won' : ` · ${MEDAL_ICON[medalFor(sc, s.day)]} day ${s.day}`}</em></b>
+            {(open ? objs : objs.filter(o => !o.done).slice(0, 1)).map((o, i) => (
+              <span key={i} className={'obj' + (o.done ? ' done' : '')}>
+                <i>{o.done ? '✓' : '○'}</i>
+                <span>{o.text}{!o.done && <small> · {o.now}</small>}
+                  {!o.done && <Bar value={o.progress} color="#f0b23c" />}</span>
+              </span>
+            ))}
+            {!open && objs.length > 1 && <small>Tap to see all</small>}
+          </span>
+        </button>
+      )}
+      {!sc && goal && (
         <button className="chip goal" onClick={() => setOpen(!open)}>
           <span className="chip-ico">🎯</span>
           <span className="chip-body">
@@ -478,9 +592,33 @@ function Modals() {
         <h2>Evicted</h2>
         <p>Three weeks of unpaid rent. The landlord changed the locks on day {s.day}.</p>
         <p className="muted">You welcomed {s.lifetimeVisitors.toLocaleString('en-US')} visitors.</p>
-        <button className="btn big primary" onClick={() => { setUi({ panel: null, selected: null, placing: null, modal: null }); newGame(s.museumName); }}>
-          Start again
-        </button>
+        <button className="btn big primary" onClick={() => {
+          setUi({ panel: null, selected: null, placing: null, modal: null });
+          if (s.mode === 'scenario' && s.scenarioId) { newScenario(s.scenarioId); if (S().started) enter('collection'); }
+          else newGame(s.museumName);
+        }}>{s.mode === 'scenario' ? 'Try again' : 'Start again'}</button>
+        <button className="btn big" onClick={() => { setUi({ panel: null, selected: null, placing: null, modal: null }); setState(null); }}>Main menu</button>
+      </Modal>
+    );
+  }
+  const scn = scenarioOf(s);
+  if (scn && s.sc.won && !s.sc.seen) {
+    const medal = medalFor(scn, s.sc.wonDay);
+    const next = SCENARIOS[SCENARIOS.findIndex(x => x.id === scn.id) + 1];
+    return (
+      <Modal>
+        <div className="event-ico">{MEDAL_ICON[medal]}</div>
+        <h2>{scn.name}: won!</h2>
+        <p>Every objective met on day {s.sc.wonDay}. A {medal} medal.</p>
+        {medal !== 'gold' && <p className="muted small">Gold needs {scn.gold} days or fewer{medal === 'bronze' ? `, silver ${scn.silver}` : ''}.</p>}
+        <div className="col gap8">
+          {next && <button className="btn big primary" onClick={() => {
+            setUi({ panel: null, selected: null, placing: null, modal: null });
+            newScenario(next.id); if (S().started) enter('collection');
+          }}>Next: {next.name}</button>}
+          <button className="btn big" onClick={ackWin}>Keep playing here</button>
+          <button className="btn big" onClick={() => { ackWin(); setUi({ panel: null, selected: null, placing: null, modal: null }); setState(null); }}>Main menu</button>
+        </div>
       </Modal>
     );
   }
@@ -590,13 +728,12 @@ function MuteButton() {
 }
 
 function ResetButton() {
-  const [sure, setSure] = useState(false);
-  if (!sure) return <button className="btn big" onClick={() => setSure(true)}>Start a new museum…</button>;
   return (
-    <button className="btn big danger" onClick={() => {
+    <button className="btn big" onClick={() => {
+      saveGame();
       setUi({ panel: null, selected: null, placing: null, modal: null });
       setState(null);
-    }}>Really abandon this museum?</button>
+    }}>Save and go to the main menu</button>
   );
 }
 

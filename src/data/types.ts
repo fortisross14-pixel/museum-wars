@@ -225,6 +225,11 @@ export interface GameState {
   lifetimeVisitors: number;
   bestRank: number;
   news: NewsItem[];
+  /** sandbox (free play) or a campaign scenario */
+  mode: 'sandbox' | 'scenario';
+  scenarioId: string | null;
+  /** scenario bookkeeping: ticked objectives, running counters, the result */
+  sc: { done: number[]; counters: Record<string, number>; won: boolean; wonDay: number; seen: boolean };
   level: number;                  // last level announced
   lastEventDay: number;
   goalsDone: string[];

@@ -14,8 +14,11 @@ import {
   LEVEL_UNLOCKS, UNLOCK, RIVALS, STORY, OPENING,
 } from '../data/world';
 import {
-  S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave,
+  S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave, writeProgress,
 } from './store';
+import type { Mode } from './store';
+import { SCENARIO_BY_ID } from '../data/scenarios';
+import { scenarioOf, judge, medalFor } from './scenario';
 import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
   playerRank, nice,
@@ -75,12 +78,56 @@ function blankState(name: string): GameState {
     lastEventDay: 0,
     goalsDone: [],
     counters: {},
+    mode: 'sandbox',
+    scenarioId: null,
+    sc: { done: [], counters: {}, won: false, wonDay: 0, seen: false },
   };
 }
 
 /** start a new museum. The old save is only replaced once the starters are chosen. */
 export function newGame(name: string) {
   setState(blankState(name));
+}
+
+/** start a campaign scenario: a fixed building, a starting collection and a brief */
+export function newScenario(id: string) {
+  const sc = SCENARIO_BY_ID[id];
+  if (!sc) return;
+  const s = blankState(sc.name);
+  s.mode = 'scenario';
+  s.scenarioId = id;
+  s.money = sc.money;
+  s.level = sc.level;
+  s.buildingId = sc.buildingId;
+  s.rooms = freshRooms(sc.buildingId);
+  // the donation box goes by the front door of whatever building this is
+  const first = allRooms(BUILDING_BY_ID[sc.buildingId])[0];
+  const geo = roomGeo(first.id);
+  const spot = geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)) && geo.walls.some(w => w.x === t.x && w.z === t.z && w.side === 'S'))
+    ?? geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)))!;
+  s.decor = [{ uid: 1, decorId: 'donation_box', placement: { roomId: first.id, kind: 'floor', x: spot.x, z: spot.z, rot: 0 } }];
+  setState(s);
+  for (const grp of sc.pieces) {
+    for (let i = 0; i < grp.count; i++) {
+      const a = pickArt(grp.weights, { style: grp.style, plain: true }) ?? pickArt(grp.weights, { plain: true });
+      if (a) s.pieces.push({ artId: a.id, source: 'starter', acquiredDay: 1, placement: null });
+    }
+  }
+  if (!sc.starterPick) beginPlay();
+  bumpLayout();
+}
+
+/** the museum opens: first market, briefing card, first save */
+function beginPlay() {
+  const s = S();
+  const sc = scenarioOf(s);
+  s.started = true;
+  s.eventCard = sc
+    ? { id: s.nextUid++, icon: sc.icon, title: sc.name, text: sc.story }
+    : { id: s.nextUid++, ...OPENING };
+  rollMarket(true);
+  backupSave(s.mode);              // keep the previous run's save, just in case
+  saveGame();
 }
 
 /* ============================================================
@@ -90,8 +137,8 @@ const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.i
 const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? v as T[] : []);
 
 /** 'ok' with a usable state, 'none' when nothing is saved, 'bad' when a save exists but cannot be read */
-export function loadGame(): { status: 'ok' | 'none' | 'bad'; state?: GameState } {
-  const raw = readSave();
+export function loadGame(mode: Mode = 'sandbox'): { status: 'ok' | 'none' | 'bad'; state?: GameState } {
+  const raw = readSave(mode);
   if (raw === null) return { status: 'none' };
   try {
     const parsed = JSON.parse(raw) as Partial<GameState> | null;
@@ -123,6 +170,14 @@ function sanitize(p: Partial<GameState>): GameState {
   s.lastEventDay = num(p.lastEventDay, 0);
   s.gameOver = !!p.gameOver;
   s.counters = p.counters && typeof p.counters === 'object' ? p.counters : {};
+  s.scenarioId = typeof p.scenarioId === 'string' && SCENARIO_BY_ID[p.scenarioId] ? p.scenarioId : null;
+  s.mode = p.mode === 'scenario' && s.scenarioId ? 'scenario' : 'sandbox';
+  const sc0 = (p.sc && typeof p.sc === 'object' ? p.sc : {}) as Partial<GameState['sc']>;
+  s.sc = {
+    done: arr<number>(sc0.done).filter(n => Number.isInteger(n)),
+    counters: sc0.counters && typeof sc0.counters === 'object' ? sc0.counters : {},
+    won: !!sc0.won, wonDay: num(sc0.wonDay, 0), seen: !!sc0.seen,
+  };
   s.goalsDone = arr<string>(p.goalsDone).filter(g => typeof g === 'string');
   s.news = arr<GameState['news'][number]>(p.news).filter(n => n && typeof n.text === 'string').slice(-40);
   s.ledger = arr<LedgerDay>(p.ledger).filter(d => d && Number.isFinite(d.day)).slice(-60);
@@ -203,13 +258,7 @@ export function starterChoices(round: number): Artifact[] {
 export function takeStarter(artId: string, last: boolean) {
   const s = S();
   s.pieces.push({ artId, source: 'starter', acquiredDay: 1, placement: null });
-  if (last) {
-    s.started = true;
-    s.eventCard = { id: s.nextUid++, ...OPENING };
-    rollMarket(true);
-    backupSave();                 // keep the previous museum's save, just in case
-    saveGame();
-  }
+  if (last) beginPlay();
   bumpLayout();
 }
 
@@ -224,7 +273,15 @@ function taken(): Set<string> {
   if (s.eventCard?.artId) t.add(s.eventCard.artId);
   return t;
 }
-export function pickArt(weights: number[], opts: { style?: StyleId; noPaintings?: boolean } = {}): Artifact | null {
+export function pickArt(
+  weights: number[], opts: { style?: StyleId; noPaintings?: boolean; plain?: boolean } = {},
+): Artifact | null {
+  // in a scenario the market leans towards the traditions the objectives need
+  const focus = opts.plain || opts.style ? undefined : scenarioOf(S())?.focus;
+  if (focus && rnd() < 0.55) {
+    const a = pickArt(weights, { ...opts, style: pick(focus), plain: true });
+    if (a) return a;
+  }
   const used = taken();
   const top = weights.reduce((m, w, i) => (w > 0 ? i : m), 0);    // rarest band on offer
   const total = weights.reduce((a, b) => a + b, 0);
@@ -249,7 +306,7 @@ let lastNotify = 0;
 
 export function tick(dt: number) {
   const s = S();
-  if (!s.started || s.gameOver || s.speed === 0 || fx.hold || s.eventCard) return;
+  if (!s.started || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || (s.sc.won && !s.sc.seen)) return;
   const dClock = Math.min(dt, 0.25) * s.speed / DAY_SECONDS;
   const st = stats();
   const weekend = (s.day - 1) % 7 >= 5 ? 1.3 : 1;
@@ -261,6 +318,10 @@ export function tick(dt: number) {
     t.visitors += n; t.tickets += tickets; t.donations += don; t.shop += shop;
     s.money += tickets + don + shop;
     s.lifetimeVisitors += n;
+    if (s.mode === 'scenario' && st.pureStyle) {
+      const k = 'pure:' + st.pureStyle;
+      s.sc.counters[k] = (s.sc.counters[k] ?? 0) + tickets + don + shop;
+    }
   }
   s.clock += dClock;
   if (s.clock >= 1) endDay();
@@ -342,13 +403,29 @@ export function checkProgress() {
     s.level = st.level;
     news('good', `Level ${st.level}: ${LEVEL_NAMES[st.level - 1]}! ${LEVEL_UNLOCKS[st.level] ?? ''}`);
     const beat = STORY[st.level];
-    if (beat && !s.eventCard) s.eventCard = { id: s.nextUid++, ...beat };
+    if (beat && !s.eventCard && s.mode === 'sandbox') s.eventCard = { id: s.nextUid++, ...beat };
     bumpLayout();
   }
   const rank = playerRank(s, st.prestige);
   if (rank < s.bestRank) {
     if (s.bestRank <= RIVALS.length) news('good', `You climbed to #${rank} in the rankings!`);
     s.bestRank = rank;
+  }
+  const sc = scenarioOf(s);
+  if (sc) {
+    sc.objectives.forEach((o, i) => {
+      if (s.sc.done.includes(i)) return;
+      const j = judge(o, s, st);
+      if (!j.met) return;
+      s.sc.done.push(i);
+      news('good', `Objective complete: ${j.text}`);
+    });
+    if (!s.sc.won && s.sc.done.length >= sc.objectives.length) {
+      s.sc.won = true; s.sc.wonDay = s.day; s.sc.seen = false; s.speed = 0;
+      writeProgress(sc.id, { medal: medalFor(sc, s.day), days: s.day });
+      saveGame();
+    }
+    return;
   }
   for (const g of GOALS) {
     if (s.goalsDone.includes(g.id)) continue;
@@ -359,6 +436,8 @@ export function checkProgress() {
     news('good', `Goal complete: ${g.text} +${fmt(g.reward)}`);
   }
 }
+/** the player has read the scenario result card */
+export function ackWin() { S().sc.seen = true; notify(); saveGame(); }
 export function currentGoal() {
   const s = S();
   return GOALS.find(g => !s.goalsDone.includes(g.id)) ?? null;
@@ -763,6 +842,7 @@ export function moveBuilding(buildingId: string): boolean {
   const s = S();
   const b = BUILDING_BY_ID[buildingId];
   if (!b || b.id === s.buildingId) return false;
+  if (s.mode === 'scenario') { toast('info', 'This scenario is played in one building.'); return false; }
   if (s.level < b.levelReq) { toast('bad', `Needs museum level ${b.levelReq}.`); return false; }
   if (!spend(moveCost(buildingId), 'rent')) return false;
   let refund = 0;

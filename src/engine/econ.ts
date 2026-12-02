@@ -125,6 +125,8 @@ export interface MuseumStats {
   buzzTarget: number;
   displayed: number;
   boxes: number;
+  /** the one style everything on show shares, or null when mixed or empty */
+  pureStyle: StyleId | null;
 }
 
 let cache: { key: string; stats: MuseumStats } | null = null;
@@ -189,7 +191,19 @@ export function computeStats(s: GameState): MuseumStats {
   return {
     rooms, wingThemes, appeal, satisfaction, fair, priceRatio: r, priceFactor, visitors,
     donationPer, shopPer, prestige, level: levelFor(prestige), rent, buzzTarget, displayed, boxes,
+    pureStyle: pureStyleOf(s),
   };
+}
+
+function pureStyleOf(s: GameState): StyleId | null {
+  let style: StyleId | null = null;
+  for (const p of s.pieces) {
+    if (!p.placement || !isHome(p, s.day)) continue;
+    const st = art(p.artId).style;
+    if (style === null) style = st;
+    else if (style !== st) return null;
+  }
+  return style;
 }
 
 /* --- rankings ---------------------------------------------------------- */
