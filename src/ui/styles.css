@@ -293,6 +293,21 @@ small, .small { font-size: 12.5px; }
 .chip.objectives .bar { margin-top: 3px; }
 @media (max-width: 700px) { .scen-grid { grid-template-columns: 1fr; } }
 
+.star-row { display: inline-flex; gap: 1px; vertical-align: -1px; }
+.star-row i { font-style: normal; color: #d9d0bd; font-size: 15px; }
+.star-row i.on { color: var(--gold); }
+.star-row.big { justify-content: center; }
+.star-row.big i { font-size: 40px; line-height: 1; }
+.chapters { display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.chapter { background: var(--paper-2); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.chapter b i { font-style: normal; color: var(--gold); }
+.chapter span::before { content: '• '; color: var(--ink-soft); }
+.chapter small { color: var(--ink-soft); margin-top: 2px; }
+.chapter.done { background: #dff3e6; }
+.chip.request { align-items: flex-start; max-width: 100%; }
+.chip.request .chip-ico { background: #dcecfb; }
+.chip.request em { font-style: normal; font-weight: 600; color: var(--ink-soft); font-size: 12.5px; }
+
 /* ---------- minigames ---------- */
 .mg-top { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink-soft); }
 .mg-top b { color: var(--ink); }

@@ -18,7 +18,7 @@ import {
 } from './store';
 import type { Mode } from './store';
 import { SCENARIO_BY_ID } from '../data/scenarios';
-import { scenarioOf, judge, medalFor } from './scenario';
+import { scenarioOf, judge, currentStar, rulesOf, makeRequest } from './scenario';
 import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
   playerRank, nice,
@@ -80,7 +80,9 @@ function blankState(name: string): GameState {
     counters: {},
     mode: 'sandbox',
     scenarioId: null,
-    sc: { done: [], counters: {}, won: false, wonDay: 0, seen: false },
+    sc: { star: 0, done: [], counters: {}, seen: true, starDays: [] },
+    request: null,
+    nextRequestDay: 5,
   };
 }
 
@@ -100,6 +102,7 @@ export function newScenario(id: string) {
   s.level = sc.level;
   s.buildingId = sc.buildingId;
   s.rooms = freshRooms(sc.buildingId);
+  if (sc.rules?.freeEntry) { s.ticket = 0; s.autoTicket = false; }
   // the donation box goes by the front door of whatever building this is
   const first = allRooms(BUILDING_BY_ID[sc.buildingId])[0];
   const geo = roomGeo(first.id);
@@ -126,7 +129,7 @@ function beginPlay() {
     ? { id: s.nextUid++, icon: sc.icon, title: sc.name, text: sc.story }
     : { id: s.nextUid++, ...OPENING };
   rollMarket(true);
-  backupSave(s.mode);              // keep the previous run's save, just in case
+  backupSave(s.mode, s.scenarioId);     // keep the previous run's save, just in case
   saveGame();
 }
 
@@ -137,8 +140,8 @@ const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.i
 const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? v as T[] : []);
 
 /** 'ok' with a usable state, 'none' when nothing is saved, 'bad' when a save exists but cannot be read */
-export function loadGame(mode: Mode = 'sandbox'): { status: 'ok' | 'none' | 'bad'; state?: GameState } {
-  const raw = readSave(mode);
+export function loadGame(mode: Mode = 'sandbox', scenarioId?: string): { status: 'ok' | 'none' | 'bad'; state?: GameState } {
+  const raw = readSave(mode, scenarioId);
   if (raw === null) return { status: 'none' };
   try {
     const parsed = JSON.parse(raw) as Partial<GameState> | null;
@@ -174,10 +177,15 @@ function sanitize(p: Partial<GameState>): GameState {
   s.mode = p.mode === 'scenario' && s.scenarioId ? 'scenario' : 'sandbox';
   const sc0 = (p.sc && typeof p.sc === 'object' ? p.sc : {}) as Partial<GameState['sc']>;
   s.sc = {
+    star: Math.min(3, Math.max(0, Math.floor(num(sc0.star, 0)))),
     done: arr<number>(sc0.done).filter(n => Number.isInteger(n)),
     counters: sc0.counters && typeof sc0.counters === 'object' ? sc0.counters : {},
-    won: !!sc0.won, wonDay: num(sc0.wonDay, 0), seen: !!sc0.seen,
+    seen: sc0.seen !== false,
+    starDays: arr<number>(sc0.starDays).filter(n => Number.isFinite(n)),
   };
+  s.request = p.request && typeof p.request === 'object' && p.request.objective ? p.request : null;
+  s.nextRequestDay = num(p.nextRequestDay, s.day + 4);
+  if (s.mode === 'scenario' && SCENARIO_BY_ID[s.scenarioId!]?.rules?.freeEntry) { s.ticket = 0; s.autoTicket = false; }
   s.goalsDone = arr<string>(p.goalsDone).filter(g => typeof g === 'string');
   s.news = arr<GameState['news'][number]>(p.news).filter(n => n && typeof n.text === 'string').slice(-40);
   s.ledger = arr<LedgerDay>(p.ledger).filter(d => d && Number.isFinite(d.day)).slice(-60);
@@ -277,6 +285,8 @@ export function pickArt(
   weights: number[], opts: { style?: StyleId; noPaintings?: boolean; plain?: boolean } = {},
 ): Artifact | null {
   // in a scenario the market leans towards the traditions the objectives need
+  const only = opts.plain || opts.style ? undefined : rulesOf(S())?.onlyStyles;
+  if (only) return pickArt(weights, { ...opts, style: pick(only), plain: true });
   const focus = opts.plain || opts.style ? undefined : scenarioOf(S())?.focus;
   if (focus && rnd() < 0.55) {
     const a = pickArt(weights, { ...opts, style: pick(focus), plain: true });
@@ -306,7 +316,7 @@ let lastNotify = 0;
 
 export function tick(dt: number) {
   const s = S();
-  if (!s.started || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || (s.sc.won && !s.sc.seen)) return;
+  if (!s.started || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || !s.sc.seen) return;
   const dClock = Math.min(dt, 0.25) * s.speed / DAY_SECONDS;
   const st = stats();
   const weekend = (s.day - 1) % 7 >= 5 ? 1.3 : 1;
@@ -351,6 +361,8 @@ function endDay() {
     const rent = stats().rent;
     s.money -= rent;
     s.today.rent = rent;
+    const grant = rulesOf(s)?.grantWeekly ?? 0;
+    if (grant) { s.money += grant; s.today.other += grant; news('good', `The council grant arrived: ${fmt(grant)}.`, false); }
     if (s.money < 0) {
       s.rentStrikes++;
       if (s.rentStrikes >= 3) {
@@ -382,13 +394,15 @@ function endDay() {
   }
 
   // --- mood ---
-  if (s.autoTicket) s.ticket = fairTicket();
+  if (rulesOf(s)?.freeEntry) s.ticket = 0;
+  else if (s.autoTicket) s.ticket = fairTicket();
   const st = stats();
   s.buzz += (st.buzzTarget - s.buzz) * 0.1;
   if (s.marketingDays > 0) s.marketingDays--;
 
   rollMarket(false);
   maybeEvent();
+  rollRequest();
   checkProgress();
   saveGame();
   notify();
@@ -411,18 +425,32 @@ export function checkProgress() {
     if (s.bestRank <= RIVALS.length) news('good', `You climbed to #${rank} in the rankings!`);
     s.bestRank = rank;
   }
+  checkRequest();
   const sc = scenarioOf(s);
   if (sc) {
-    sc.objectives.forEach((o, i) => {
+    const star = currentStar(s);
+    if (!star || !s.sc.seen) return;
+    star.objectives.forEach((o, i) => {
       if (s.sc.done.includes(i)) return;
       const j = judge(o, s, st);
       if (!j.met) return;
       s.sc.done.push(i);
       news('good', `Objective complete: ${j.text}`);
     });
-    if (!s.sc.won && s.sc.done.length >= sc.objectives.length) {
-      s.sc.won = true; s.sc.wonDay = s.day; s.sc.seen = false; s.speed = 0;
-      writeProgress(sc.id, { medal: medalFor(sc, s.day), days: s.day });
+    if (s.sc.done.length >= star.objectives.length) {
+      // a star is earned: pay the reward, close the chapter, open the next
+      const r = star.reward;
+      if (r.money) { s.money += r.money; s.today.other += r.money; }
+      if (r.buzz) s.buzz = Math.min(100, s.buzz + r.buzz);
+      s.sc.counters.gift = 0;
+      if (r.piece) {
+        const a = pickArt(r.piece.weights, { style: r.piece.style, plain: true }) ?? pickArt(r.piece.weights, { plain: true });
+        if (a) { s.pieces.push({ artId: a.id, source: 'event', acquiredDay: s.day, placement: null }); s.sc.counters.gift = +a.id; }
+      }
+      s.sc.star++; s.sc.done = []; s.sc.starDays.push(s.day); s.sc.seen = false; s.speed = 0;
+      writeProgress(sc.id, { stars: s.sc.star, days: [...s.sc.starDays] });
+      news('good', `Star ${s.sc.star} earned at ${sc.name}: ${star.title}`, false);
+      bumpLayout();
       saveGame();
     }
     return;
@@ -436,8 +464,39 @@ export function checkProgress() {
     news('good', `Goal complete: ${g.text} +${fmt(g.reward)}`);
   }
 }
-/** the player has read the scenario result card */
-export function ackWin() { S().sc.seen = true; notify(); saveGame(); }
+/** the player has read the star card: the next chapter begins */
+export function ackWin() { S().sc.seen = true; saveGame(); checkProgress(); notify(); }
+
+/* --- side requests ------------------------------------------------- */
+function checkRequest() {
+  const s = S();
+  const r = s.request;
+  if (!r) return;
+  if (!judge(r.objective, s, stats()).met) return;
+  if (r.reward.money) { s.money += r.reward.money; s.today.other += r.reward.money; }
+  if (r.reward.buzz) s.buzz = Math.min(100, s.buzz + r.reward.buzz);
+  s.request = null;
+  s.nextRequestDay = s.day + randInt(5, 9);
+  news('good', `${r.who} is impressed.${r.reward.money ? ' +' + fmt(r.reward.money) : ''}${r.reward.buzz ? ` +${r.reward.buzz} buzz` : ''}`);
+}
+/** at day's end: let an old request lapse, or have someone new come calling */
+function rollRequest() {
+  const s = S();
+  if (s.request) {
+    if (s.day > s.request.deadline) {
+      news('info', `${s.request.who} gave up waiting.`);
+      s.buzz = Math.max(0, s.buzz - 2);
+      s.request = null;
+      s.nextRequestDay = s.day + randInt(4, 8);
+    }
+    return;
+  }
+  if (s.day < s.nextRequestDay) return;
+  const r = makeRequest(s, stats());
+  if (!r) { s.nextRequestDay = s.day + 3; return; }
+  s.request = r;
+  news('info', `${r.who} has a request for you.`);
+}
 export function currentGoal() {
   const s = S();
   return GOALS.find(g => !s.goalsDone.includes(g.id)) ?? null;
@@ -451,8 +510,9 @@ function rollMarket(first: boolean) {
   const level = s.level;
   // sales stay open on their day and the next
   s.sales = s.sales.filter(x => !x.done && x.day + 1 >= s.day);
+  const rules = rulesOf(s);
   for (const h of HOUSES) {
-    if (level < h.levelReq) continue;
+    if (level < h.levelReq || rules?.noAuctions) continue;
     const due = first ? h.id === 'flea' : (s.day % h.every === 0);
     if (!due || s.sales.some(x => x.houseId === h.id)) continue;
     const lots: string[] = [];
@@ -467,7 +527,7 @@ function rollMarket(first: boolean) {
   }
   // donors
   s.donations = s.donations.filter(d => d.expiresDay >= s.day);
-  if (!first && s.day >= 3 && s.donations.length < 2 && rnd() < 0.2) {
+  if (!first && s.day >= 3 && s.donations.length < 2 && rnd() < 0.2 * (rules?.donorRate ?? 1)) {
     const lv = Math.min(level, 9);
     // donors offer pieces around your level
     const w = [Math.max(0, 70 - lv * 14), 30, Math.max(0, lv * 9 - 10), Math.max(0, lv * 5 - 14), Math.max(0, lv * 2 - 10), 0];
@@ -752,7 +812,8 @@ export function canRent(roomId: string): boolean {
 /** days left until the weekly rent falls due (1..7) */
 export const daysToRent = () => 7 - ((S().day - 1) % 7);
 /** what a new room costs today: only the rest of this week, the full rent comes on rent night */
-export const rentNow = (roomId: string) => nice(roomInfo(roomId).room.rent * daysToRent() / 7);
+export const rentNow = (roomId: string) =>
+  nice(roomInfo(roomId).room.rent * (rulesOf(S())?.rentMult ?? 1) * daysToRent() / 7);
 export function rentRoom(roomId: string): boolean {
   const s = S();
   const { room } = roomInfo(roomId);
@@ -868,12 +929,14 @@ export function fairTicket(): number {
 }
 export function setTicket(v: number) {
   const s = S();
+  if (rulesOf(s)?.freeEntry) { toast('info', 'Entry here is free by agreement with the council.'); return; }
   s.ticket = Math.max(0, Math.round(v));
   s.autoTicket = false;
   notify();
 }
 export function setAutoTicket(on: boolean) {
   const s = S();
+  if (rulesOf(s)?.freeEntry) return;
   s.autoTicket = on;
   if (on) s.ticket = fairTicket();
   notify();

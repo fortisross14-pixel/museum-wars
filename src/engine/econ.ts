@@ -7,6 +7,7 @@ import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID } from '../data/decor';
 import { levelFor, RIVALS, UNLOCK } from '../data/world';
+import { SCENARIO_BY_ID } from '../data/scenarios';
 import { roomGeo, allRooms } from './layout';
 
 /* --- per-piece numbers ----------------------------------------- */
@@ -59,6 +60,8 @@ export interface RoomStats {
 export const VISITOR_K = 1.7;
 /** pieces on show before a museum stops feeling thin */
 export const FULL_SHOW = 8;
+/** how much more people give when entry is free by rule */
+export const FREE_ENTRY_GIVING = 2.4;
 export const THEME_MATCH = 1.5;
 export const THEME_MISS = 0.75;
 export const WING_BONUS = 1.15;
@@ -141,6 +144,8 @@ export function museumStats(s: GameState, layoutVersion: number): MuseumStats {
 
 export function computeStats(s: GameState): MuseumStats {
   const b = BUILDING_BY_ID[s.buildingId];
+  const rules = s.mode === 'scenario' && s.scenarioId ? SCENARIO_BY_ID[s.scenarioId]?.rules : undefined;
+  const rentMult = rules?.rentMult ?? 1;
   const rooms: Record<string, RoomStats> = {};
   const wingThemes: Record<string, StyleId | null> = {};
   let rent = 0;
@@ -154,7 +159,7 @@ export function computeStats(s: GameState): MuseumStats {
     wingThemes[sec.id] = shared;
     for (const r of rented) {
       rooms[r.id] = roomStats(s, r.id, shared ? WING_BONUS : 1);
-      rent += r.rent;
+      rent += r.rent * rentMult;
     }
   }
   let appeal = 0, wq = 0, wb = 0, displayed = 0;
@@ -181,7 +186,8 @@ export function computeStats(s: GameState): MuseumStats {
     else if (perk === 'gifts') gifts++;
     else if (perk === 'cafe') cafes++;
   }
-  const generosity = r <= 1 ? 1.5 - 0.5 * r : Math.max(0.3, 1 / (r * r));
+  // a free museum is paid for at the donation box
+  const generosity = (r <= 1 ? 1.5 - 0.5 * r : Math.max(0.3, 1 / (r * r))) * (rules?.freeEntry ? FREE_ENTRY_GIVING : 1);
   const donationPer = boxes > 0 ? fair * 0.22 * (0.4 + 0.9 * satisfaction) * generosity : 0;
   const shopPer = fair * (0.10 * Math.min(gifts, 3) + 0.16 * Math.min(cafes, 2));
 

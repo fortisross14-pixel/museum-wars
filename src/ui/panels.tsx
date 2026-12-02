@@ -13,6 +13,7 @@ import {
   art, artValue, pieceAppeal, isHome, rankings, themeCost, marketingCost, THEME_MATCH, WING_BONUS,
 } from '../engine/econ';
 import { roomGeo, roomInfo, allRooms } from '../engine/layout';
+import { rulesOf } from '../engine/scenario';
 import { BUILDINGS } from '../data/buildings';
 import { DECOR, FLOORS, WALLS, LIGHTING } from '../data/decor';
 import { STYLES, STYLE_IDS, placementKind, RARITY_BANDS } from '../data/styles';
@@ -312,6 +313,7 @@ function Acquire() {
 
 function Auctions() {
   const s = S();
+  if (rulesOf(s)?.noAuctions) return <Empty>The auction houses will not deal with you here. Try donors and expeditions.</Empty>;
   return (
     <div className="list">
       {s.sales.map(sale => {
@@ -503,7 +505,14 @@ function Money() {
   const [more, setMore] = useState(false);
   return (
     <div className="col gap12">
-      <div className="card">
+      {rulesOf(s)?.freeEntry && (
+        <div className="card">
+          <h3>Free entry</h3>
+          <div className="verdict good">No tickets here</div>
+          <div className="small muted center-text">About {Math.round(st.visitors)} visitors and {fmt(perDay)} a day in donations. The council adds {fmt(rulesOf(s)?.grantWeekly ?? 0)} a week.</div>
+        </div>
+      )}
+      <div className="card" style={rulesOf(s)?.freeEntry ? { display: 'none' } : undefined}>
         <h3>Ticket price</h3>
         <div className="stepper">
           <button onClick={() => setTicket(s.ticket - stepSize)}>−</button>

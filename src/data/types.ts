@@ -2,6 +2,8 @@
    TYPES — shared by data, engine, 3D view and UI.
    ============================================================ */
 
+import type { Objective } from './scenarios';
+
 /* --- art catalogue ------------------------------------------ */
 export type ArtType = 'Painting' | 'Sculpture' | 'Manuscript' | 'Object';
 
@@ -194,6 +196,15 @@ export interface GameEventCard {
   buzz?: number;
 }
 
+export interface SideRequest {
+  who: string;
+  icon: string;
+  text: string;
+  objective: Objective;
+  deadline: number;               // last day it can be met
+  reward: { money?: number; buzz?: number };
+}
+
 export interface GameState {
   version: number;
   museumName: string;
@@ -228,8 +239,11 @@ export interface GameState {
   /** sandbox (free play) or a campaign scenario */
   mode: 'sandbox' | 'scenario';
   scenarioId: string | null;
-  /** scenario bookkeeping: ticked objectives, running counters, the result */
-  sc: { done: number[]; counters: Record<string, number>; won: boolean; wonDay: number; seen: boolean };
+  /** scenario bookkeeping: stars earned, ticked objectives of the current star, running counters */
+  sc: { star: number; done: number[]; counters: Record<string, number>; seen: boolean; starDays: number[] };
+  /** a timed side request from someone in town (both modes) */
+  request: SideRequest | null;
+  nextRequestDay: number;
   level: number;                  // last level announced
   lastEventDay: number;
   goalsDone: string[];
