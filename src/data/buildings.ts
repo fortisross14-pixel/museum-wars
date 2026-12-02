@@ -38,8 +38,8 @@ export const BUILDINGS: BuildingDef[] = [
     sections: [{
       id: 'shop-g', name: 'Shop Floor', kind: 'floor',
       rooms: rooms([
-        { id: 'shop-front', name: 'Front Room', rent: 400, rects: [{ x: 0, z: 3, w: 4, d: 4 }], entry: [1, 6, 'S'] },
-        { id: 'shop-back', name: 'Back Room', rent: 300, rects: [{ x: 0, z: 0, w: 4, d: 3 }] },
+        { id: 'shop-front', name: 'Front Room', rent: 220, rects: [{ x: 0, z: 3, w: 4, d: 4 }], entry: [1, 6, 'S'] },
+        { id: 'shop-back', name: 'Back Room', rent: 200, rects: [{ x: 0, z: 0, w: 4, d: 3 }] },
       ], [['shop-front', 2, 3, 'N', 'shop-back']]),
     }],
   },

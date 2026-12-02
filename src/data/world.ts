@@ -138,3 +138,28 @@ export const MUSEUM_BORROWERS = [
 ];
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/* --- the story ------------------------------------------------ */
+export const INTRO = [
+  { icon: '✉️', title: 'A letter from Aunt Odile',
+    text: '"My dear, by the time you read this I shall be gone. I leave you my shop on Larkin Street, and what is left of my collection. It is not much. It was everything to me."' },
+  { icon: '🗝️', title: 'The shop on Larkin Street',
+    text: 'One dusty room, a donation box, and a rent book stamped PAID until Sunday. Bram, the caretaker, hands you the key. "She always said this place would be a museum one day."' },
+  { icon: '🏛️', title: 'The neighbours',
+    text: 'Across town the Imperial City Museum has never heard of you. Maple Street Gallery has, and sent a card: "Good luck. You will need it." Time to prove them wrong.' },
+];
+export const OPENING = { icon: '🧹', title: 'Opening day',
+  text: 'Bram props the door open. "Two pieces is a curiosity, not a museum. Hang them up, let people in, and spend what comes through the door on more. A handful of pieces and they will start to talk about us."' };
+
+/** a short story beat when the museum reaches a level */
+export const STORY: Record<number, { icon: string; title: string; text: string }> = {
+  2: { icon: '📮', title: 'Word gets round', text: 'A note under the door: "Lovely little place. My sister is coming Thursday." Bram has started calling it "the gallery".' },
+  3: { icon: '🗺️', title: 'Odile\u2019s notebooks', text: 'In the back of a drawer Bram finds your aunt\u2019s field notebooks: maps, dig sites, half-finished plans. "She never had the money to go. You might."' },
+  4: { icon: '💌', title: 'A card from Maple Street', text: '"We hear you are looking at the Loft. Ambitious." No signature. Bram pins it to the wall behind the till.' },
+  5: { icon: '📰', title: 'In the papers', text: 'The Courier runs a column: "The shop that became a museum." Harringate & Cole send a catalogue, addressed to The Director.' },
+  6: { icon: '🚢', title: 'Bigger things', text: 'A crate arrives too large for the door. "We are going to need a bigger building," says Bram, not for the first time.' },
+  7: { icon: '🎩', title: 'The Imperial takes notice', text: 'The director of the Imperial City Museum visits, alone, and stays two hours. On the way out: "Your aunt would be insufferable about this."' },
+  8: { icon: '🏅', title: 'A national name', text: 'School trips arrive by the coachload. Bram has a uniform now, and a staff of his own. He still locks up himself.' },
+  9: { icon: '👑', title: 'An invitation', text: 'The Grand Palace stands empty and the city wants a tenant worthy of it. They ask for you by name.' },
+  10: { icon: '🌍', title: 'A wonder of the world', text: 'On the wall of the Grand Hall hangs a small brass plate: "For Odile, who always said so."' },
+};

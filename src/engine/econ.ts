@@ -57,6 +57,8 @@ export interface RoomStats {
 
 /** visitors per day = VISITOR_K x appeal^0.7 x footfall x buzz x price */
 export const VISITOR_K = 1.7;
+/** pieces on show before a museum stops feeling thin */
+export const FULL_SHOW = 8;
 export const THEME_MATCH = 1.5;
 export const THEME_MISS = 0.75;
 export const WING_BONUS = 1.15;
@@ -95,11 +97,13 @@ export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
     + 0.07 * rs.lighting;
   const free = 1 - floorUsed / tiles;
   const crowd = free >= 0.5 ? 1 : Math.max(0.6, 1 - (0.5 - free) * 1.33);
-  const quality = Math.min(1, ((decorMult - 1) / 0.5 * 0.55 + (finishMult - 1) / 0.5 * 0.45)) * crowd;
+  // a room is rated on how much there is to see, how it is dressed and how it is finished
+  const artFill = Math.min(1, pieces / Math.max(4, tiles * 0.5));
+  const quality = Math.min(1, artFill * 0.35 + (decorMult - 1) / 0.5 * 0.4 + (finishMult - 1) / 0.5 * 0.25) * crowd;
   const appeal = base * decorMult * finishMult * crowd * wing;
   return {
     roomId, tiles, pieces, matching, base, decorPts, decorMult, finishMult, crowd, wing,
-    appeal, quality, stars: Math.round(quality * 10) / 2,
+    appeal, quality, stars: Math.round((pieces > 0 ? 1 + quality * 4 : quality * 4) * 2) / 2,
   };
 }
 
@@ -163,8 +167,10 @@ export function computeStats(s: GameState): MuseumStats {
   const priceFactor = Math.max(0, 1.5 - 0.5 * Math.pow(r, 1.5));
   const buzzMult = 0.75 + 0.0075 * s.buzz;
   const marketing = s.marketingDays > 0 ? 1.3 : 1;
+  // a couple of objects is a curiosity; it takes a handful before people make the trip
+  const sizeFactor = Math.min(1, 0.3 + 0.7 * displayed / FULL_SHOW);
   const visitors = appeal <= 0 ? 0
-    : VISITOR_K * Math.pow(appeal, 0.7) * b.footfall * buzzMult * priceFactor * marketing;
+    : VISITOR_K * Math.pow(appeal, 0.7) * b.footfall * buzzMult * priceFactor * marketing * sizeFactor;
 
   let boxes = 0, gifts = 0, cafes = 0;
   for (const d of s.decor) {

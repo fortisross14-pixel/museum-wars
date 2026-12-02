@@ -18,7 +18,7 @@ import { MuseumView, setView, getView } from '../three/view';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID } from '../data/decor';
 import { STYLES, placementKind, TYPE_ICON } from '../data/styles';
-import { LEVELS, LEVEL_NAMES, WEEKDAYS, UNLOCK } from '../data/world';
+import { LEVELS, LEVEL_NAMES, WEEKDAYS, UNLOCK, INTRO } from '../data/world';
 import type { Artifact } from '../data/types';
 import { ArtThumb, RarityTag, StyleTag, Stars, Bar, Modal, DecorThumb } from './common';
 import { useGame } from './useGame';
@@ -163,6 +163,7 @@ function Title() {
 }
 
 function StarterPick() {
+  const [page, setPage] = useState(0);
   const [round, setRound] = useState(0);
   const [choices, setChoices] = useState<Artifact[]>(() => starterChoices(0));
   const choose = (a: Artifact) => {
@@ -176,13 +177,30 @@ function StarterPick() {
       setUi({ sectionId: b.sections[0].id, focusRoom: b.sections[0].rooms[0].id, panel: 'collection' });
     }
   };
+  if (page < INTRO.length) {
+    const c = INTRO[page];
+    return (
+      <div className="title-screen">
+        <div className="title-card story">
+          <div className="title-logo">{c.icon}</div>
+          <h2>{c.title}</h2>
+          <p className="story-text">{c.text}</p>
+          <div className="dots">{INTRO.map((_, i) => <i key={i} className={i === page ? 'on' : ''} />)}</div>
+          <button className="btn big primary" onClick={() => setPage(page + 1)}>
+            {page === INTRO.length - 1 ? 'Open the trunk' : 'Next'}
+          </button>
+          <button className="link center-text" onClick={() => setPage(INTRO.length)}>Skip</button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="title-screen">
       <div className="title-card wide">
-        <h2>{round === 0 ? 'Choose your first treasure' : 'And one to keep it company'}</h2>
+        <h2>{round === 0 ? 'Aunt Odile\u2019s trunk' : 'One more, from the attic'}</h2>
         <p className="muted">{round === 0
-          ? 'Your late aunt left you a shopfront and one thing from her collection.'
-          : 'A second piece from the attic. Pick one.'}</p>
+          ? 'Three things survived. Bram says you may keep one; the rest are promised elsewhere.'
+          : 'Under a dust sheet, three more. Choose a companion piece.'}</p>
         <div className="starter-row">
           {choices.map(a => (
             <button key={a.id} className="starter" onClick={() => choose(a)}>

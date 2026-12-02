@@ -821,7 +821,7 @@ export class MuseumView {
   private stepAgents(dt: number) {
     if (dt <= 0) return;
     const st = stats();
-    const want = st.visitors <= 0 ? 0 : Math.min(26, Math.round(1.5 + Math.sqrt(st.visitors) * 0.85));
+    const want = st.visitors <= 0 ? 0 : Math.min(26, Math.round(0.6 + Math.sqrt(st.visitors) * 0.5));
     this.spawnIn -= dt;
     if (this.spawnIn <= 0 && this.agents.length < want) {
       this.spawnAgent();

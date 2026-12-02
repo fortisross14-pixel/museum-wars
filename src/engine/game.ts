@@ -11,7 +11,7 @@ import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { RARITY_BANDS, rarityIndex, placementKind, STYLES } from '../data/styles';
 import {
   HOUSES, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
-  LEVEL_UNLOCKS, UNLOCK, RIVALS,
+  LEVEL_UNLOCKS, UNLOCK, RIVALS, STORY, OPENING,
 } from '../data/world';
 import {
   S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave,
@@ -205,6 +205,7 @@ export function takeStarter(artId: string, last: boolean) {
   s.pieces.push({ artId, source: 'starter', acquiredDay: 1, placement: null });
   if (last) {
     s.started = true;
+    s.eventCard = { id: s.nextUid++, ...OPENING };
     rollMarket(true);
     backupSave();                 // keep the previous museum's save, just in case
     saveGame();
@@ -340,6 +341,8 @@ export function checkProgress() {
   if (st.level > s.level) {
     s.level = st.level;
     news('good', `Level ${st.level}: ${LEVEL_NAMES[st.level - 1]}! ${LEVEL_UNLOCKS[st.level] ?? ''}`);
+    const beat = STORY[st.level];
+    if (beat && !s.eventCard) s.eventCard = { id: s.nextUid++, ...beat };
     bumpLayout();
   }
   const rank = playerRank(s, st.prestige);
