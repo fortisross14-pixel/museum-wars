@@ -31,7 +31,7 @@ export function Panel() {
     <div className="panel">
       <div className="panel-head">
         <h2>{id === 'room' ? roomInfo(ui.focusRoom).room.name : TITLES[id]}</h2>
-        <button className="x" onClick={() => setUi({ panel: null })}>✕</button>
+        <button className="x" aria-label="Close" onClick={() => setUi({ panel: null })}>✕</button>
       </div>
       <div className="panel-body">
         {id === 'collection' && <Collection />}
@@ -143,7 +143,7 @@ function Decorate() {
                 <DecorThumb def={d} size={64} />
                 <b>{d.name}</b>
                 {locked ? <span className="small muted">Level {d.levelReq}</span>
-                  : <span className="small">{fmt(d.cost)} · +{d.points}{d.perk ? ' 💵' : ''}</span>}
+                  : <span className="small"><span className={s.money < d.cost ? 'bad-text' : ''}>{fmt(d.cost)}</span> · +{d.points}{d.perk ? ' 💵' : ''}</span>}
               </button>
             );
           })}
@@ -322,6 +322,7 @@ function Auctions() {
               <div className="grow">
                 <b>{h.name}</b>
                 <div className="small muted">{sale.day + 1 - s.day > 0 ? 'Open today and tomorrow' : 'Last day'}{h.fee ? ` · entry ${fmt(h.fee)}` : ' · free entry'}</div>
+                {s.money < h.fee && <div className="small bad-text">You need {fmt(h.fee - s.money)} more for the entry fee.</div>}
               </div>
               <button className="btn primary" disabled={s.money < h.fee}
                 onClick={() => setUi({ modal: { type: 'auction', saleId: sale.id }, panel: null, selected: null })}>Attend</button>
@@ -395,6 +396,7 @@ function Digs() {
         })}
       </div>
       <h3>Send a team</h3>
+      {s.expeditions.length >= 2 && <div className="note">Both teams are out. Wait for one to come back.</div>}
       <div className="grid sites">
         {SITES.map(sd => (
           <button key={sd.id} className={'tile' + (site === sd.id ? ' on' : '')} onClick={() => setSite(sd.id)}>
@@ -413,7 +415,8 @@ function Digs() {
                 <div className="grow">
                   <b>{t.name}</b>
                   <div className="small muted">{locked ? `Level ${t.levelReq}` : `${t.days} days · up to `}
-                    {!locked && <span style={{ color: top.hex }}>{top.name}</span>}</div>
+                    {!locked && <b style={{ display: 'inline', color: 'var(--ink)' }}>{top.name}</b>}
+                    {!locked && s.money < t.cost && <span className="bad-text"> · need {fmt(t.cost - s.money)} more</span>}</div>
                 </div>
                 <button className="btn primary" disabled={locked || s.money < t.cost || s.expeditions.length >= 2}
                   onClick={() => startExpedition(site, i)}>{fmt(t.cost)}</button>

@@ -37,7 +37,7 @@ export const fx = {
   sound: null as null | ((name: 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig') => void),
 };
 export function toast(kind: Toast['kind'], text: string) {
-  fx.toasts.push({ id: fx.nextToast++, kind, text });
+  fx.toasts.push({ id: fx.nextToast++, kind, text, at: Date.now() });
   if (fx.toasts.length > 4) {
     // drop the least important first, so a rent warning is never the one pushed out
     let i = fx.toasts.findIndex(t => t.kind === 'info');
@@ -46,6 +46,13 @@ export function toast(kind: Toast['kind'], text: string) {
   }
   if (kind !== 'info') fx.sound?.(kind);
   notify();
+}
+/** drop toasts older than `ms`; each one times out on its own clock */
+export function expireToasts(ms: number) {
+  const cut = Date.now() - ms;
+  const n = fx.toasts.length;
+  fx.toasts = fx.toasts.filter(t => t.at > cut);
+  if (fx.toasts.length !== n) notify();
 }
 export function dismissToast(id: number) {
   const i = fx.toasts.findIndex(t => t.id === id);

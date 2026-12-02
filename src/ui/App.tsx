@@ -1,9 +1,9 @@
 /* ============================================================
    APP SHELL — canvas, HUD, dock, selection card, modals.
    ============================================================ */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  S, hasState, ui, setUi, fx, dismissToast, setState, saveGame, toast,
+  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast,
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
@@ -46,11 +46,22 @@ export default function App() {
     raf = requestAnimationFrame(loop);
     const onKey = (e: KeyboardEvent) => {
       if (!hasState() || !S().started || (e.target as HTMLElement).tagName === 'INPUT') return;
-      if (e.key === ' ') { e.preventDefault(); if (!ui.modal) setSpeed(S().speed === 0 ? 1 : 0); }
-      else if (e.key === 'Escape') setUi({ placing: null, selected: null, panel: null });
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.key === 'Escape') {
+        const m = ui.modal;
+        if (m && (m.type === 'rent' || m.type === 'move' || m.type === 'settings')) setUi({ modal: null });
+        else if (!m) setUi({ placing: null, selected: null, panel: null });
+        return;
+      }
+      if (ui.modal || S().eventCard || S().gameOver) return;      // minigames handle their own keys
+      if (e.key === ' ') {
+        // a focused button already reacts to Space; do not toggle the clock as well
+        if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+        e.preventDefault(); setSpeed(S().speed === 0 ? 1 : 0);
+      }
       else if (e.key === 'q' || e.key === 'Q') view.rotate(-1);
       else if (e.key === 'e' || e.key === 'E') view.rotate(1);
-      else if (e.key >= '1' && e.key <= '3' && !ui.modal) setSpeed([1, 2, 4][+e.key - 1]);
+      else if (e.key >= '1' && e.key <= '3') setSpeed([1, 2, 4][+e.key - 1]);
     };
     window.addEventListener('keydown', onKey);
     fx.sound = sfx;
@@ -72,6 +83,25 @@ export default function App() {
 
   const live = hasState();
   const started = live && S().started;
+  const panelId = ui.placing ? null : ui.panel, hasSel = !!ui.selected, placing = !!ui.placing;
+  const [vw, setVw] = useState(0);
+  useEffect(() => {
+    const onResize = () => setVw(window.innerWidth * 10000 + window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  useLayoutEffect(() => {
+    const view = getView();
+    if (!view) return;
+    const narrow = window.innerWidth <= 900;
+    const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
+    const panel = document.querySelector('.panel')?.getBoundingClientRect();
+    const card = document.querySelector('.sel-card')?.getBoundingClientRect();
+    let bottom = 84, right = 0;
+    if (panel) { if (narrow) bottom = window.innerHeight - panel.top; else right = window.innerWidth - panel.left; }
+    if (card) bottom = Math.max(bottom, window.innerHeight - card.top);
+    view.setInsets(top, right, bottom, 0);
+  }, [panelId, hasSel, placing, started, vw]);
   if (noGL) {
     return (
       <div className="title-screen"><div className="title-card">
@@ -180,7 +210,7 @@ function TopBar() {
   const rentWarn = s.money < st.rent && daysToRent <= 2;
   return (
     <div className="topbar">
-      <button className="tb-block tb-name" onClick={() => setUi({ panel: ui.panel === 'museum' ? null : 'museum', selected: null })}>
+      <button className="tb-block tb-name" onClick={() => { if (!ui.placing) setUi({ panel: ui.panel === 'museum' ? null : 'museum', selected: null }); }}>
         <span className="tb-title">{s.museumName}</span>
         <span className="tb-sub">Lv {level}<span className="lvname"> · {LEVEL_NAMES[level - 1]}</span></span>
         <Bar value={prog} color="#f0b23c" />
@@ -239,7 +269,7 @@ function SideInfo() {
         </button>
       )}
       {rs && room && (
-        <button className="chip room" onClick={() => setUi({ panel: ui.panel === 'room' ? null : 'room', selected: null })}>
+        <button className="chip room" onClick={() => { if (!ui.placing) setUi({ panel: ui.panel === 'room' ? null : 'room', selected: null }); }}>
           <span className="chip-ico">{room.theme ? STYLES[room.theme].icon : '🚪'}</span>
           <span className="chip-body">
             <b>{roomInfo(ui.focusRoom).room.name}</b>
@@ -335,7 +365,7 @@ function SelectionCard() {
     if (!d || !def) return null;
     return (
       <div className="sel-card">
-        <button className="x" onClick={close}>✕</button>
+        <button className="x" aria-label="Close" onClick={close}>✕</button>
         <div className="row gap8">
           <DecorThumb def={def} />
           <div className="grow">
@@ -363,7 +393,7 @@ function SelectionCard() {
   const startPlace = () => setUi({ placing: { what: 'art', kind: placementKind(a), artId: a.id }, panel: null });
   return (
     <div className="sel-card">
-      <button className="x" onClick={close}>✕</button>
+      <button className="x" aria-label="Close" onClick={close}>✕</button>
       <div className="row gap8">
         <ArtThumb art={a} size={84} />
         <div className="grow">
@@ -460,6 +490,7 @@ function Modals() {
         <p className="big-num">{fmt(room.rent)}<small> / week</small></p>
         <p className="muted">{roomGeo(m.roomId).tiles.length} floor tiles. You pay {fmt(rentNow(m.roomId))} today for the rest of this week.</p>
         {!ok && <p className="note">Rent a room next to it first.</p>}
+        {ok && s.money < rentNow(m.roomId) && <p className="note">You need {fmt(rentNow(m.roomId) - s.money)} more.</p>}
         <div className="row gap8 center">
           <button className="btn big primary" disabled={!ok || s.money < rentNow(m.roomId)}
             onClick={() => { if (rentRoom(m.roomId)) setUi({ modal: null, focusRoom: m.roomId }); }}>
@@ -478,6 +509,7 @@ function Modals() {
         <h2>Move to {b.name}?</h2>
         <p className="big-num">{fmt(cost)}<small> to move in</small></p>
         <p className="muted">Then {fmt(b.sections[0].rooms[0].rent)} a week for the first room. Your pieces go into storage, decorations are sold at half price, and floors, paint and themes stay behind.</p>
+        {s.money < cost && <p className="note">You need {fmt(cost - s.money)} more.</p>}
         <div className="row gap8 center">
           <button className="btn big primary" disabled={s.money < cost}
             onClick={() => {
@@ -552,12 +584,12 @@ function ResetButton() {
 
 function Toasts() {
   const list = fx.toasts;
+  const any = list.length > 0;
   useEffect(() => {
-    if (!list.length) return;
-    const id = list[0].id;
-    const t = setTimeout(() => dismissToast(id), 3600);
-    return () => clearTimeout(t);
-  }, [list.length, list[0]?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+    if (!any) return;
+    const t = setInterval(() => expireToasts(3800), 400);
+    return () => clearInterval(t);
+  }, [any]);
   return (
     <div className="toasts">
       {list.map(t => (

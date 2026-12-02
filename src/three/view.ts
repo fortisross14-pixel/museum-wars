@@ -65,6 +65,20 @@ function box(w: number, h: number, d: number): THREE.BoxGeometry {
   return g;
 }
 const TRIM = '#f3efe6';
+const wallCache = new Map<string, THREE.BoxGeometry>();
+/** a box whose +Z face is group 1 (paint) and every other face group 0 (trim): 2 draws, not 6 */
+function wallBox(w: number, h: number, d: number): THREE.BoxGeometry {
+  const key = w + '|' + h + '|' + d;
+  let g = wallCache.get(key);
+  if (!g) {
+    g = new THREE.BoxGeometry(w, h, d);
+    const i = Array.from(g.index!.array);
+    g.setIndex([...i.slice(0, 24), ...i.slice(30, 36), ...i.slice(24, 30)]);
+    g.clearGroups(); g.addGroup(0, 30, 0); g.addGroup(30, 6, 1);
+    wallCache.set(key, g);
+  }
+  return g;
+}
 const BLOB_GEO = new THREE.CircleGeometry(0.17, 10);
 const BLOB_MAT = new THREE.MeshBasicMaterial({ color: 0x1c1a26, transparent: true, opacity: 0.2, depthWrite: false });
 
@@ -132,11 +146,15 @@ export class MuseumView {
   private builtSection = '';
   private builtBuilding = '';
   private builtFocus = '';
+  private userMoved = false;
+  private insetGoal = { top: 0, right: 0, bottom: 0, left: 0 };
+  private inset = { top: 0, right: 0, bottom: 0, left: 0 };
   private camRoom = '';
   private builtPlacing: Placing | null = null;
   private builtSel: Selection = null;
   private markerPulse = 0;
   private markersDirty = true;
+  private markerMat: THREE.Material | null = null;
   private shadowDirty = true;
   private warnedFor: Placing | null = null;
   private selDirty = true;
@@ -172,8 +190,11 @@ export class MuseumView {
     canvas.addEventListener('pointermove', this.onMove);
     canvas.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('pointercancel', this.onUp);
+    canvas.addEventListener('lostpointercapture', this.onUp);
+    canvas.addEventListener('contextmenu', this.onContext);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('resize', this.resize);
+    canvas.addEventListener('webglcontextrestored', this.onRestored);
     this.resize();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
@@ -183,10 +204,13 @@ export class MuseumView {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.resize);
+    this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
     this.canvas.removeEventListener('pointerdown', this.onDown);
     this.canvas.removeEventListener('pointermove', this.onMove);
     this.canvas.removeEventListener('pointerup', this.onUp);
     this.canvas.removeEventListener('pointercancel', this.onUp);
+    this.canvas.removeEventListener('lostpointercapture', this.onUp);
+    this.canvas.removeEventListener('contextmenu', this.onContext);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.renderer.dispose();
   }
@@ -197,28 +221,44 @@ export class MuseumView {
     this.updateWallTargets();
     this.markersDirty = true;       // markers depend on which walls are up
   }
-  zoomBy(f: number) { this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * f, 4, 60); }
+  zoomBy(f: number) {
+    this.zoomGoal = THREE.MathUtils.clamp(this.zoomGoal * f, 4, 60);
+    this.userMoved = true;
+  }
+  /** how much of each canvas edge the HUD covers, in CSS pixels */
+  setInsets(top: number, right: number, bottom: number, left: number) {
+    const g = this.insetGoal;
+    if (g.top === top && g.right === right && g.bottom === bottom && g.left === left) return;
+    g.top = top; g.right = right; g.bottom = bottom; g.left = left;
+    // keep the room framed in what is left of the screen, unless the player has taken the camera
+    if (!this.userMoved && this.camRoom) this.focus(this.camRoom);
+  }
+  /** zoom (world units across the full canvas height) that fits a w x d footprint in the visible area */
+  private fitZoom(sum: number, pad: number): number {
+    const cw = this.canvas.clientWidth, ch = Math.max(1, this.canvas.clientHeight);
+    const g = this.insetGoal;
+    const visW = Math.max(120, cw - g.left - g.right), visH = Math.max(120, ch - g.top - g.bottom);
+    const horiz = sum * 0.707 + 1.4 + pad;
+    const vert = sum * 0.707 * Math.sin(ELEV) + WALL_H * Math.cos(ELEV) + 1 + pad;
+    // vertical world units per visible pixel, scaled up to the whole canvas
+    const perPx = Math.max(vert * 1.12 / visH, horiz * 1.08 / visW);
+    return THREE.MathUtils.clamp(perPx * ch, 4, 60);
+  }
   /** pull back to see the whole floor */
   fitAll() {
     const section = building().sections.find(x => x.id === ui.sectionId);
     if (!section) return;
     const bd = sectionBounds(section);
     this.targetGoal.set((bd.minX + bd.maxX) / 2, 0.6, (bd.minZ + bd.maxZ) / 2);
-    const sum = (bd.maxX - bd.minX) + (bd.maxZ - bd.minZ);
-    const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
-    const horiz = sum * 0.707 + 2;
-    const vert = sum * 0.707 * Math.sin(ELEV) + WALL_H * Math.cos(ELEV) + 1.5;
-    this.zoomGoal = THREE.MathUtils.clamp(Math.max(vert * 1.5, horiz / aspect * 1.1), 6, 60);
+    this.zoomGoal = this.fitZoom((bd.maxX - bd.minX) + (bd.maxZ - bd.minZ), 0.6);
+    this.userMoved = false;
   }
   /** frame a room (and make it the focused one) */
   focus(roomId: string, snap = false) {
     const g = roomGeo(roomId);
     this.targetGoal.set(g.cx, 0.6, g.cz);
-    const sum = (g.maxX - g.minX) + (g.maxZ - g.minZ);
-    const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
-    const horiz = sum * 0.707 + 1.4;
-    const vert = sum * 0.707 * Math.sin(ELEV) + WALL_H * Math.cos(ELEV) + 1;
-    this.zoomGoal = THREE.MathUtils.clamp(Math.max(vert * 1.55, horiz / aspect * 1.12), 6, 60);
+    this.zoomGoal = this.fitZoom((g.maxX - g.minX) + (g.maxZ - g.minZ), 0);
+    this.userMoved = false;
     if (snap) { this.target.copy(this.targetGoal); this.zoom = this.zoomGoal; }
   }
 
@@ -235,8 +275,13 @@ export class MuseumView {
   private resize = () => {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
+    this.shadowDirty = true;
+    // a rotated phone should still show the whole room, unless the player has moved the camera
+    if (!this.userMoved && this.camRoom && hasState()) this.focus(this.camRoom);
   };
+  private onRestored = () => { this.shadowDirty = true; };
 
   private frame = (now: number) => {
     if (this.disposed) return;
@@ -295,6 +340,10 @@ export class MuseumView {
       const m = o as THREE.Mesh;
       if (m.userData.ownGeo && m.geometry) m.geometry.dispose();
       if (o instanceof THREE.Sprite && o.userData.own) { o.material.map?.dispose(); o.material.dispose(); }
+      if ((o as THREE.InstancedMesh).isInstancedMesh) {
+        (o as THREE.InstancedMesh).dispose();
+        ((o as THREE.Mesh).material as THREE.Material).dispose();
+      }
     });
     g.clear();
   }
@@ -409,10 +458,10 @@ export class MuseumView {
         const attach = new THREE.Group();
         root.add(body, attach);
         const inner = mat(wallColor), trim = mat(rs.rented ? TRIM : '#858e9a');
-        const mats = [trim, trim, trim, trim, inner, trim];
+        const mats = [trim, inner];
         const across = roomAt(section, w.x + DX[w.side], w.z + DZ[w.side]);
         if (!w.door) {
-          const mesh = new THREE.Mesh(box(1, WALL_H, WALL_T), mats);
+          const mesh = new THREE.Mesh(wallBox(1, WALL_H, WALL_T), mats);
           mesh.position.set(0, WALL_H / 2, WALL_T / 2);
           mesh.castShadow = true; mesh.receiveShadow = true;
           body.add(mesh);
@@ -423,11 +472,11 @@ export class MuseumView {
           body.add(skirt);
         } else {
           for (const sx of [-0.46, 0.46]) {
-            const jamb = new THREE.Mesh(box(0.08, WALL_H, WALL_T), mats);
+            const jamb = new THREE.Mesh(wallBox(0.08, WALL_H, WALL_T), mats);
             jamb.position.set(sx, WALL_H / 2, WALL_T / 2); jamb.castShadow = true;
             body.add(jamb);
           }
-          const lintel = new THREE.Mesh(box(1, 0.36, WALL_T), mats);
+          const lintel = new THREE.Mesh(wallBox(1, 0.36, WALL_T), mats);
           lintel.position.set(0, WALL_H - 0.18, WALL_T / 2); lintel.castShadow = true;
           body.add(lintel);
           const open = w.door.to === 'outside' ? rs.rented : (rs.rented && s.rooms[w.door.to]?.rented);
@@ -544,7 +593,9 @@ export class MuseumView {
     if (!pl || !hasState()) return;
     const slots = freeSlots(ui.sectionId, pl.kind);
     const up = new Set(this.walls.filter(w => w.target === 1).map(w => w.root.name));
+    this.markerMat?.dispose();
     const m = new THREE.MeshBasicMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.5, depthWrite: false });
+    this.markerMat = m;
     for (const sl of slots) {
       let mesh: THREE.Mesh;
       if (sl.kind === 'floor') {
@@ -858,7 +909,12 @@ export class MuseumView {
     const aspect = w / h;
     const half = this.zoom / 2;
     const c = this.camera;
-    c.left = -half * aspect; c.right = half * aspect; c.top = half; c.bottom = -half;
+    const ins = this.inset, ig = this.insetGoal;
+    ins.top += (ig.top - ins.top) * k; ins.bottom += (ig.bottom - ins.bottom) * k;
+    ins.left += (ig.left - ins.left) * k; ins.right += (ig.right - ins.right) * k;
+    const perPx = this.zoom / h;
+    const ox = (ins.left - ins.right) / 2 * perPx, oy = (ins.top - ins.bottom) / 2 * perPx;
+    c.left = -half * aspect - ox; c.right = half * aspect - ox; c.top = half + oy; c.bottom = -half + oy;
     const dir = new THREE.Vector3(Math.cos(ELEV) * Math.sin(this.az), Math.sin(ELEV), Math.cos(ELEV) * Math.cos(this.az));
     c.position.copy(this.target).addScaledVector(dir, 80);
     c.lookAt(this.target);
@@ -874,8 +930,10 @@ export class MuseumView {
     const r = this.canvas.getBoundingClientRect();
     return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   }
+  private onContext = (e: Event) => { e.preventDefault(); };
   private onDown = (e: PointerEvent) => {
-    this.canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    try { this.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 1) {
       this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
@@ -886,40 +944,60 @@ export class MuseumView {
       this.dragging = true;
     }
   };
+  /** move the camera target by a screen-space drag, keeping the building within reach */
+  private panBy(dx: number, dy: number) {
+    const perPx = this.zoom / Math.max(1, this.canvas.clientHeight);
+    const sa = Math.sin(this.az), ca = Math.cos(this.az);
+    const t = this.targetGoal;
+    t.x += -dx * perPx * ca - dy * perPx / Math.sin(ELEV) * sa;
+    t.z += dx * perPx * sa - dy * perPx / Math.sin(ELEV) * ca;
+    const section = building().sections.find(x => x.id === ui.sectionId);
+    if (section) {
+      const bd = sectionBounds(section);
+      t.x = THREE.MathUtils.clamp(t.x, bd.minX - 4, bd.maxX + 4);
+      t.z = THREE.MathUtils.clamp(t.z, bd.minZ - 4, bd.maxZ + 4);
+    }
+    this.target.copy(t);
+    this.userMoved = true;
+  }
   private onMove = (e: PointerEvent) => {
     const p = this.pointers.get(e.pointerId);
     if (!p) { if (e.pointerType === 'mouse') this.hover(e); return; }
+    // a mouse drag whose button-up was swallowed (context menu, lost focus): let go
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      this.pointers.delete(e.pointerId);
+      this.downAt = null; this.dragging = false;
+      return;
+    }
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (this.pointers.size === 2) {
       const [a, b] = [...this.pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (this.pinchDist > 0) this.zoomBy(this.pinchDist / d);
-      this.pinchDist = d;
+      if (this.pinchDist > 0 && d > 0) this.zoomBy(this.pinchDist / d);
+      if (d > 0) this.pinchDist = d;
       this.zoom = this.zoomGoal;
+      this.panBy(dx / 2, dy / 2);          // two fingers also drag the view
       return;
     }
-    if (this.downAt && !this.dragging && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 7) this.dragging = true;
-    if (this.dragging) {
-      const perPx = this.zoom / Math.max(1, this.canvas.clientHeight);
-      const right = new THREE.Vector3(Math.cos(this.az), 0, -Math.sin(this.az));
-      const fwd = new THREE.Vector3(Math.sin(this.az), 0, Math.cos(this.az));
-      this.targetGoal.addScaledVector(right, -dx * perPx);
-      this.targetGoal.addScaledVector(fwd, -dy * perPx / Math.sin(ELEV));
-      this.target.copy(this.targetGoal);
-    }
+    const slop = e.pointerType === 'mouse' ? 6 : 12;
+    if (this.downAt && !this.dragging && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > slop) this.dragging = true;
+    if (this.dragging) this.panBy(dx, dy);
   };
   private onUp = (e: PointerEvent) => {
     const had = this.pointers.delete(e.pointerId);
     if (!had) return;
     if (this.pointers.size === 0) {
-      if (!this.dragging && this.downAt && e.type === 'pointerup') this.tap(e);
+      if (!this.dragging && this.downAt && e.type === 'pointerup' && e.button === 0) this.tap(e);
       this.downAt = null; this.dragging = false; this.pinchDist = 0;
     }
   };
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    this.zoomBy(e.deltaY > 0 ? 1.12 : 0.89);
+    if (!e.deltaY) return;
+    // scale with the size of the scroll so a trackpad glides and a mouse notch is ~12%
+    const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    this.zoomBy(Math.exp(THREE.MathUtils.clamp(d, -120, 120) * 0.0012));
   };
 
   private hover(e: PointerEvent) {
@@ -944,10 +1022,22 @@ export class MuseumView {
     if (!hasState()) return;
     const s = S();
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
-    // 1. placing something: only the glowing markers count
+    // 1. placing something: a glowing marker places it; a tap on another room looks there instead
     if (ui.placing) {
       const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
-      if (hit) this.placeAt(hit.object.userData.slot as Slot);
+      if (hit) { this.placeAt(hit.object.userData.slot as Slot); return; }
+      // fingers are blunt: accept the nearest marker within a small radius
+      const r = this.canvas.getBoundingClientRect();
+      let best: THREE.Object3D | null = null, bestD = e.pointerType === 'mouse' ? 10 : 26;
+      const v = new THREE.Vector3();
+      for (const m of this.markers.children) {
+        m.getWorldPosition(v).project(this.camera);
+        const d = Math.hypot(r.left + (v.x + 1) / 2 * r.width - e.clientX, r.top + (1 - v.y) / 2 * r.height - e.clientY);
+        if (d < bestD) { bestD = d; best = m; }
+      }
+      if (best) { this.placeAt(best.userData.slot as Slot); return; }
+      const room = this.roomUnder();
+      if (room && s.rooms[room]?.rented && room !== ui.focusRoom) setUi({ focusRoom: room });
       return;
     }
     // 2. a "to let" sign
@@ -967,18 +1057,22 @@ export class MuseumView {
       if (visible && sel) { setUi({ selected: sel, panel: null }); return; }
     }
     // 4. the floor: focus (or offer to rent) the room under the pointer
-    const ray = this.raycaster.ray;
-    if (ray.direction.y < 0) {
-      const t = -ray.origin.y / ray.direction.y;
-      const x = Math.floor(ray.origin.x + ray.direction.x * t), z = Math.floor(ray.origin.z + ray.direction.z * t);
-      const section = building().sections.find(sec => sec.id === ui.sectionId)!;
-      const roomId = roomAt(section, x, z);
-      if (roomId) {
-        if (!s.rooms[roomId].rented) { setUi({ modal: { type: 'rent', roomId }, selected: null }); return; }
-        if (roomId !== ui.focusRoom) { setUi({ focusRoom: roomId, selected: null }); return; }
-      }
+    const roomId = this.roomUnder();
+    if (roomId) {
+      if (!s.rooms[roomId].rented) { setUi({ modal: { type: 'rent', roomId }, selected: null }); return; }
+      if (roomId !== ui.focusRoom) { setUi({ focusRoom: roomId, selected: null }); return; }
     }
     if (ui.selected) setUi({ selected: null });
+  }
+
+  /** the room whose floor is under the raycaster's current ray */
+  private roomUnder(): string | null {
+    const ray = this.raycaster.ray;
+    if (ray.direction.y >= 0) return null;
+    const t = -ray.origin.y / ray.direction.y;
+    const x = Math.floor(ray.origin.x + ray.direction.x * t), z = Math.floor(ray.origin.z + ray.direction.z * t);
+    const section = building().sections.find(sec => sec.id === ui.sectionId);
+    return section ? roomAt(section, x, z) : null;
   }
 
   private placeAt(sl: Slot) {

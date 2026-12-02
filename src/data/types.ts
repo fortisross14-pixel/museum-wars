@@ -180,7 +180,7 @@ export interface LedgerDay {
   other: number;          // net of one-off income and spending
 }
 
-export interface Toast { id: number; kind: 'good' | 'bad' | 'info'; text: string; }
+export interface Toast { id: number; kind: 'good' | 'bad' | 'info'; text: string; at: number; }
 
 export interface NewsItem { day: number; kind: 'good' | 'bad' | 'info'; text: string; }
 

@@ -459,6 +459,7 @@ export function dismissEvent() {
   if (e.buzz) s.buzz = Math.max(0, Math.min(100, s.buzz + e.buzz));
   s.eventCard = null;
   if (e.artId) { acquire(e.artId, 'event'); return; }
+  checkProgress();
   notify();
 }
 
@@ -634,7 +635,7 @@ export function moveDecor(uid: number, pl: Placement): boolean {
   const ok = slotFree(pl);
   if (ok) d.placement = { ...pl, rot: pl.rot ?? d.placement.rot ?? 0 };
   s.decor.splice(i, 0, d); occCache = null;
-  if (ok) bumpLayout();
+  if (ok) { bumpLayout(); checkProgress(); }
   return ok;
 }
 export function sellDecor(uid: number) {
@@ -663,7 +664,7 @@ export function rotateDecor(uid: number) {
 export function canRent(roomId: string): boolean {
   const s = S();
   const { room } = roomInfo(roomId);
-  if (s.rooms[roomId]?.rented) return false;
+  if (!s.rooms[roomId] || s.rooms[roomId].rented) return false;     // not in this building, or already ours
   return room.doors.some(d => d.to === 'outside' || s.rooms[d.to]?.rented);
 }
 /** days left until the weekly rent falls due (1..7) */

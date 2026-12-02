@@ -183,7 +183,9 @@ export function CharmGame({ offerId }: { offerId: number }) {
     }, 800);
   };
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); stop(); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (playing && !e.repeat && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); stop(); }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
