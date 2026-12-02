@@ -50,7 +50,6 @@ function mulberry32(seed: number): () => number {
 const rnd = (p: P, a: number, b: number) => a + (b - a) * p.r();
 const ri = (p: P, a: number, b: number) => Math.floor(a + (b - a + 1) * p.r());
 const pk = <T,>(p: P, arr: readonly T[]): T => arr[Math.floor(p.r() * arr.length)];
-const hsl = (h: number, s: number, l: number, a = 1) => `hsla(${h},${s}%,${l}%,${a})`;
 const TAU = Math.PI * 2;
 
 /* --- primitives ------------------------------------------------ */

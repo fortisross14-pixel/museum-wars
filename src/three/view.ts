@@ -472,6 +472,7 @@ export class MuseumView {
         const w = wallByName.get(pl.roomId + '|' + pl.x + ',' + pl.z + ',' + pl.side);
         if (!w) return;
         obj.position.set(0, wallY, WALL_T + 0.004);
+        if (sel?.type === 'art') obj.scale.setScalar(1.15);
         w.attach.add(obj);
       }
       this.pickables.push(obj);

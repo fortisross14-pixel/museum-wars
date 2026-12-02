@@ -256,6 +256,7 @@ function rarityOf(score: number): number {
 }
 
 const NAME_MATS: [RegExp, Mat][] = [
+  [/\(orange\)/, M(0xf2801e, 'shiny')], [/bird in space/, C.brass], [/thinker|spider/, C.bronze], [/^david$|^piet/, C.marble], [/tutankhamun/, C.gold], [/colossal/, C.basalt],
   [/gold|gilt|gilded|tumbaga/, C.gold], [/silver|denarii|chrome/, C.silver], [/brass|astrolabe/, C.brass],
   [/stainless|steel|mirror form/, C.steel], [/\biron\b/, C.iron], [/bronze/, C.bronze],
   [/turquoise/, C.turq], [/jade|green head/, C.jade], [/celadon/, C.celadon],
@@ -270,18 +271,18 @@ const NAME_MATS: [RegExp, Mat][] = [
   [/crystal|glass/, C.glassy], [/coral/, C.coral],
 ];
 const STYLE_MATS: Record<StyleId, Mat[]> = {
-  egyptian: [C.sandstone, C.limestone, C.granite, C.gold, C.lapis],
-  classical: [C.marble, C.marble, C.bronze, C.terra],
+  egyptian: [C.sandstone, C.limestone, C.granite, C.sandstone, C.limestone],
+  classical: [C.marble, C.marble, C.marble, C.limestone],
   medieval: [C.stone, C.wood, C.ivory, C.gold],
-  renaissance: [C.marble, C.bronze, C.marble],
-  baroque: [C.marble, C.bronze, C.gold],
+  renaissance: [C.marble, C.marble, C.marble, C.bronze],
+  baroque: [C.marble, C.marble, C.bronze],
   asian: [C.bronze, C.jade, C.verdigris, C.wood, C.celadon],
   romanticism: [C.bronze, C.marble],
   impressionism: [C.bronze, C.plaster],
   modernism: [C.bronze, C.steel, C.marble, M(0xd4382a, 'shiny'), M(0x2f6fc0, 'shiny'), C.black],
   contemporary: [M(0xf06a9a, 'shiny'), M(0xf08a2a, 'shiny'), M(0x2ab0a0, 'shiny'), C.steel, M(0xf2c21e, 'shiny'), M(0x8a4ac0, 'shiny'), C.white],
   popculture: [M(0xf06a9a, 'shiny'), M(0xf2c21e, 'shiny'), M(0x2f8fe0, 'shiny'), M(0xd4382a, 'shiny'), M(0x3ac08a, 'shiny')],
-  precolumbian: [C.stone, C.terra, C.jade, C.basalt, C.gold],
+  precolumbian: [C.stone, C.terra, C.stone, C.basalt, C.limestone],
   islamic: [C.brass, C.turq, C.cobalt, C.ivory],
 };
 /** accent colours for painted / inlaid detail, by style */
@@ -302,6 +303,8 @@ interface Cx {
 }
 function mainMat(art: Artifact, n: string, r: Rng): Mat {
   for (const [re, m] of NAME_MATS) if (re.test(n)) return m === C.bronze && r() < 0.3 ? C.verdigris : m;
+  if (art.type !== 'Sculpture' && art.style === 'egyptian') return pick(r, [C.gold, C.lapis, C.turq, C.alabaster, C.sandstone]);
+  if (art.type !== 'Sculpture' && art.style === 'precolumbian') return pick(r, [C.terra, C.jade, C.gold, C.stone]);
   return pick(r, STYLE_MATS[art.style] ?? STYLE_MATS.classical);
 }
 
@@ -313,7 +316,7 @@ const PLINTH_BODY: Record<StyleId, number> = {
   asian: 0x3a3a42, romanticism: 0x56627a, impressionism: 0xe6ecf0, modernism: 0xfafafa, contemporary: 0xfafafa,
   popculture: 0xffe070, precolumbian: 0xdcc6a2, islamic: 0xe9e2d2,
 };
-const GREY = M(0xb7b3aa), GREY_DK = M(0x9c988f), POST = M(0x3a4650), LABEL = M(0xfbfaf4);
+const GREY = M(0xb7b3aa), GREY_DK = M(0x9c988f), POST = M(0x55636e), LABEL = M(0xfbfaf4);
 
 /** a plinth / pedestal body whose trim colour shows the rarity. Top at y = h. */
 function plinth(g: O, w: number, h: number, d: number, art: Artifact) {
@@ -340,7 +343,7 @@ function plinth(g: O, w: number, h: number, d: number, art: Artifact) {
 function glassCase(g: O, w: number, h: number, d: number, y: number, lid: Mat = POST) {
   const o = box(g, w, h, d, M(0xcfe8f0, 'glass'), 0, y);
   o.userData.glass = true;
-  const t = 0.014;
+  const t = 0.012;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(g, t, h, t, POST, sx * (w / 2 - t / 2), y, sz * (d / 2 - t / 2));
   for (const sz of [-1, 1]) box(g, w, t, t, lid, 0, y + h - t, sz * (d / 2 - t / 2));
   for (const sx of [-1, 1]) box(g, t, t, d, lid, sx * (w / 2 - t / 2), y + h - t, 0);
@@ -407,64 +410,79 @@ function headGear(g: O, kind: number, f: Fig, hy: number, hr: number) {
   } else if (kind === 9) { // cap of hair
     ball(g, hr * 1.1, m2, 0, hy + hr * 0.2, -hr * 0.22, 0.95);
   }
-  if (kind !== 0 && kind !== 1) return;
-  if (kind === 1 && m !== m2) return;
+  void m;
+}
+/** rounded torso: waist at y, chest/shoulders at y + h */
+function torso(g: O, y: number, h: number, bulk: number, m: Mat, z = 0) {
+  const o = cyl(g, 0.135 * bulk, 0.095 * bulk, h, m, 0, y, z, 6); o.scale.z *= 0.68;
+  for (const s of [-1, 1]) ball(g, 0.052 * bulk, m, s * 0.142 * bulk, y + h - 0.02, z, 1, 1, 0);
+  cyl(g, 0.04, 0.048, 0.05, m, 0, y + h - 0.005, z, 6);
 }
 /** standing figure, feet at y = 0, about 1 unit tall, facing +Z */
 function standingFigure(p: O, f: Fig, r: Rng): THREE.Group {
   const g = sub(p);
   const { m, m2 } = f, bulk = f.bulk ?? 1, st = f.stride ?? 0;
-  const hip = 0.47, sh = 0.79, hr = 0.095, hy = 0.905;
-  const up = sub(g); // upper body can lean
-  up.position.y = hip; up.rotation.z = f.lean ?? 0;
+  const hip = 0.47, sh = 0.79, hr = 0.086, hy = 0.9;
+  const dk = tint(m, -0.1);
+  const sway = st > 0.6 ? 0 : (r() < 0.5 ? 1 : -1) * 0.018; // contrapposto
+  const up = sub(g, sway, hip, 0); // upper body can lean
+  up.rotation.z = (f.lean ?? 0) - sway * 1.5;
   if (f.robe) {
-    frustum(g, 0.36 * bulk, hip + 0.02, 0.28 * bulk, 0.6, m);
-    box(g, 0.3 * bulk, 0.03, 0.3 * bulk, m, 0, 0, 0.0);
-    // a couple of drapery folds
-    for (let i = 0; i < 3; i++) box(g, 0.03, hip * 0.8, 0.03, tint(m, -0.12), (i - 1) * 0.09 * bulk + rr(r, -0.015, 0.015), 0.02, 0.105 * bulk + 0.01).rotation.x = -0.1;
+    const sk = cyl(g, 0.1 * bulk, 0.175 * bulk, hip + 0.03, m, 0, 0, 0, 8); sk.scale.z *= 0.78;
+    const hem = cyl(g, 0.18 * bulk, 0.18 * bulk, 0.025, dk, 0, 0, 0, 8); hem.scale.z *= 0.78;
+    // drapery folds fanning from the waist
+    for (let i = 0; i < 5; i++) { const a = -1.1 + i * 0.55 + rr(r, -0.08, 0.08); limb(g, [Math.sin(a) * 0.085 * bulk, hip, Math.cos(a) * 0.07 * bulk], [Math.sin(a) * 0.17 * bulk, 0.02, Math.cos(a) * 0.135 * bulk], 0.012, 0.022, dk, 4); }
   } else {
     for (const s of [-1, 1]) {
-      const fz = s * st * 0.13;
-      limb(g, [s * 0.075, hip + 0.02, 0], [s * 0.085, 0.03, fz], 0.066 * bulk, 0.048 * bulk, m);
-      box(g, 0.09, 0.035, 0.16, m, s * 0.085, 0, fz + 0.03);
+      const free = sway !== 0 && Math.sign(sway) !== s; // the relaxed leg bends
+      const fz = s * st * 0.12, kz = free ? 0.06 : fz * 0.5, fx = s * 0.085 + (free ? s * 0.02 : 0);
+      limb(g, [s * 0.07 + sway, hip + 0.02, 0], [s * 0.078 + sway * 0.5, 0.26, kz], 0.07 * bulk, 0.054 * bulk, m, 6);
+      limb(g, [s * 0.078 + sway * 0.5, 0.26, kz], [fx, 0.035, fz + (free ? -0.03 : 0)], 0.052 * bulk, 0.04 * bulk, m, 6);
+      box(g, 0.085, 0.035, 0.16, m, fx, 0, fz + 0.03 + (free ? -0.03 : 0));
     }
-    if (f.tunic) frustum(g, 0.32 * bulk, 0.2, 0.24 * bulk, 0.7, m2, 0, hip - 0.16);
+    const pelvis = cyl(g, 0.1 * bulk, 0.105 * bulk, 0.1, m, sway, hip - 0.04, 0, 6); pelvis.scale.z *= 0.72;
+    if (f.tunic) { const tu = cyl(g, 0.11 * bulk, 0.16 * bulk, 0.2, m2 === m ? dk : m2, sway, hip - 0.16, 0, 8); tu.scale.z *= 0.75; }
   }
-  // torso widens to the shoulders
-  frustum(up, 0.21 * bulk, sh - hip, 0.15 * bulk, 1.45, m, 0, 0);
-  cyl(up, 0.042, 0.05, 0.05, m, 0, sh - hip, 0, 6);
+  torso(up, 0, sh - hip, bulk, m);
+  if (f.robe) { // mantle over one shoulder
+    const d = r() < 0.5 ? 1 : -1;
+    limb(up, [d * 0.14 * bulk, sh - hip - 0.01, 0.03], [-d * 0.1 * bulk, 0.02, 0.075], 0.04, 0.05, dk, 5);
+  }
   const head = f.head ?? 1;
   if (head !== 0) {
-    ball(up, hr, m, 0, hy - hip, 0, 1.12);
-    box(up, hr * 0.3, hr * 0.4, hr * 0.3, m, 0, hy - hip - hr * 0.25, hr * 0.85); // nose
-    headGear(up, head, f, hy - hip, hr);
+    ball(up, hr, m, 0, hy - hip, 0, 1.15);
+    box(up, hr * 0.28, hr * 0.4, hr * 0.3, m, 0, hy - hip - hr * 0.25, hr * 0.85); // nose
+    for (const s of [-1, 1]) box(up, hr * 0.26, hr * 0.1, hr * 0.1, tint(m, -0.3), s * hr * 0.4, hy - hip + hr * 0.14, hr * 0.84);
+    headGear(up, head, { ...f, m2: m2 === m && (head === 9 || head === 6) ? dk : m2 }, hy - hip, hr);
   }
   const arms = f.arms ?? 0;
-  const S = (s: number): V3 => [s * 0.165 * bulk, sh - hip - 0.02, 0];
+  const S = (s: number): V3 => [s * 0.15 * bulk, sh - hip - 0.025, 0];
   const arm = (s: number, pts: V3[]) => {
     let a = S(s);
-    pts.forEach((b, i) => { limb(up, a, b, 0.046 * bulk - i * 0.006, 0.04 * bulk - i * 0.006, m); a = b; });
-    ball(up, 0.042 * bulk, m, a[0], a[1], a[2]);
+    pts.forEach((b, i) => { limb(up, a, b, 0.046 * bulk - i * 0.006, 0.04 * bulk - i * 0.006, m); if (i < pts.length - 1) ball(up, 0.04 * bulk - i * 0.006, m, b[0], b[1], b[2], 1, 1, 0); a = b; });
+    ball(up, 0.038 * bulk, m, a[0], a[1], a[2]);
     return a;
   };
-  let hand: V3 = [0.22, 0, 0.05];
-  if (arms === 0) { arm(-1, [[-0.21 * bulk, 0.0, 0.03]]); hand = arm(1, [[0.21 * bulk, 0.0, 0.03]]); }
-  else if (arms === 1) { arm(-1, [[-0.21 * bulk, 0.0, 0.03]]); hand = arm(1, [[0.26, 0.38, 0.04], [0.24, 0.62, 0.06]]); }
-  else if (arms === 2) { arm(-1, [[-0.3, 0.4, 0.02], [-0.26, 0.64, 0.04]]); hand = arm(1, [[0.3, 0.4, 0.02], [0.26, 0.64, 0.04]]); }
-  else if (arms === 4) { arm(-1, [[-0.29, 0.12, -0.04], [-0.15, 0.02, 0.06]]); hand = arm(1, [[0.2, 0.12, 0.08], [0.2, 0.14, 0.26]]); }
-  else if (arms === 5) { arm(-1, [[-0.19, 0.12, 0.06], [0.05, 0.2, 0.12]]); arm(1, [[0.19, 0.12, 0.06], [-0.05, 0.2, 0.12]]); }
-  else if (arms === 6) { arm(-1, [[-0.4, 0.3, 0]]); hand = arm(1, [[0.4, 0.34, 0.02]]); }
+  const E = 0.2 * bulk; // elbow x
+  let hand: V3 = [0.2, 0, 0.05];
+  if (arms === 0) { arm(-1, [[-E, 0.14, -0.01], [-E + 0.005, -0.02, 0.04]]); hand = arm(1, [[E, 0.14, -0.01], [E - 0.005, -0.02, 0.04]]); }
+  else if (arms === 1) { arm(-1, [[-E, 0.14, -0.01], [-E + 0.01, -0.02, 0.04]]); hand = arm(1, [[E + 0.03, 0.2, 0.04], [0.13, 0.4, 0.08]]); }
+  else if (arms === 2) { arm(-1, [[-E - 0.04, 0.34, 0.02], [-0.2, 0.56, 0.04]]); hand = arm(1, [[E + 0.04, 0.34, 0.02], [0.2, 0.56, 0.04]]); }
+  else if (arms === 4) { arm(-1, [[-E - 0.04, 0.12, -0.04], [-0.13, 0.03, 0.05]]); hand = arm(1, [[E, 0.13, 0.06], [E, 0.15, 0.22]]); }
+  else if (arms === 5) { arm(-1, [[-0.18, 0.12, 0.06], [0.05, 0.2, 0.1]]); arm(1, [[0.18, 0.12, 0.06], [-0.05, 0.2, 0.1]]); }
+  else if (arms === 6) { arm(-1, [[-0.25, 0.22, 0.0], [-0.3, 0.36, 0.02]]); hand = arm(1, [[0.26, 0.3, 0.0], [0.3, 0.2, 0.06]]); }
   const hold = f.hold ?? 0;
-  if (hold === 1) { limb(up, [hand[0] + 0.02, -hip + 0.02, hand[2]], [hand[0] + 0.02, 0.72, hand[2]], 0.014, 0.014, m2); cyl(up, 0, 0.03, 0.1, m2, hand[0] + 0.02, 0.72, hand[2], 4); }
-  else if (hold === 2) { const o = cyl(up, 0.13, 0.13, 0.03, m2, 0, 0, 0, 10); o.rotation.x = Math.PI / 2; o.position.set(hand[0] + 0.02, hand[1] + 0.02, hand[2] + 0.05); }
-  else if (hold === 3) { limb(up, [hand[0], -hip + 0.02, hand[2] + 0.02], [hand[0], hand[1] + 0.3, hand[2] + 0.02], 0.014, 0.014, m2); ball(up, 0.045, m2, hand[0], hand[1] + 0.33, hand[2] + 0.02); }
-  else if (hold === 4) { box(up, 0.03, 0.42, 0.012, C.steel, hand[0], hand[1] - 0.02, hand[2] + 0.02); box(up, 0.12, 0.022, 0.03, m2, hand[0], hand[1] - 0.02, hand[2] + 0.02); }
+  const acc = m2 === m ? dk : m2;
+  if (hold === 1) { limb(up, [hand[0] + 0.01, -hip + 0.02, hand[2]], [hand[0] + 0.01, 0.6, hand[2]], 0.014, 0.014, acc); cyl(up, 0, 0.03, 0.1, acc, hand[0] + 0.01, 0.6, hand[2], 4); }
+  else if (hold === 2) { const o = cyl(up, 0.11, 0.11, 0.03, acc, 0, 0, 0, 10); o.rotation.x = Math.PI / 2; o.position.set(hand[0], hand[1] + 0.02, hand[2] + 0.05); }
+  else if (hold === 3) { limb(up, [hand[0], -hip + 0.02, hand[2] + 0.02], [hand[0], hand[1] + 0.28, hand[2] + 0.02], 0.014, 0.014, acc); ball(up, 0.045, acc, hand[0], hand[1] + 0.31, hand[2] + 0.02); }
+  else if (hold === 4) { box(up, 0.03, 0.42, 0.012, C.steel, hand[0], hand[1] - 0.02, hand[2] + 0.02); box(up, 0.12, 0.022, 0.03, acc, hand[0], hand[1] - 0.02, hand[2] + 0.02); }
   else if (hold === 5) { const o = cyl(up, 0.03, 0.03, 0.2, C.white, 0, 0, 0, 6); o.rotation.z = Math.PI / 2; o.position.set(hand[0] - 0.06, hand[1], hand[2] + 0.03); }
   if (f.wings) {
     for (const s of [-1, 1]) {
-      const w = sub(up, s * 0.08, sh - hip - 0.06, -0.09);
-      w.rotation.set(0, s * -0.5, s * -0.35);
-      for (let i = 0; i < 3; i++) box(w, 0.2 - i * 0.04, 0.5 - i * 0.1, 0.03, i === 0 ? m : tint(m, -0.08 * i), s * (0.1 + i * 0.1), 0.05 - i * 0.02, -i * 0.012);
+      const w = sub(up, s * 0.06, sh - hip - 0.08, -0.08);
+      w.rotation.set(0.1, s * -0.9, s * -0.2);
+      for (let i = 0; i < 3; i++) box(w, 0.13 - i * 0.02, 0.46 - i * 0.1, 0.03, i === 0 ? m : tint(m, -0.08 * i), s * (0.06 + i * 0.085), 0.02 + i * 0.01, -i * 0.012);
     }
   }
   return g;
@@ -489,9 +507,9 @@ function seatedFigure(p: O, f: Fig, r: Rng, throne = true): THREE.Group {
   }
   const up = sub(g, 0, seat + 0.04, -0.06);
   up.rotation.x = f.lean ?? 0;
-  frustum(up, 0.22, 0.34, 0.16, 1.4, m);
-  cyl(up, 0.045, 0.05, 0.05, m, 0, 0.34, 0, 6);
+  torso(up, 0, 0.34, 1.05, m);
   ball(up, hr, m, 0, 0.46, 0, 1.12);
+  for (const k of [-1, 1]) box(up, hr * 0.26, hr * 0.1, hr * 0.1, tint(m, -0.3), k * hr * 0.4, 0.475, hr * 0.84);
   box(up, hr * 0.3, hr * 0.4, hr * 0.3, m, 0, 0.44, hr * 0.85);
   headGear(up, f.head ?? 1, f, 0.46, hr);
   if (f.arms === 1) { // thinker: elbow on the knee, hand under the chin
@@ -515,9 +533,9 @@ function lotusFigure(p: O, f: Fig, halo: boolean): THREE.Group {
   // crossed legs: a wide wedge with two knees
   const legs = cyl(g, 0.24, 0.32, 0.15, m, 0, 0, 0.03, 8); legs.scale.z *= 0.72;
   for (const s of [-1, 1]) ball(g, 0.11, m, s * 0.25, 0.09, 0.08, 0.8);
-  frustum(g, 0.26, 0.36, 0.18, 1.3, m, 0, 0.13, -0.03);
-  cyl(g, 0.048, 0.055, 0.05, m, 0, 0.49, -0.03, 6);
+  torso(g, 0.13, 0.36, 1.15, m, -0.03);
   ball(g, hr, m, 0, 0.62, -0.03, 1.12);
+  for (const k of [-1, 1]) box(g, hr * 0.3, hr * 0.08, hr * 0.1, tint(m, -0.3), k * hr * 0.4, 0.63, -0.03 + hr * 0.86);
   box(g, hr * 0.3, hr * 0.4, hr * 0.3, m, 0, 0.6, -0.03 + hr * 0.85);
   for (const s of [-1, 1]) {
     limb(g, [s * 0.19, 0.45, -0.03], [s * 0.24, 0.25, 0.02], 0.05, 0.044, m);
@@ -818,7 +836,7 @@ function slab(g: O, cx: Cx, kind: SlabKind) {
   if (kind === 'stele' || kind === 'stained') w = Math.min(w, h * 0.6);
   if (kind === 'diptych') { w = Math.min(cx.w, 0.5); h = Math.min(cx.h, 0.4); }
   const s = sub(g); s.rotation.x = kind === 'mosaic' || kind === 'flat' ? -0.5 : -0.07;
-  if (kind === 'mosaic' || kind === 'flat') s.position.set(0, 0.02, -h * 0.18);
+  if (kind === 'mosaic' || kind === 'flat') { s.position.set(0, 0.02, h * 0.22); limb(g, [0, 0, -h * 0.2], [0, h * 0.5, -h * 0.05], 0.014, 0.014, C.dark, 4); }
   const z = t / 2 + 0.006;
   if (kind === 'stele') {
     box(s, w, h - w / 2, t, m);
@@ -1527,10 +1545,10 @@ function textile(g: O, cx: Cx, kind: TextileKind) {
   }
   if (kind === 'carpet' || kind === 'fragment') {
     const w = Math.min(cx.w, kind === 'fragment' ? 0.4 : 0.6), L = Math.min(cx.h * 1.05, kind === 'fragment' ? 0.34 : 0.92);
-    const s = sub(g, 0, 0.0, -L * 0.2); s.rotation.x = -0.62;
+    const s = sub(g, 0, 0.0, L * 0.26); s.rotation.x = -0.62;
     // support board
     box(s, w + 0.05, L + 0.04, 0.02, C.dark, 0, -0.02, -0.014);
-    limb(g, [0, 0, -L * 0.55], [0, L * 0.5, -L * 0.3], 0.014, 0.014, C.dark, 4);
+    limb(g, [0, 0, -L * 0.3], [0, L * 0.5, -L * 0.06], 0.014, 0.014, C.dark, 4);
     box(s, w, L, 0.012, a);
     box(s, w * 0.84, L * 0.88, 0.016, b, 0, L * 0.06);
     box(s, w * 0.74, L * 0.82, 0.02, kind === 'fragment' ? pal[1] : a, 0, L * 0.09);
@@ -2176,4 +2194,829 @@ function commonPiece(g: O, cx: Cx, noun: string) {
     box(g, 0.1, 0.1, 0.09, dk, 0.05, 0.02, 0.03).rotation.y = r() * 2;
     box(g, 0.05, 0.02, 0.04, m, -0.13, 0, 0.06).rotation.y = r() * 3;
   }
+}
+
+/* ============================================================
+   FLOOR ART — choosing the model from the title
+   ============================================================ */
+type Stand = 'low' | 'plinth' | 'slim' | 'wide' | 'totem' | 'vitrine' | 'tower' | 'bare' | 'table';
+interface Slot { g: THREE.Group; w: number; h: number; d: number; glass?: boolean; stand?: Stand }
+let openSlots: Slot[] = [];
+function place(root: O, art: Artifact, st: Stand): Slot {
+  const s = placeRaw(root, art, st);
+  s.glass = st === 'totem' || st === 'vitrine' || st === 'tower' || st === 'table';
+  s.stand = st;
+  openSlots.push(s);
+  return s;
+}
+const _fit = new THREE.Box3();
+/** safety net: shrink a slot's contents until they sit inside the glass / the 0.84 tile and under 2.1 */
+function fitSlot(root: O, s: Slot) {
+  if (s.stand === 'table' || !s.g.children.length) return;
+  root.updateMatrixWorld(true);
+  _fit.setFromObject(s.g, true);
+  if (_fit.isEmpty()) return;
+  const y0 = s.g.position.y;
+  const hw = s.glass ? s.w / 2 + 0.02 : 0.415, hd = s.glass ? s.d / 2 + 0.02 : 0.415, top = s.glass ? s.h + 0.03 : 2.06 - y0;
+  const ex = Math.max(Math.abs(_fit.min.x), Math.abs(_fit.max.x)), ez = Math.max(Math.abs(_fit.min.z), Math.abs(_fit.max.z)), ey = _fit.max.y - y0;
+  const fill = Math.min(hw / ex, hd / ez, top / ey);
+  // things under glass are also scaled UP so small treasures fill their case
+  const k = s.stand === 'totem' || s.stand === 'vitrine' ? Math.min(fill * 0.94, 1.8) : Math.min(1, fill);
+  if (Math.abs(k - 1) > 0.002) s.g.scale.multiplyScalar(k);
+}
+function placeRaw(root: O, art: Artifact, st: Stand): Slot {
+  const at = (y: number) => sub(root, 0, y, 0);
+  switch (st) {
+    case 'low': plinth(root, 0.74, 0.14, 0.66, art); return { g: at(0.14), w: 0.68, h: 1.8, d: 0.6 };
+    case 'plinth': plinth(root, 0.54, 0.44, 0.5, art); return { g: at(0.44), w: 0.5, h: 1.2, d: 0.46 };
+    case 'slim': plinth(root, 0.38, 0.62, 0.38, art); return { g: at(0.62), w: 0.36, h: 0.7, d: 0.36 };
+    case 'wide': plinth(root, 0.78, 0.32, 0.42, art); return { g: at(0.32), w: 0.74, h: 1.1, d: 0.38 };
+    case 'totem': plinth(root, 0.46, 0.46, 0.46, art); glassCase(root, 0.48, 0.46, 0.48, 0.46); return { g: at(0.46), w: 0.4, h: 0.4, d: 0.4 };
+    case 'vitrine': plinth(root, 0.8, 0.38, 0.5, art); glassCase(root, 0.76, 0.5, 0.46, 0.38); return { g: at(0.38), w: 0.68, h: 0.44, d: 0.38 };
+    case 'tower': plinth(root, 0.62, 0.12, 0.62, art); glassCase(root, 0.58, 1.3, 0.58, 0.12); return { g: at(0.12), w: 0.5, h: 1.22, d: 0.5 };
+    case 'table': {
+      // low table case with a sloping glass top
+      const rar = rarityOf(art.score), trim = rar >= 4 ? C.gold : M(TRIM[rar]);
+      const leg = M(PLINTH_BODY[art.style] ?? 0x75523a), wood = art.style === 'modernism' || art.style === 'contemporary' || art.style === 'popculture' ? C.dark : C.woodDk;
+      for (const kx of [-1, 1]) for (const kz of [-1, 1]) box(root, 0.045, 0.34, 0.045, wood, kx * 0.35, 0, kz * 0.22);
+      box(root, 0.76, 0.03, 0.5, wood, 0, 0.2);
+      const top = sub(root, 0, 0.36, 0); top.rotation.x = 0.16;
+      box(top, 0.82, 0.06, 0.58, wood, 0, -0.03);
+      box(top, 0.84, 0.02, 0.6, trim, 0, 0.02);
+      box(top, 0.76, 0.012, 0.52, rar >= 3 ? C.velvet : leg === C.dark ? C.cream : M(0xe9e2d3), 0, 0.034);
+      glassCase(top, 0.78, 0.085, 0.54, 0.04);
+      const g = sub(top, 0, 0.046, 0);
+      return { g, w: 0.7, h: 0.07, d: 0.46 };
+    }
+    default: plinth(root, 0.44, 0.36, 0.44, art); return { g: at(0.36), w: 0.4, h: 0.5, d: 0.4 };
+  }
+}
+const ANIMALS: [RegExp, AnimalKind | 'bird' | 'serpent'][] = [
+  [/sphinx/, 'sphinx'], [/lion/, 'lion'], [/horse/, 'horse'], [/\bcat\b/, 'cat'], [/bull|\box\b/, 'bull'], [/dog|hound/, 'dog'],
+  [/jaguar|panther|tiger/, 'jaguar'], [/llama|camel/, 'llama'], [/hippo/, 'hippo'], [/\brat\b|mouse/, 'rat'], [/\bram\b|goat|beast|animal form|deer/, 'ram'],
+  [/serpent|snake|dragon/, 'serpent'], [/bird|eagle|falcon|crane|ibis|owl/, 'bird'],
+];
+function animalOf(n: string): AnimalKind | 'bird' | 'serpent' | null {
+  for (const [re, k] of ANIMALS) if (re.test(n)) return k;
+  return null;
+}
+function vesselKindOf(n: string, art: Artifact, r: Rng): VesselKind | null {
+  if (/amphora/.test(n)) return 'amphora';
+  if (/krater/.test(n)) return 'krater';
+  if (/canopic/.test(n)) return 'canopic';
+  if (/moon jar/.test(n)) return 'moon';
+  if (/portrait vessel|effigy/.test(n)) return 'effigy';
+  if (/mosque lamp|glass .*lamp/.test(n)) return 'mosque';
+  if (/oil lamp|\blamp\b/.test(n)) return 'oillamp';
+  if (/tripod|censer|incense|ritual|inkstand/.test(n)) return 'tripod';
+  if (/ewer|cruet/.test(n)) return 'ewer';
+  if (/tankard/.test(n)) return 'tankard';
+  if (/kettle/.test(n)) return 'kettle';
+  if (/\bbell\b/.test(n)) return 'bell';
+  if (/candlestick/.test(n)) return 'candlestick';
+  if (/horn cup/.test(n)) return 'goblet';
+  if (/\bcup\b|kylix/.test(n)) return 'cup';
+  if (/bowl|baptist/.test(n)) return 'bowl';
+  if (/\burn\b/.test(n)) return 'urn';
+  if (/\bjar\b|stoneware/.test(n)) return /dragon/.test(n) ? 'meiping' : 'jar';
+  if (/vase/.test(n)) return art.style === 'classical' ? 'amphora' : art.style === 'precolumbian' ? 'jar' : pick(r, ['baluster', 'meiping', 'baluster'] as const);
+  if (/vessel/.test(n)) return 'jar';
+  return null;
+}
+function figOpts(n: string, art: Artifact, m: Mat, m2: Mat, r: Rng): Fig {
+  const st = art.style;
+  const f: Fig = { m, m2: m, bulk: rr(r, 0.92, 1.12) };
+  f.robe = /draped|goddess|virgin|saint|bodhisattva|angel|victory|caryatid|mourner|woman|queen|prophet|priest|cardinal|madonna|maiden|muse/.test(n);
+  if (/warrior|general|guardian|soldier/.test(n)) f.tunic = true;
+  // head
+  if (st === 'egyptian') f.head = /queen|woman|singer/.test(n) ? 3 : 2;
+  else if (/eagle warrior/.test(n)) { f.head = 8; f.m2 = m; }
+  else if (/saint|virgin|angel|madonna/.test(n)) { f.head = 5; }
+  else if (/bodhisattva|buddha|maitreya|general|warrior|guardian/.test(n) && st === 'asian') f.head = 6;
+  else if (/warrior|augustus|pericles|charioteer|king|guardian/.test(n)) f.head = st === 'classical' ? 4 : 3;
+  else f.head = 9;
+  if (f.head === 2 || f.head === 3 || f.head === 4) f.m2 = m.k === 'matte' && art.score >= 50 && m2 !== m ? m2 : m;
+  // pose
+  if (/dancer|dancing|maenad/.test(n)) { f.arms = pick(r, [2, 6]); f.stride = 0.8; f.lean = 0.1; }
+  else if (/discobolus|discus/.test(n)) { f.arms = 6; f.hold = 2; f.lean = 0.3; f.stride = 0.9; }
+  else if (/warrior|guardian|hercules|charioteer/.test(n)) { f.arms = 4; f.hold = /hercules/.test(n) ? 3 : 1; f.stride = 0.4; }
+  else if (/augustus|bacchus|apollo|liberty|victory/.test(n)) { f.arms = 1; }
+  else if (/striding|official|vizier|pharaoh|king|general/.test(n)) { f.arms = 0; f.stride = st === 'egyptian' ? 0.9 : 0.2; }
+  else if (/david/.test(n)) { f.arms = 1; f.lean = -0.05; f.stride = 0.3; }
+  else if (/venus|aphrodite|torso/.test(n)) { f.arms = 3; }
+  else if (/angel|saint|virgin|bodhisattva|priest|prophet/.test(n)) { f.arms = 4; f.hold = /scroll/.test(n) ? 5 : /saint|priest/.test(n) ? 3 : 0; }
+  else f.arms = pick(r, [0, 0, 1, 4]);
+  if (/victory|angel/.test(n)) f.wings = true;
+  if (/winged victory of samothrace|torso/.test(n)) f.head = 0;
+  if (/venus de milo/.test(n)) { f.robe = true; f.head = 9; }
+  return f;
+}
+function buildFloorRaw(art: Artifact): THREE.Group {
+  openSlots = [];
+  const root = buildFloorInner(art);
+  for (const sl of openSlots) fitSlot(root, sl);
+  openSlots = [];
+  return root;
+}
+function buildFloorInner(art: Artifact): THREE.Group {
+  const root = new THREE.Group();
+  const r = mulberry32(hashStr('floor:' + art.id));
+  const n = art.name.toLowerCase().replace(/[’]/g, "'");
+  const has = (re: RegExp) => re.test(n);
+  const rar = rarityOf(art.score), st = art.style;
+  const m = mainMat(art, n, r);
+  const accs = (STYLE_ACCENT[st] ?? STYLE_ACCENT.classical).filter(x => x.hex !== m.hex);
+  const m2 = /silver/.test(n) && m !== C.silver ? C.silver : /gold|gilt/.test(n) && m !== C.gold ? C.gold : /turquoise/.test(n) && m !== C.turq ? C.turq : /ivory/.test(n) && m !== C.ivory ? C.ivory : pick(r, accs);
+  const go = (stand: Stand): [THREE.Group, Cx] => { const s = place(root, art, stand); return [s.g, { art, n, r, m, m2, rar, w: s.w, h: s.h, d: s.d }]; };
+  const big = art.score >= 100 || has(/colossal|monument|laoco|pediment|tomb of|altarpiece|pulpit/);
+  const small = has(/statuette|figurine|small bronze|small votive|netsuke|maquette|sketch for|shabti|chess/);
+  const figStand = (): Stand => small ? (rar >= 2 ? 'totem' : 'slim') : big ? 'low' : 'plinth';
+  const figH = (cx: Cx) => small ? Math.min(cx.h, 0.5) * rr(r, 0.86, 1) : big ? rr(r, 1.4, 1.6) : rr(r, 0.82, 0.95);
+
+  /* ---------- manuscripts ---------- */
+  if (art.type === 'Manuscript' && !has(/stela|stele/)) {
+    const [g, cx] = go(rar === 0 ? 'bare' : 'table');
+    if (rar === 0) { cx.w = 0.38; cx.d = 0.36; }
+    let k: MsKind = 'leaf';
+    if (has(/ostracon/)) k = 'ostracon';
+    else if (has(/comic/)) k = 'comic';
+    else if (has(/storyboard/)) k = 'storyboard';
+    else if (has(/script\b/)) k = 'script';
+    else if (has(/\bmap\b/)) k = 'map';
+    else if (has(/book of the dead|papyrus|scroll|pyramid text/)) k = 'scroll';
+    else if (st === 'precolumbian' && has(/codex|bark/)) k = 'codex';
+    else if (has(/antiphonary|choir|score/)) k = 'score';
+    else if (has(/stud(y|ies)|sketch(?!book)|drawing|silverpoint|pastel|nudes|photogram|poster design|exercise/)) k = 'sketch';
+    else if (has(/letter|charter|lyrics|account/)) k = 'letter';
+    else if (has(/leaf|folio|page|frontispiece|panel|fragment/)) k = 'leaf';
+    else if (has(/book|gospel|bible|qur|treatise|notebook|herbal|kells|hours|manuscript|codex/)) k = 'book';
+    manuscript(g, cx, k);
+    return root;
+  }
+
+  /* ---------- commons: humble, grey plinth, no glass ---------- */
+  if (rar === 0) {
+    const [g, cx] = go('bare');
+    commonPiece(g, cx, n);
+    return root;
+  }
+
+  /* ---------- one-off icons and installations ---------- */
+  if (has(/balloon/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'balloon'); return root; }
+  if (has(/spider/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'spider'); return root; }
+  if (has(/shark|glass tank/)) { const [g, cx] = go('low'); abstractForm(g, { ...cx, w: 0.72 }, 'tank'); return root; }
+  if (has(/neon/)) { const [g, cx] = go('wide'); abstractForm(g, cx, 'neon'); return root; }
+  if (has(/sweets|pile of/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'sweets'); return root; }
+  if (has(/light box|photograph|light and space|light room|text panel|video still|conceptual/)) { const [g, cx] = go('wide'); abstractForm(g, cx, 'lightbox'); return root; }
+  if (has(/suspended threads/)) { const [g, cx] = go('low'); textile(g, cx, 'threads'); return root; }
+  if (has(/assemblage|found-object/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'assemblage'); return root; }
+  if (has(/bird in space|bird in flight/)) { const [g, cx] = go(big ? 'low' : 'plinth'); abstractForm(g, cx, 'bird'); return root; }
+  if (has(/unique forms|continuity/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'stride'); return root; }
+  if (has(/mirror form|mirror steel|smooth and eyeless/) && !has(/head/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'bean'); return root; }
+  if (has(/stacked boxes/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'stack'); return root; }
+  if (has(/cube arrangement/)) { const [g, cx] = go('wide'); abstractForm(g, cx, 'row'); return root; }
+  if (has(/folded steel/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'fold'); return root; }
+  if (has(/welded/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'beams'); return root; }
+  if (has(/abstract totem|totem/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'totem'); return root; }
+  if (has(/soft sculpture/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'soft'); return root; }
+  if (has(/reclining figure in bronze/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'form'); return root; }
+
+  /* ---------- pop culture ---------- */
+  if (st === 'popculture') {
+    const P = (stand: Stand, k: PopKind) => { const [g, cx] = go(stand); popObject(g, cx, k); return root; };
+    const T = (stand: Stand, k: TextileKind) => { const [g, cx] = go(stand); textile(g, cx, k); return root; };
+    if (has(/guitar/)) return P('tower', 'guitar');
+    if (has(/whip/)) { const [g, cx] = go('totem'); weapon(g, cx, 'whip'); return root; }
+    if (has(/ray-gun|raygun/)) { const [g, cx] = go('totem'); weapon(g, cx, 'raygun'); return root; }
+    if (has(/cape/)) return T('tower', 'cape');
+    if (has(/gown|dress/)) return T('tower', 'gown');
+    if (has(/jacket/)) return T('tower', 'jacket');
+    if (has(/glove/)) return T('totem', 'gloves');
+    if (has(/\bhat\b/)) return T('totem', 'hat');
+    if (has(/spectacles|glasses/)) { const [g, cx] = go('totem'); trinket(g, cx, 'specs'); return root; }
+    if (has(/vinyl|record|pressing/)) { const [g, cx] = go('totem'); discPiece(g, cx, 'record'); return root; }
+    if (has(/comic/)) return P('totem', 'comic');
+    if (has(/poster|lobby card|\bcel\b/)) return P('tower', 'poster');
+    if (has(/arcade/)) return P('low', 'arcade');
+    if (has(/jukebox/)) return P('low', 'jukebox');
+    if (has(/console|game/)) return P('vitrine', 'console');
+    if (has(/telephone|phone/)) return P('totem', 'phone');
+    if (has(/robot/)) return P(has(/tin/) ? 'totem' : 'plinth', 'robot');
+    if (has(/film|reel|movie/)) return P('vitrine', 'reel');
+    if (has(/sneaker|shoe/)) return P('vitrine', 'sneaker');
+    if (has(/soup|can\b/)) return P('plinth', 'can');
+    return P('plinth', pick(r, POP_SEEDED));
+  }
+
+  /* ---------- keyworded archetypes ---------- */
+  if (has(/equestrian/)) {
+    const [g, cx] = go('low');
+    const s = sub(g); s.scale.setScalar(1.32);
+    animal(s, 'horse', m, m, r);
+    const rider = seatedFigure(s, { m, m2: m, head: 4, hold: 3 }, r, false); rider.scale.setScalar(0.42); rider.rotation.y = Math.PI / 2; rider.position.set(-0.02, 0.3, 0);
+    void cx; return root;
+  }
+  if (has(/mask|knocker/)) {
+    const [g, cx] = go(big || art.score >= 80 ? 'tower' : 'totem');
+    const k: MaskKind = has(/knocker|lion/) ? 'lion' : has(/tutankhamun/) || (st === 'egyptian' && m === C.gold) ? 'tut' : st === 'egyptian' ? 'mummy' : has(/jade|mosaic/) ? 'jade' : m === C.gold ? 'gold' : has(/stone/) ? 'stone' : pick(r, ['gold', 'stone'] as const);
+    if (cx.h > 0.6) { cyl(g, 0.1, 0.13, 0.3, C.dark, 0, 0, 0, 8); mask(sub(g, 0, 0.3, 0), { ...cx, h: 0.8, w: 0.5 }, k); } else mask(g, cx, k);
+    return root;
+  }
+  if (has(/tapestry|carpet|embroider|kimono|\brobe\b|mantle|tunic|quilt|textile|chronicle band/)) {
+    const k: TextileKind = has(/carpet/) ? 'carpet' : has(/robe|kimono/) ? 'robe' : has(/tunic/) ? 'tunic' : has(/quilt/) ? 'quilt' : has(/band|bayeux|chronicle|border/) ? 'band' : has(/fragment|textile/) && !has(/tapestry/) ? 'fragment' : 'tapestry';
+    const [g, cx] = go(k === 'robe' ? 'tower' : k === 'fragment' ? 'vitrine' : k === 'carpet' ? 'low' : 'wide');
+    textile(g, k === 'fragment' ? { ...cx, h: 0.4 } : k === 'carpet' ? { ...cx, h: 0.9 } : cx, k);
+    return root;
+  }
+  if (has(/\bfan\b|headdress/)) { const hd = has(/headdress/); const [g, cx] = go(hd ? 'tower' : 'totem'); if (hd) { cyl(g, 0.09, 0.12, 0.34, C.dark, 0, 0, 0, 8); textile(sub(g, 0, 0.34, 0), { ...cx, h: 0.8 }, 'headdress'); } else textile(g, cx, 'fan'); return root; }
+  if (has(/boat|ship model/)) { const [g, cx] = go('vitrine'); boat(g, cx); return root; }
+  if (has(/reliquary arm/)) { const [g, cx] = go('tower'); cyl(g, 0.12, 0.14, 0.3, C.dark, 0, 0, 0, 8); reliquaryArm(sub(g, 0, 0.3, 0), { ...cx, h: 0.8 }); return root; }
+  if (has(/cross|crucifix/)) { const [g, cx] = go(art.score >= 40 ? 'tower' : 'plinth'); crossPiece(g, { ...cx, h: Math.min(cx.h, 1.0) }, has(/crucifix/)); return root; }
+  if (has(/yoke/)) { const [g, cx] = go('plinth'); yoke(g, cx); return root; }
+  if (has(/sword|sabre|saber|dagger|knife|\baxe\b|helmet|armou?r/)) {
+    const k: WeaponKind = has(/armou?r/) ? 'armour' : has(/helmet/) ? 'helmet' : has(/sabre|saber/) ? 'sabre' : has(/dagger/) ? 'dagger' : has(/knife/) ? 'tumi' : has(/axe/) ? 'axe' : 'sword';
+    const [g, cx] = go(k === 'armour' ? 'tower' : k === 'helmet' ? 'totem' : 'vitrine');
+    weapon(g, cx, k); return root;
+  }
+  if (has(/sarcophagus|coffin of|\bcasket|chest\b|\bbox\b|tomb of|reliquary casket|scribe's palette/)) {
+    if (has(/sarcophagus|coffin/)) {
+      if (st === 'egyptian') { const [g, cx] = go('tower'); casket(g, cx, 'mummy'); }
+      else { const [g, cx] = go('low'); casket(g, { ...cx, w: 0.66, h: 0.8 }, 'sarcophagus'); }
+    } else if (has(/tomb of/)) { const [g, cx] = go('low'); casket(g, { ...cx, w: 0.66, h: 0.8 }, 'tomb'); }
+    else { const [g, cx] = go('vitrine'); casket(g, cx, has(/pen box|palette/) ? 'penbox' : has(/lacquer|sutra|writing/) ? 'lacquer' : has(/chest/) ? 'chest' : 'reliquary'); }
+    return root;
+  }
+  if (has(/\bbust\b/)) {
+    const [g, cx] = go(big ? 'plinth' : 'slim');
+    const hk = has(/nefertiti|queen/) ? 3 : st === 'egyptian' ? 2 : has(/pericles/) ? 4 : has(/saint/) ? 5 : has(/senator|patrician|poet|philosopher/) ? 10 : pick(r, [9, 9, 10]);
+    const acc = hk === 3 ? C.lapis : hk === 10 ? (m.k === 'shiny' ? m : C.leaf) : m === C.gold ? C.gold : m;
+    const b = bust(g, { m: has(/nefertiti/) ? M(0xd9a273) : m, m2: has(/reliquary/) ? C.gold : acc, head: hk }, r);
+    b.scale.setScalar(Math.min(cx.h, big ? 0.95 : 0.66)); return root;
+  }
+  if (has(/\bhead\b/) && !has(/jackal|crozier/)) {
+    const colossal = has(/colossal/);
+    const [g, cx] = go(colossal ? 'low' : big ? 'plinth' : 'slim');
+    if (colossal) {
+      // helmeted boulder of a head
+      const S = 0.62;
+      ball(g, S * 0.5, m, 0, S * 0.5, 0, 1.05, 0.95, 1);
+      box(g, S * 0.96, S * 0.3, S * 0.9, tint(m, -0.12), 0, S * 0.66); box(g, S * 1.0, S * 0.07, S * 0.94, tint(m, 0.1), 0, S * 0.63);
+      for (const k of [-1, 1]) { box(g, S * 0.2, S * 0.07, 0.03, tint(m, -0.4), k * S * 0.17, S * 0.5, S * 0.44); box(g, S * 0.1, S * 0.4, S * 0.3, tint(m, -0.12), k * S * 0.48, S * 0.26, 0); }
+      box(g, S * 0.24, S * 0.16, S * 0.1, m, 0, S * 0.33, S * 0.44); box(g, S * 0.36, S * 0.07, 0.04, tint(m, -0.3), 0, S * 0.18, S * 0.42);
+    } else {
+      const S = Math.min(cx.h, cx.w * 1.9, big ? 0.9 : 0.6);
+      const hk = has(/buddha/) ? 6 : st === 'egyptian' ? (has(/princess|queen|goddess/) ? 3 : 2) : has(/goddess|youth/) ? 9 : has(/philosopher|ruler|priest/) ? (st === 'precolumbian' ? 3 : 9) : 9;
+      const s = sub(g); s.scale.setScalar(S / 0.62);
+      cyl(s, 0.09, 0.12, 0.05, tint(m, -0.3), 0, 0, 0, 8); cyl(s, 0.07, 0.08, 0.1, m, 0, 0.05, 0, 6);
+      const hr = 0.2, hy = 0.34;
+      ball(s, hr, m, 0, hy, 0, 1.15);
+      box(s, hr * 0.26, hr * 0.42, hr * 0.3, m, 0, hy - hr * 0.3, hr * 0.85);
+      for (const k of [-1, 1]) { box(s, hr * 0.26, hr * 0.09, hr * 0.1, tint(m, -0.35), k * hr * 0.42, hy + hr * 0.12, hr * 0.86); if (hk === 6) box(s, hr * 0.2, hr * 0.8, hr * 0.26, m, k * hr * 1.0, hy - hr * 0.5, 0); }
+      box(s, hr * 0.5, hr * 0.07, hr * 0.1, tint(m, -0.25), 0, hy - hr * 0.62, hr * 0.8);
+      headGear(s, hk, { m, m2: hk === 3 && st === 'precolumbian' ? tint(m, -0.15) : m }, hy, hr);
+    }
+    void cx; return root;
+  }
+  // round things
+  if (has(/rosetta/)) { const [g, cx] = go('tower'); box(g, 0.4, 0.2, 0.3, C.dark); slab(sub(g, 0, 0.2, 0), { ...cx, h: 0.9 }, 'rosetta'); return root; }
+  if (has(/sun stone/)) { const [g, cx] = go('low'); discPiece(g, { ...cx, w: 0.78, h: 0.78 }, 'sun'); return root; }
+  if (has(/\bdisc\b|mirror|astrolabe|\bdish\b|\bplate\b|medal|tondo|shield/) && !has(/discus/)) {
+    const k: DiscKind = has(/astrolabe/) ? 'astrolabe' : has(/burial disc|jade/) ? 'bi' : has(/sun disc|medal/) ? 'gold' : has(/dish|plate/) ? 'plate' : has(/tondo|mirror case/) ? 'tondo' : has(/shield/) ? 'shield' : 'mirror';
+    const [g, cx] = go(k === 'tondo' && !has(/case/) ? 'plinth' : 'totem');
+    discPiece(g, k === 'tondo' && !has(/case/) ? { ...cx, w: 0.56, h: 0.56 } : cx, k); return root;
+  }
+  // slabs, reliefs, architecture
+  if (has(/stained glass|lancet|mosaic|mihrab|\btile|spandrel|screen|jali|window|minbar|\bdoor\b|choir stall|misericord|pulpit|panel|footboard|lintel|frieze|pediment|tympanum|altarpiece|diptych|capital|stel[ae]\b|relief|plaque|tablet|palette|inlay|badge of/) && !has(/ornament|serpent/)) {
+    const k: SlabKind = has(/stained glass|lancet/) ? 'stained' : has(/mosaic|mihrab/) ? 'mosaic' : has(/\btile|spandrel/) ? 'tile' : has(/screen|jali|window/) ? 'screen'
+      : has(/lintel/) ? 'lintel' : has(/frieze|pediment/) ? 'frieze' : has(/tympanum/) ? 'tympanum' : has(/altarpiece|pulpit/) ? 'altar' : has(/diptych/) ? 'diptych' : has(/capital/) ? 'capital'
+        : has(/minbar|door|choir stall|misericord|panel|footboard/) ? 'panel' : has(/stel[ae]\b|palette/) ? 'stele' : 'relief';
+    const tiny = has(/plaque|badge|inlay|belt/) || (k === 'diptych');
+    const stand: Stand = tiny ? 'totem' : k === 'capital' ? 'plinth' : k === 'stele' || k === 'stained' ? (art.type === 'Object' && rar >= 2 ? 'tower' : 'plinth') : big ? 'low' : 'wide';
+    const [g, cx] = go(stand);
+    const cx2 = stand === 'tower' ? { ...cx, h: 1.05 } : stand === 'low' ? { ...cx, h: 1.0, w: 0.7 } : stand === 'wide' ? { ...cx, h: 0.78 } : cx;
+    slab(g, cx2, k); return root;
+  }
+  // animals as the subject
+  const ak = animalOf(n);
+  const vk0 = /\b(jar|vase|bowl|vessel|lamp|cup|dish|ewer|pectoral|ornament|pendant)\b/.test(n) && !has(/form of|animal form|bird form/);
+  if (ak && !vk0 && !has(/netsuke|whistle|were-|warrior|hunting/)) {
+    const [g, cx] = go(small ? (rar >= 2 ? 'totem' : 'slim') : big ? 'low' : ak === 'serpent' ? 'vitrine' : ak === 'cat' || ak === 'bird' ? 'plinth' : 'wide');
+    const span = Math.min(cx.w, small ? 0.34 : 0.7);
+    const s = sub(g);
+    if (ak === 'serpent') { const o = serpent(s, m, m2 === m ? C.red : C.red, r, has(/mosaic|double|turquoise/)); o.scale.setScalar(span / 0.82); }
+    else if (ak === 'bird') { const o = bird(s, m, m2, r, has(/eagle|falcon|owl/)); o.scale.setScalar(span / 0.42); }
+    else { const o = animal(s, ak, m, ak === 'lion' ? tint(m, -0.18) : ak === 'sphinx' ? (m.k === 'matte' && rar >= 3 ? C.lapis : tint(m, -0.12)) : tint(m, -0.15), r, has(/crouching|recumbent|sleeping|couchant/)); o.scale.setScalar(span / 0.74); }
+    return root;
+  }
+  // vessels
+  const vk = vesselKindOf(n, art, r);
+  if (vk) {
+    const four = has(/set of four/);
+    const tall = art.score >= 60 && !['bowl', 'cup', 'oillamp', 'tripod', 'kettle', 'tankard'].includes(vk);
+    const [g, cx] = go(four ? 'vitrine' : tall ? 'tower' : 'totem');
+    if (four) { for (let i = 0; i < 4; i++) vessel(sub(g, (i - 1.5) * 0.165, 0, 0), { ...cx, n: i % 2 ? n + ' jackal' : n.replace('jackal', ''), w: 0.15, h: 0.36 }, 'canopic'); }
+    else if (tall) { cyl(g, 0.13, 0.16, 0.36, M(PLINTH_BODY[st]), 0, 0, 0, 8); cyl(g, 0.17, 0.17, 0.02, rar >= 4 ? C.gold : M(TRIM[rar]), 0, 0.36, 0, 8); vessel(sub(g, 0, 0.38, 0), { ...cx, w: 0.42, h: 0.74 }, vk); }
+    else vessel(g, cx, vk);
+    return root;
+  }
+  // small treasures
+  if (has(/coin|hoard|denarii|scarab|amulet|bead|necklace|jewel|\bring\b|pectoral|brooch|ornament|pendant|wreath|netsuke|chess|spoon|whorl|shabti|crozier|whistle|rasp|badge|guard/)) {
+    const k: TrinketKind = has(/hoard|coin|denarii/) ? 'coins' : has(/pectoral/) ? 'pectoral' : has(/scarab|amulet/) ? 'scarab' : has(/\bring\b/) ? 'ring' : has(/necklace|bead/) ? 'necklace'
+      : has(/wreath/) ? 'wreath' : has(/netsuke/) ? 'netsuke' : has(/chess/) ? 'chess' : has(/spoon/) ? 'spoon' : has(/whorl/) ? 'whorl' : has(/shabti/) ? 'shabti' : has(/crozier/) ? 'crozier'
+        : has(/whistle/) ? 'whistle' : has(/rasp|guard/) ? 'tool' : 'gemstone';
+    const [g, cx] = go('totem'); trinket(g, cx, k); return root;
+  }
+
+  /* ---------- figures ---------- */
+  if (art.type === 'Sculpture' || has(/statue|figure|figurine|statuette|terracotta votive/)) {
+    if (st === 'modernism' || st === 'contemporary') {
+      if (has(/thinker/)) { const [g, cx] = go('low'); const f = seatedFigure(g, { m, m2: tint(m, -0.2), arms: 1, lean: 0.4, head: 9 }, r, false); f.scale.setScalar(1.25); void cx; return root; }
+      if (!has(/figure|nude|head|dancer/)) { const [g, cx] = go(big ? 'low' : 'plinth'); abstractForm(g, cx, pick(r, ABSTRACT_SEEDED)); return root; }
+    }
+    if (has(/piet/)) {
+      const [g, cx] = go('low');
+      const f = seatedFigure(g, { m, m2: m, robe: true, head: 5 }, r, false); f.scale.setScalar(1.25);
+      frustum(g, 0.6, 0.46, 0.5, 0.5, m, 0, 0, 0.02);
+      const body = recliningFigure(g, { m, m2: m, head: 9 }, true); body.scale.setScalar(0.74); body.position.set(-0.02, 0.5, 0.2);
+      void cx; return root;
+    }
+    if (has(/laoco|group|couple|apollo and daphne|pediment|and his sons/)) {
+      const [g, cx] = go('low');
+      const hs = has(/couple|apollo/) ? [1.2, 1.12] : [1.0, 1.35, 0.95];
+      hs.forEach((hh, i) => {
+        const f = standingFigure(g, { m, m2: m, arms: pick(r, [1, 2, 4]), head: 9, stride: 0.5, robe: has(/couple/) && i === 1, lean: (i - (hs.length - 1) / 2) * 0.12 }, r);
+        f.scale.setScalar(hh); f.position.set((i - (hs.length - 1) / 2) * 0.24, 0, i % 2 ? 0.02 : -0.02);
+      });
+      if (has(/laoco/)) { let p0: V3 = [-0.34, 0.5, 0.1]; for (const p1 of [[-0.1, 0.72, 0.14], [0.12, 0.56, 0.12], [0.34, 0.8, 0.06]] as V3[]) { limb(g, p0, p1, 0.035, 0.035, tint(m, -0.1), 5); p0 = p1; } }
+      if (has(/daphne/)) for (let i = 0; i < 6; i++) box(g, 0.1, 0.03, 0.05, C.leaf, 0.12 + rr(r, -0.12, 0.2), 1.0 + i * 0.07, rr(r, -0.1, 0.1)).rotation.z = rr(r, -1, 1);
+      void cx; return root;
+    }
+    if (has(/reclining|dying|barberini|ecstasy|river god|sleeping/)) {
+      const [g, cx] = go(big ? 'low' : 'wide');
+      box(g, 0.66, 0.06, 0.34, tint(m, -0.12));
+      const f = recliningFigure(g, { m, m2: m, head: has(/ecstasy/) ? 5 : 9 }, has(/dying/)); f.scale.setScalar(0.66); f.position.set(0.03, 0.06, 0);
+      if (has(/ecstasy/)) { for (let i = 0; i < 7; i++) limb(g, [-0.1 + i * 0.06, 1.0, -0.2], [-0.16 + i * 0.07, 0.5, -0.2], 0.01, 0.006, C.gold, 3); const a = standingFigure(g, { m, m2: m, wings: true, arms: 1, robe: true, head: 9 }, r); a.scale.setScalar(0.62); a.position.set(-0.22, 0.12, -0.08); }
+      void cx; return root;
+    }
+    if (has(/seated|enthroned|scribe|boxer at rest|thinker|hatshepsut|khafre|maitreya|meditat|buddha|were-|crouching|wooden altar figure/)) {
+      const [g, cx] = go(figStand());
+      const H = small ? Math.min(cx.h, 0.42) : big ? 1.2 : 0.74;
+      const f = figOpts(n, art, m, m2, r);
+      if (has(/buddha|bodhisattva|maitreya|meditat|scribe|were-/)) {
+        if (has(/scribe/)) { f.hold = 5; f.head = st === 'egyptian' ? 9 : f.head; f.m2 = tint(m, -0.3); }
+        const dais = cyl(g, H * 0.36, H * 0.4, H * 0.1, tint(m, -0.15), 0, 0, 0, 10); dais.scale.z *= 0.8;
+        const fig = lotusFigure(g, f, has(/gilt|bodhisattva|maitreya/)); fig.scale.setScalar(H); fig.position.y = H * 0.1;
+      } else { const fig = seatedFigure(g, { ...f, m2: tint(m, -0.12), arms: 0, hold: has(/enthroned|khafre|hatshepsut|pharaoh/) ? 0 : f.hold }, r, !has(/boxer/)); fig.scale.setScalar(H * 1.05); if (f.head === 2 || f.head === 3) headGear(sub(fig, 0, 0.4, -0.06), f.head, { m, m2: m }, 0.46, 0.1); }
+      return root;
+    }
+    {
+      const [g, cx] = go(figStand());
+      const H = figH(cx);
+      const f = figOpts(n, art, m, m2, r);
+      if (has(/torso/)) {
+        // a broken torso on a mounting rod
+        const S = H * 0.95, t = sub(g, 0, S * 0.3, 0); t.scale.setScalar(S / 0.6); t.rotation.z = 0.08; t.rotation.y = -0.2;
+        box(g, 0.26, 0.05, 0.22, C.dark); cyl(g, 0.014, 0.014, S * 0.36, C.dark, 0, 0.05, 0, 5);
+        torso(t, 0.1, 0.32, 1.1, m);
+        const pel = cyl(t, 0.105, 0.11, 0.11, m, 0, 0, 0, 6); pel.scale.z *= 0.72;
+        for (const k of [-1, 1]) { limb(t, [k * 0.07, 0.02, 0], [k * 0.085, -0.1 - (k > 0 ? 0.05 : 0), 0.02], 0.072, 0.064, m, 6); limb(t, [k * 0.155, 0.39, 0], [k * 0.2, 0.3 + (k > 0 ? 0.04 : 0), 0.0], 0.05, 0.044, m, 5); }
+      } else {
+        const fig = standingFigure(g, f, r); fig.scale.setScalar(H);
+        if (has(/caryatid/)) { cyl(g, H * 0.1, H * 0.085, H * 0.06, m, 0, H * 0.99, 0, 8); box(g, H * 0.26, H * 0.045, H * 0.24, tint(m, 0.1), 0, H * 1.05); }
+        if (has(/terracotta warrior|general/)) for (let i = 0; i < 3; i++) box(g, H * 0.26, H * 0.012, H * 0.19, tint(m, -0.2), 0, H * (0.52 + i * 0.07));
+        if (has(/crucif/)) void 0;
+      }
+      return root;
+    }
+  }
+
+  /* ---------- object fallbacks by style ---------- */
+  if (st === 'modernism' || st === 'contemporary') { const [g, cx] = go('plinth'); abstractForm(g, cx, pick(r, ABSTRACT_SEEDED)); return root; }
+  const roll = r();
+  if (roll < 0.45) { const [g, cx] = go('totem'); vessel(g, cx, pick(r, ['jar', 'baluster', 'bowl', 'urn', 'goblet'] as const)); }
+  else if (roll < 0.75) { const [g, cx] = go('totem'); trinket(g, cx, pick(r, ['gemstone', 'necklace', 'ring', 'coins'] as const)); }
+  else { const [g, cx] = go('vitrine'); casket(g, cx, pick(r, ['reliquary', 'lacquer', 'chest'] as const)); }
+  return root;
+}
+
+let ringGeo: THREE.BufferGeometry | null = null;
+/** Sculpture / Object / Manuscript, including its display furniture. */
+export function buildFloorArt(art: Artifact): THREE.Group {
+  const g = instantiate(cached('floor:' + art.id, () => buildFloorRaw(art)));
+  if (art.score >= 200) {
+    ringGeo ??= new THREE.RingGeometry(0.33, 0.42, 28).rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(ringGeo, MAT_RING);
+    ring.position.y = 0.012; ring.renderOrder = 1;
+    g.add(ring);
+  }
+  return g;
+}
+
+/* ============================================================
+   WALL ART — framed paintings
+   ============================================================ */
+const texCache = new Map<string, THREE.Material>();
+let planeGeo: THREE.BufferGeometry | null = null;
+function paintingMaterial(art: Artifact): { mat: THREE.Material; aspect: number } {
+  const canvas = paintingCanvas(art, 128);
+  let mat = texCache.get(art.id);
+  if (!mat) {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true;
+    tex.anisotropy = 4;
+    mat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.28 });
+    texCache.set(art.id, mat);
+  }
+  return { mat, aspect: canvas.width / canvas.height };
+}
+/** Framed painting. Origin = centre of the picture, back on the wall plane z = 0, facing +Z. */
+export function buildWallArt(art: Artifact): THREE.Group {
+  const { mat, aspect } = paintingMaterial(art);
+  const rar = rarityOf(art.score);
+  // physical size grows a little with rarity; always inside 0.86 x 1.3
+  const fw = [0.028, 0.034, 0.04, 0.05, 0.06, 0.07][rar];
+  const long = [0.44, 0.5, 0.56, 0.62, 0.68, 0.72][rar];
+  let w = aspect >= 1 ? long : long * aspect, h = aspect >= 1 ? long / aspect : long;
+  const k = Math.min(1, (0.86 - fw * 2) / w, (1.3 - fw * 2) / h);
+  w *= k; h *= k;
+  const modern = art.style === 'modernism' || art.style === 'contemporary' || art.style === 'popculture';
+  const parts = cached(`frame:${rar}:${modern ? 1 : 0}:${q(w)}:${q(h)}`, () => {
+    const g = new THREE.Group();
+    const wood = modern ? [C.dark, C.black, C.white, C.white, C.gold, C.gold][rar] : [M(0x4a3626), M(0x7a5433), M(0x5a3a24), C.gold, C.gold, C.gold][rar];
+    const depth = [0.03, 0.035, 0.04, 0.05, 0.06, 0.07][rar];
+    const W = w + fw * 2, H = h + fw * 2;
+    box(g, W - 0.004, H - 0.004, 0.014, M(0x2a221c), 0, -H / 2 + 0.002, 0.007);
+    for (const s of [-1, 1]) {
+      box(g, W, fw, depth, wood, 0, s * (h / 2 + fw / 2) - fw / 2, depth / 2);
+      box(g, fw, h, depth, wood, s * (w / 2 + fw / 2), -h / 2, depth / 2);
+    }
+    if (rar >= 2) { // inner fillet
+      const fil = rar === 2 || (modern && rar === 3) ? C.gold : tint(C.gold, -0.22), t = 0.012;
+      for (const s of [-1, 1]) { box(g, w + t * 2, t, depth * 0.7, fil, 0, s * (h / 2 + t / 2) - t / 2, depth * 0.35); box(g, t, h, depth * 0.7, fil, s * (w / 2 + t / 2), -h / 2, depth * 0.35); }
+    }
+    if (rar >= 3 && !modern) { // raised outer bead
+      const t = 0.014, lt = tint(C.gold, 0.25);
+      for (const s of [-1, 1]) { box(g, W + 0.008, t, depth + 0.006, lt, 0, s * (H / 2 - t / 2) - t / 2, (depth + 0.006) / 2); box(g, t, H, depth + 0.006, lt, s * (W / 2 - t / 2), -H / 2, (depth + 0.006) / 2); }
+    }
+    if (rar >= 4) { // corner bosses, then cartouches for the icons
+      const lt = tint(C.gold, 0.25), cs = fw * 1.5;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) { const o = box(g, cs, cs, depth + 0.008, modern ? C.gold : lt, 0, 0, 0); o.position.set(sx * (W / 2 - fw / 2), sy * (H / 2 - fw / 2), (depth + 0.008) / 2); if (!modern) o.rotation.z = Math.PI / 4; }
+      if (rar === 5) {
+        for (const s of [-1, 1]) { ball(g, fw * 0.8, lt, 0, s * (H / 2 - fw / 2), depth * 0.7, 0.8, 0.6, 0); ball(g, fw * 0.8, lt, s * (W / 2 - fw / 2), 0, depth * 0.7, 1.2, 0.6, 0); }
+        gem(g, fw * 0.4, C.red, 0, H / 2 - fw / 2, depth + 0.006).scale.z = 0.01;
+        box(g, Math.min(0.2, w * 0.5), 0.035, 0.012, lt, 0, -H / 2 - 0.045, 0.006); // name plate
+      }
+    }
+    return g;
+  });
+  const g = instantiate(parts);
+  planeGeo ??= new THREE.PlaneGeometry(1, 1);
+  const pic = new THREE.Mesh(planeGeo, mat);
+  pic.scale.set(w, h, 1); pic.position.z = 0.016;
+  g.add(pic);
+  return g;
+}
+
+/* ============================================================
+   DECOR
+   ============================================================ */
+const BRASS = C.brass, MARBLE = C.marble;
+function leafBlade(p: O, len: number, wid: number, m: Mat, x: number, y: number, z: number, yaw: number, pitch: number): THREE.Mesh {
+  const holder = sub(p, x, y, z, yaw);
+  const o = ball(holder, 1, m, 0, 0, 0, 1, 1, 0);
+  o.scale.set(len / 2, 0.012, wid / 2); o.position.set(Math.cos(pitch) * len / 2, Math.sin(pitch) * len / 2, 0); o.rotation.z = pitch;
+  return o;
+}
+function awning(g: O, w: number, d: number, y: number, a: Mat, b: Mat) {
+  const s = sub(g, 0, y, 0); s.rotation.x = 0.14;
+  const n = 6;
+  for (let i = 0; i < n; i++) { box(s, w / n, 0.03, d, i % 2 ? a : b, (-0.5 + (i + 0.5) / n) * w, 0, 0); box(s, w / n, 0.07, 0.02, i % 2 ? a : b, (-0.5 + (i + 0.5) / n) * w, -0.06, d / 2); }
+}
+const DECOR_BUILDERS: Record<string, (g: THREE.Group) => void> = {
+  donation_box(g) {
+    box(g, 0.3, 0.04, 0.3, C.woodDk); box(g, 0.24, 0.5, 0.24, C.wood, 0, 0.04); box(g, 0.28, 0.03, 0.28, C.woodDk, 0, 0.54);
+    box(g, 0.14, 0.09, 0.012, C.white, 0, 0.34, 0.121); gem(g, 0.026, C.red, 0, 0.385, 0.13).scale.z = 0.008;
+    glassCase(g, 0.24, 0.24, 0.24, 0.57, C.woodDk);
+    for (let i = 0; i < 9; i++) { const o = cyl(g, 0.026, 0.026, 0.008, i % 3 ? C.gold : C.silver, ((i * 37) % 11 - 5) * 0.014, 0.572 + (i % 4) * 0.008, ((i * 53) % 9 - 4) * 0.014, 7); o.rotation.x = (i % 3) * 0.25; }
+    box(g, 0.1, 0.012, 0.02, C.ink, 0, 0.805, 0);
+  },
+  plant_small(g) {
+    cyl(g, 0.13, 0.09, 0.17, C.pot, 0, 0, 0, 8); cyl(g, 0.14, 0.135, 0.03, tint(C.pot, -0.12), 0, 0.15, 0, 8); cyl(g, 0.115, 0.115, 0.01, M(0x4a3626), 0, 0.172, 0, 8);
+    const greens = [C.leaf, C.leafLt, C.leafDk];
+    for (let i = 0; i < 11; i++) { const a = (i / 11) * TAU + (i % 2) * 0.2; leafBlade(g, 0.26 + (i % 3) * 0.04, 0.09, greens[i % 3], 0, 0.18, 0, a, 0.5 + (i % 3) * 0.3); }
+    leafBlade(g, 0.3, 0.08, C.leafLt, 0, 0.18, 0, 0.4, 1.4);
+  },
+  bench(g) {
+    for (const k of [-1, 1]) { box(g, 0.05, 0.2, 0.26, C.dark, k * 0.31, 0); box(g, 0.09, 0.02, 0.3, C.dark, k * 0.31, 0); }
+    box(g, 0.62, 0.03, 0.04, C.dark, 0, 0.1);
+    box(g, 0.82, 0.045, 0.32, C.woodLt, 0, 0.2);
+    for (let i = 0; i < 2; i++) box(g, 0.39, 0.035, 0.28, M(0x6a7f96), (i - 0.5) * 0.4, 0.245);
+  },
+  stanchion(g) {
+    for (const k of [-1, 1]) { cyl(g, 0.07, 0.09, 0.025, BRASS, k * 0.3, 0, 0, 10); cyl(g, 0.016, 0.02, 0.5, BRASS, k * 0.3, 0.025, 0, 6); ball(g, 0.036, BRASS, k * 0.3, 0.54, 0); cyl(g, 0.03, 0.03, 0.02, tint(BRASS, -0.2), k * 0.3, 0.44, 0, 6); }
+    let p0: V3 = [-0.3, 0.46, 0];
+    for (let i = 1; i <= 6; i++) { const t = i / 6, p1: V3 = [-0.3 + t * 0.6, 0.46 - Math.sin(t * Math.PI) * 0.14, 0]; limb(g, p0, p1, 0.017, 0.017, M(0xb5283a), 5); p0 = p1; }
+  },
+  info_stand(g) {
+    cyl(g, 0.13, 0.15, 0.025, C.dark, 0, 0, 0, 10); cyl(g, 0.02, 0.02, 0.5, C.dark, 0, 0.025, 0, 6);
+    const s = sub(g, 0, 0.52, 0); s.rotation.x = 0.95;
+    box(s, 0.44, 0.03, 0.34, C.dark, 0, -0.015, 0);
+    box(s, 0.4, 0.012, 0.3, C.white, 0, 0.015, 0);
+    box(s, 0.36, 0.008, 0.05, M(0x2f6fc0), 0, 0.027, -0.11);
+    box(s, 0.13, 0.008, 0.13, M(0xe8a23a), -0.115, 0.027, 0.03);
+    for (let i = 0; i < 4; i++) box(s, i === 3 ? 0.12 : 0.2, 0.006, 0.014, C.ink, 0.07 - (i === 3 ? 0.04 : 0), 0.027, -0.03 + i * 0.035);
+  },
+  floor_lamp(g) {
+    cyl(g, 0.11, 0.14, 0.03, BRASS, 0, 0, 0, 10); cyl(g, 0.014, 0.018, 0.96, BRASS, 0, 0.03, 0, 6);
+    cyl(g, 0.1, 0.17, 0.22, M(0xffe9b0, 'glow'), 0, 0.96, 0, 10);
+    cyl(g, 0.103, 0.105, 0.015, BRASS, 0, 1.175, 0, 10); cyl(g, 0.173, 0.175, 0.015, BRASS, 0, 0.955, 0, 10);
+    ball(g, 0.05, M(0xfff6d8, 'glow'), 0, 0.99, 0); ball(g, 0.02, BRASS, 0, 1.2, 0);
+  },
+  plant_tall(g) {
+    cyl(g, 0.15, 0.11, 0.24, C.white, 0, 0, 0, 8); cyl(g, 0.155, 0.155, 0.03, M(0xdcd8cf), 0, 0.22, 0, 8); cyl(g, 0.13, 0.13, 0.01, M(0x4a3626), 0, 0.245, 0, 8);
+    limb(g, [0, 0.24, 0], [0.03, 0.75, 0.01], 0.022, 0.016, M(0x6a4a30), 5); limb(g, [0.03, 0.75, 0.01], [-0.02, 1.05, 0], 0.016, 0.01, M(0x6a4a30), 5);
+    const greens = [C.leafDk, C.leaf, M(0x2f6a3c)];
+    for (let i = 0; i < 12; i++) { const a = i * 2.4, y = 0.48 + i * 0.055; leafBlade(g, 0.26 - i * 0.004, 0.16, greens[i % 3], 0.02, y, 0, a, 0.15 + (i % 3) * 0.2); }
+    leafBlade(g, 0.2, 0.13, C.leaf, -0.02, 1.05, 0, 0.5, 1.2); leafBlade(g, 0.2, 0.13, C.leafDk, -0.02, 1.05, 0, 3.4, 1.0);
+  },
+  palm(g) {
+    cyl(g, 0.19, 0.15, 0.26, M(0xc9a26a), 0, 0, 0, 10);
+    for (let i = 0; i < 3; i++) cyl(g, 0.195 - i * 0.012, 0.195 - i * 0.012, 0.02, M(0xa8824e), 0, 0.05 + i * 0.08, 0, 10);
+    cyl(g, 0.165, 0.165, 0.01, M(0x4a3626), 0, 0.262, 0, 10);
+    let p0: V3 = [0, 0.26, 0];
+    for (let i = 1; i <= 5; i++) { const p1: V3 = [Math.sin(i * 0.5) * 0.03, 0.26 + i * 0.17, 0]; limb(g, p0, p1, 0.05 - i * 0.004, 0.042 - i * 0.004, i % 2 ? M(0x8a6a44) : M(0x7a5c3a), 6); p0 = p1; }
+    const greens = [C.leaf, C.leafDk, C.leafLt];
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * TAU, fr = sub(g, p0[0], p0[1], p0[2], a);
+      // an arching frond in three drooping sections
+      let x = 0, y = 0, pitch = 0.95 - (i % 3) * 0.2;
+      for (let k = 0; k < 3; k++) {
+        const len = 0.17 - k * 0.02;
+        const o = box(fr, len, 0.012, 0.1 - k * 0.025, greens[(i + k) % 3], 0, 0, 0);
+        o.position.set(x + Math.cos(pitch) * len / 2, y + Math.sin(pitch) * len / 2, 0); o.rotation.z = pitch;
+        x += Math.cos(pitch) * len; y += Math.sin(pitch) * len; pitch -= 0.75;
+      }
+    }
+    ball(g, 0.045, M(0x8a6a44), p0[0], p0[1], p0[2]);
+  },
+  gift_stand(g) {
+    box(g, 0.74, 0.04, 0.4, C.dark); box(g, 0.7, 0.4, 0.36, M(0x2aa89a), 0, 0.04); box(g, 0.76, 0.035, 0.42, C.white, 0, 0.44);
+    for (let i = 0; i < 5; i++) box(g, 0.012, 0.36, 0.01, M(0x1f8a7e), -0.28 + i * 0.14, 0.06, 0.181);
+    box(g, 0.3, 0.14, 0.012, C.white, 0, 0.2, 0.184); gem(g, 0.04, C.red, 0, 0.27, 0.19).scale.z = 0.01;
+    // postcard spinner
+    cyl(g, 0.012, 0.012, 0.46, C.dark, -0.22, 0.475, 0.02, 5);
+    const cards = [C.red, C.yellow, C.blue, C.pink, C.orange, C.green];
+    for (let t = 0; t < 2; t++) for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU + t * 0.5; const o = box(g, 0.085, 0.11, 0.008, cards[(i + t * 2) % 6], -0.22 + Math.cos(a) * 0.075, 0.56 + t * 0.17, 0.02 + Math.sin(a) * 0.075); o.rotation.y = -a + Math.PI / 2; }
+    ball(g, 0.025, C.gold, -0.22, 0.95, 0.02);
+    // souvenirs
+    for (let i = 0; i < 3; i++) { cyl(g, 0.03, 0.026, 0.06, [C.white, C.yellow, C.pink][i], 0.04 + i * 0.075, 0.475, 0.1, 8); }
+    const mini = standingFigure(g, { m: C.marble, m2: C.marble, arms: 3, head: 1 }, mulberry32(7)); mini.scale.setScalar(0.2); mini.position.set(0.28, 0.475, -0.06);
+    box(g, 0.1, 0.03, 0.1, C.gold, 0.28, 0.475, -0.06);
+    for (let i = 0; i < 2; i++) box(g, 0.1, 0.02 + i * 0.02, 0.13, [C.blue, C.red][i], 0.06 + i * 0.01, 0.475 + i * 0.02, -0.08).rotation.y = i * 0.3;
+    for (const k of [-1, 1]) cyl(g, 0.012, 0.012, 0.74, C.white, k * 0.36, 0.475, -0.18, 5);
+    awning(g, 0.8, 0.44, 1.2, M(0xe8443a), C.white);
+  },
+  globe(g) {
+    cyl(g, 0.16, 0.18, 0.03, C.woodDk, 0, 0, 0, 10);
+    lathe(g, [0, 0, .1, 0, .06, .06, .03, .12, .05, .2, .025, .26, .03, .4, .08, .44, 0, .44], C.wood, 0, 0.03);
+    const tilt = sub(g, 0, 0.72, 0); tilt.rotation.z = 0.41;
+    ball(tilt, 0.21, M(0x3f86c8, 'shiny'), 0, 0, 0, 1, 1, 2);
+    const land = [M(0x6aa85a), M(0x8ab860), M(0xc8b06a)];
+    const spots: V3[] = [[0.6, 0.5, 0.6], [0.2, -0.3, 0.92], [-0.7, 0.4, 0.55], [-0.4, -0.6, 0.65], [0.85, -0.1, -0.4], [0.1, 0.75, -0.6], [-0.6, 0.1, -0.75], [0.5, -0.7, 0.3], [-0.1, 0.3, 0.95]];
+    spots.forEach((s, i) => { const o = ball(tilt, 0.07 + (i % 3) * 0.02, land[i % 3], s[0] * 0.185, s[1] * 0.185, s[2] * 0.185, 1, 1, 0); o.scale.multiplyScalar(1); o.lookAt(0, 0, 0); o.scale.z = 0.045; });
+    torus(tilt, 0.235, 0.012, BRASS, 0, 0, 0, TAU, 20, 4);
+    cyl(tilt, 0.012, 0.012, 0.5, BRASS, 0, -0.25, 0, 5); ball(tilt, 0.02, BRASS, 0, 0.25, 0);
+    const hz = torus(g, 0.25, 0.014, C.wood, 0, 0.72, 0, TAU, 20, 4); hz.rotation.x = Math.PI / 2;
+    for (let i = 0; i < 3; i++) { const a = (i / 3) * TAU + 0.5; limb(g, [Math.cos(a) * 0.05, 0.47, Math.sin(a) * 0.05], [Math.cos(a) * 0.25, 0.72, Math.sin(a) * 0.25], 0.014, 0.012, C.wood, 5); }
+  },
+  sofa(g) {
+    const v = M(0x8a2a4a), v2 = M(0xa23a5c), v3 = M(0x74203c);
+    for (const kx of [-1, 1]) for (const kz of [-1, 1]) cyl(g, 0.02, 0.014, 0.06, C.gold, kx * 0.36, 0, kz * 0.16, 6);
+    box(g, 0.82, 0.12, 0.42, v3, 0, 0.06);
+    for (let i = 0; i < 2; i++) box(g, 0.32, 0.07, 0.32, v2, (i - 0.5) * 0.33, 0.18, 0.03);
+    const back = box(g, 0.82, 0.34, 0.1, v, 0, 0.16, -0.17); back.rotation.x = -0.1;
+    for (let i = 0; i < 2; i++) { const cu = box(g, 0.3, 0.22, 0.07, v2, (i - 0.5) * 0.33, 0.25, -0.1); cu.rotation.x = -0.18; }
+    for (const k of [-1, 1]) { box(g, 0.09, 0.2, 0.42, v, k * 0.365, 0.16); const roll = cyl(g, 0.055, 0.055, 0.42, v2, 0, 0, 0, 8); roll.rotation.x = Math.PI / 2; roll.position.set(k * 0.365, 0.37, 0); }
+    for (let i = 0; i < 3; i++) ball(g, 0.012, C.gold, -0.24 + i * 0.24, 0.4, -0.125);
+  },
+  column(g) {
+    box(g, 0.46, 0.08, 0.46, MARBLE); cyl(g, 0.2, 0.22, 0.05, M(0xe4dfd4), 0, 0.08, 0, 12); cyl(g, 0.175, 0.2, 0.04, MARBLE, 0, 0.13, 0, 12);
+    cyl(g, 0.14, 0.165, 1.58, MARBLE, 0, 0.17, 0, 12);
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU + TAU / 24; limb(g, [Math.cos(a) * 0.164, 0.2, Math.sin(a) * 0.164], [Math.cos(a) * 0.14, 1.72, Math.sin(a) * 0.14], 0.012, 0.01, M(0xd9d3c6), 3); }
+    cyl(g, 0.16, 0.14, 0.03, M(0xe4dfd4), 0, 1.75, 0, 12);
+    frustum(g, 0.3, 0.12, 0.3, 1.4, MARBLE, 0, 1.78);
+    for (const kx of [-1, 1]) for (const kz of [-1, 1]) { const o = cyl(g, 0.055, 0.055, 0.05, M(0xe4dfd4), 0, 0, 0, 8); o.rotation.x = Math.PI / 2; o.position.set(kx * 0.2, 1.87, kz * 0.2); }
+    box(g, 0.46, 0.08, 0.46, MARBLE, 0, 1.92);
+  },
+  cafe_cart(g) {
+    const body = M(0x2f7a6a), cream = C.cream;
+    for (const k of [-1, 1]) { const wh = cyl(g, 0.15, 0.15, 0.03, C.dark, 0, 0, 0, 12); wh.rotation.z = Math.PI / 2; wh.position.set(k * 0.37, 0.15, -0.05); const hub = cyl(g, 0.05, 0.05, 0.04, BRASS, 0, 0, 0, 8); hub.rotation.z = Math.PI / 2; hub.position.set(k * 0.375, 0.15, -0.05); }
+    box(g, 0.05, 0.14, 0.05, C.dark, 0, 0, 0.16);
+    box(g, 0.68, 0.36, 0.4, body, 0, 0.14); box(g, 0.72, 0.03, 0.44, C.woodLt, 0, 0.5);
+    box(g, 0.5, 0.2, 0.012, cream, 0, 0.22, 0.201); disc(g, 0.07, 0.014, M(0x6a3a22), 0, 0.32, 0.203, 10); disc(g, 0.045, 0.018, cream, 0, 0.32, 0.203, 8);
+    // espresso machine, cups, cake dome
+    box(g, 0.26, 0.2, 0.2, C.silver, -0.18, 0.53, -0.06); box(g, 0.28, 0.03, 0.22, M(0xd4382a, 'shiny'), -0.18, 0.73, -0.06);
+    for (const k of [-1, 1]) { cyl(g, 0.02, 0.02, 0.05, C.ink, -0.18 + k * 0.06, 0.58, 0.06, 6); cyl(g, 0.022, 0.018, 0.035, C.white, -0.18 + k * 0.06, 0.53, 0.06, 6); }
+    for (let i = 0; i < 3; i++) cyl(g, 0.026, 0.022, 0.03, C.white, 0.04, 0.53 + i * 0.028, -0.1, 7);
+    cyl(g, 0.09, 0.09, 0.012, C.white, 0.2, 0.53, 0.0, 10); ball(g, 0.05, M(0xe8a0b8), 0.2, 0.57, 0.0, 0.7); ball(g, 0.085, M(0xdff0f4, 'glass'), 0.2, 0.555, 0.0, 0.9).userData.glass = true;
+    for (const kx of [-1, 1]) for (const kz of [-1, 1]) cyl(g, 0.012, 0.012, 0.72, BRASS, kx * 0.33, 0.53, kz * 0.19, 5);
+    awning(g, 0.8, 0.5, 1.27, M(0x2f7a6a), cream);
+    limb(g, [-0.34, 0.4, 0.2], [-0.34, 0.46, 0.32], 0.012, 0.012, BRASS, 4);
+  },
+  fountain(g) {
+    const w = M(0x7fd0ee, 'shiny'), spray = M(0xe6f8ff, 'glow');
+    lathe(g, [0, 0, .37, 0, .4, .03, .41, .2, .42, .26, .36, .26, .34, .15, 0, .15], MARBLE, 0, 0, 0, 10);
+    cyl(g, 0.345, 0.345, 0.01, w, 0, 0.2, 0, 10);
+    for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU; box(g, 0.1, 0.1, 0.02, M(0xe4dfd4), Math.cos(a) * 0.405, 0.08, Math.sin(a) * 0.405).rotation.y = -a + Math.PI / 2; }
+    lathe(g, [0, 0, .11, 0, .09, .05, .05, .1, .07, .2, .04, .3, .05, .34, 0, .34], MARBLE, 0, 0.15, 0, 8);
+    lathe(g, [0, 0, .06, 0, .15, .05, .22, .1, .2, .1, .14, .07, 0, .06], MARBLE, 0, 0.49, 0, 10);
+    cyl(g, 0.19, 0.19, 0.008, w, 0, 0.575, 0, 10);
+    lathe(g, [0, 0, .03, 0, .04, .1, .02, .14, 0, .14], MARBLE, 0, 0.55, 0, 6);
+    limb(g, [0, 0.69, 0], [0, 0.9, 0], 0.014, 0.006, spray, 5);
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU; ball(g, 0.016, spray, Math.cos(a) * 0.05, 0.86 - (i % 2) * 0.05, Math.sin(a) * 0.05); limb(g, [Math.cos(a) * 0.2, 0.585, Math.sin(a) * 0.2], [Math.cos(a) * 0.27, 0.21, Math.sin(a) * 0.27], 0.008, 0.014, spray, 4); }
+  },
+  /* --- wall pieces: centred, back on z = 0 --- */
+  plaque(g) {
+    box(g, 0.3, 0.2, 0.014, tint(BRASS, -0.25), 0, -0.1, 0.007); box(g, 0.27, 0.17, 0.02, BRASS, 0, -0.085, 0.01);
+    box(g, 0.16, 0.022, 0.024, tint(BRASS, -0.5), 0, 0.035, 0.012);
+    for (let i = 0; i < 3; i++) box(g, i === 2 ? 0.12 : 0.21, 0.012, 0.024, tint(BRASS, -0.45), 0, 0.0 - i * 0.03, 0.012);
+    for (const kx of [-1, 1]) for (const ky of [-1, 1]) ball(g, 0.009, tint(BRASS, 0.3), kx * 0.12, ky * 0.07, 0.022);
+  },
+  sconce(g) {
+    box(g, 0.1, 0.24, 0.02, BRASS, 0, -0.14, 0.01); ball(g, 0.03, BRASS, 0, -0.06, 0.03);
+    limb(g, [0, -0.06, 0.02], [0, -0.1, 0.12], 0.012, 0.012, BRASS, 5); limb(g, [0, -0.1, 0.12], [0, 0.0, 0.14], 0.012, 0.012, BRASS, 5);
+    cyl(g, 0.045, 0.02, 0.03, BRASS, 0, 0.0, 0.14, 8);
+    cyl(g, 0.085, 0.055, 0.14, M(0xffe9b0, 'glow'), 0, 0.03, 0.14, 8);
+    ball(g, 0.03, M(0xfff8e0, 'glow'), 0, 0.15, 0.14);
+  },
+  clock(g) {
+    disc(g, 0.19, 0.045, C.woodDk, 0, 0, 0.0225, 16); disc(g, 0.165, 0.05, C.white, 0, 0, 0.025, 16);
+    torus(g, 0.172, 0.012, BRASS, 0, 0, 0.05, TAU, 16, 4);
+    for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; const o = box(g, 0.012, i % 3 ? 0.022 : 0.04, 0.006, C.ink, 0, 0, 0); o.position.set(Math.sin(a) * 0.135, Math.cos(a) * 0.135, 0.052); o.rotation.z = -a; }
+    const h1 = box(g, 0.016, 0.09, 0.006, C.ink, 0, 0, 0); h1.position.set(-0.026, 0.036, 0.055); h1.rotation.z = 0.62;
+    const h2 = box(g, 0.011, 0.13, 0.006, C.ink, 0, 0, 0); h2.position.set(0.042, 0.045, 0.057); h2.rotation.z = -0.75;
+    disc(g, 0.014, 0.065, BRASS, 0, 0, 0.0325, 8);
+  },
+  banner(g) {
+    const cloth = M(0x2f5fa8), gold = M(0xe8b830);
+    limb(g, [-0.31, 0.74, 0.03], [0.31, 0.74, 0.03], 0.016, 0.016, C.woodDk, 6);
+    for (const k of [-1, 1]) { ball(g, 0.028, BRASS, k * 0.32, 0.74, 0.03); box(g, 0.02, 0.05, 0.03, BRASS, k * 0.27, 0.74, 0.015); }
+    box(g, 0.5, 1.26, 0.014, cloth, 0, -0.52, 0.03);
+    const tip = frustum(g, 0.5, 0.2, 0.014, 0.04, cloth, 0, 0, 0.03); tip.rotation.z = Math.PI; tip.position.set(0, -0.62, 0.03);
+    box(g, 0.5, 0.05, 0.018, gold, 0, 0.62, 0.03); box(g, 0.5, 0.03, 0.018, gold, 0, -0.5, 0.03);
+    // emblem: a little temple front
+    disc(g, 0.17, 0.006, C.white, 0, 0.2, 0.04, 14);
+    const tm = M(0x2f5fa8);
+    box(g, 0.22, 0.025, 0.008, tm, 0, 0.1, 0.045); for (let i = 0; i < 4; i++) box(g, 0.026, 0.11, 0.008, tm, -0.084 + i * 0.056, 0.125, 0.045);
+    box(g, 0.24, 0.02, 0.008, tm, 0, 0.235, 0.045); const roof = frustum(g, 0.24, 0.06, 0.008, 0.05, tm, 0, 0.255, 0.045); void roof;
+    for (let i = 0; i < 3; i++) box(g, 0.3 - i * 0.07, 0.022, 0.018, C.white, 0, -0.1 - i * 0.06, 0.03);
+  },
+  picture_light(g) {
+    for (const k of [-1, 1]) { box(g, 0.03, 0.06, 0.02, C.dark, k * 0.26, -0.03, 0.01); limb(g, [k * 0.26, 0, 0.02], [k * 0.26, 0.02, 0.12], 0.01, 0.01, C.dark, 4); }
+    limb(g, [-0.36, 0.02, 0.12], [0.36, 0.02, 0.12], 0.016, 0.016, C.dark, 6);
+    for (let i = -1; i <= 1; i++) {
+      const head = sub(g, i * 0.24, 0.0, 0.13); head.rotation.x = 0.7;
+      cyl(head, 0.03, 0.045, 0.09, C.dark, 0, -0.09, 0, 8); cyl(head, 0.04, 0.04, 0.008, M(0xfff2c0, 'glow'), 0, -0.096, 0, 8);
+      cyl(head, 0.012, 0.012, 0.03, BRASS, 0, 0, 0, 5);
+    }
+  },
+  window(g) {
+    const stone = M(0xf4f1ea), sky = M(0xbfe4fb, 'glow'), sky2 = M(0xdff2ff, 'glow');
+    const W = 0.7, H = 1.4, R = W / 2, y0 = -H / 2;
+    box(g, W, H - R, 0.04, stone, 0, y0, 0.02); halfDisc(g, R, 0.04, stone, 0, y0 + H - R, 0.02);
+    const iw = W - 0.12, ir = iw / 2;
+    box(g, iw, H - R - 0.06, 0.044, sky, 0, y0 + 0.06, 0.022); halfDisc(g, ir, 0.044, sky, 0, y0 + H - R, 0.022);
+    box(g, iw, (H - R) * 0.4, 0.046, sky2, 0, y0 + 0.06, 0.023);
+    // a hill, a cloud, the sun
+    halfDisc(g, 0.2, 0.048, M(0x9ad08a, 'glow'), -0.12, y0 + 0.06, 0.024); halfDisc(g, 0.26, 0.047, M(0x7fc07a, 'glow'), 0.16, y0 + 0.06, 0.0235);
+    for (let i = 0; i < 3; i++) ball(g, 0.06 - i * 0.012, M(0xffffff, 'glow'), -0.1 + i * 0.07, y0 + H * 0.62 + (i % 2) * 0.02, 0.03, 0.7, 0.3);
+    disc(g, 0.05, 0.05, M(0xfff0a0, 'glow'), 0.14, y0 + H * 0.78, 0.025, 10);
+    // mullions + sill
+    box(g, 0.03, H - 0.1, 0.06, stone, 0, y0 + 0.05, 0.03);
+    for (const yy of [0.34, 0.68]) box(g, iw, 0.03, 0.06, stone, 0, y0 + H * yy, 0.03);
+    const arch = mesh(g, G('halfring', () => new THREE.TorusGeometry(1, 0.07, 4, 10, Math.PI)), stone); arch.scale.set(R * 0.94, R * 0.94, 0.5); arch.position.set(0, y0 + H - R, 0.045);
+    box(g, W + 0.1, 0.05, 0.12, stone, 0, y0 - 0.02, 0.06); box(g, W + 0.04, 0.03, 0.08, M(0xe2ddd2), 0, y0 - 0.05, 0.04);
+    for (const k of [-1, 1]) box(g, 0.05, H - R, 0.07, stone, k * (W / 2 - 0.025), y0, 0.035);
+    box(g, 0.1, 0.1, 0.08, stone, 0, y0 + H - 0.08, 0.04);
+  },
+  mirror(g) {
+    const gold = C.gold, lt = tint(C.gold, 0.25), glass = M(0xd4e8f2, 'shiny');
+    const W = 0.5, H = 0.84, y0 = -H / 2 - 0.04;
+    box(g, W, H - W / 2, 0.05, gold, 0, y0, 0.025); halfDisc(g, W / 2, 0.05, gold, 0, y0 + H - W / 2, 0.025);
+    const iw = W - 0.11;
+    box(g, iw, H - W / 2 - 0.055, 0.056, glass, 0, y0 + 0.055, 0.028); halfDisc(g, iw / 2, 0.056, glass, 0, y0 + H - W / 2, 0.028);
+    for (let i = 0; i < 2; i++) { const s = box(g, 0.035 - i * 0.014, 0.42, 0.058, M(0xffffff, 'shiny'), 0, 0, 0); s.position.set(-0.05 + i * 0.07, y0 + H * 0.5, 0.029); s.rotation.z = -0.5; }
+    // crest, swags and feet
+    ball(g, 0.07, lt, 0, y0 + H + 0.03, 0.04, 1, 0.5); for (const k of [-1, 1]) { ball(g, 0.045, lt, k * 0.1, y0 + H - 0.03, 0.04, 1, 0.5); ball(g, 0.04, lt, k * (W / 2), y0 + H - W / 2, 0.04, 1.3, 0.6); ball(g, 0.045, lt, k * (W / 2 - 0.01), y0 + 0.02, 0.04, 1, 0.6); }
+    gem(g, 0.03, C.red, 0, y0 + H + 0.03, 0.075).scale.z = 0.012;
+    ball(g, 0.06, lt, 0, y0 - 0.01, 0.04, 0.7, 0.5);
+    for (let i = 0; i < 5; i++) for (const k of [-1, 1]) ball(g, 0.016, lt, k * (W / 2 - 0.028), y0 + 0.1 + i * 0.1, 0.052, 1, 1, 0);
+  },
+};
+function crate(g: THREE.Group) {
+  box(g, 0.5, 0.5, 0.5, C.woodLt);
+  for (const y of [0, 0.44]) { box(g, 0.53, 0.06, 0.53, C.wood, 0, y); }
+  for (const kx of [-1, 1]) for (const kz of [-1, 1]) box(g, 0.06, 0.5, 0.06, C.wood, kx * 0.235, 0, kz * 0.235);
+  const d = box(g, 0.06, 0.6, 0.02, C.wood, 0, 0, 0); d.position.set(0, 0.25, 0.255); d.rotation.z = 0.78;
+}
+/** Decor by DecorDef.id; unknown ids get a simple crate. */
+export function buildDecor(def: DecorDef): THREE.Group {
+  const build = DECOR_BUILDERS[def.id] ?? crate;
+  return instantiate(cached('decor:' + (DECOR_BUILDERS[def.id] ? def.id : '?'), () => { const g = new THREE.Group(); build(g); return g; }));
+}
+
+/* ============================================================
+   VISITORS
+   ============================================================ */
+const SKINS = [0xf6d3b3, 0xe9b98f, 0xd39a6a, 0xb57a4a, 0x8a5a36, 0x6a4228];
+const SHIRTS = [0xe8504a, 0x3f8fd0, 0x5fa35a, 0xf2c21e, 0xa060d8, 0xf08a2a, 0x2ab0a0, 0xf06a9a, 0xf4f0e6, 0x4a5568, 0xd9a273, 0x8fc0e0];
+const PANTS = [0x3a4a6a, 0x4a4a52, 0x7a5a3c, 0x2f4f4a, 0xb9b4aa, 0x5a3a52, 0x1f2a3a];
+const HAIRS = [0x2a1c14, 0x5a3a1c, 0x8a5a26, 0xd9b45a, 0xc9502a, 0x9a9a9a, 0x151515];
+const VISITOR_LOOKS = 211;
+interface VisitorParts { body: Part[]; leg: Part[]; scale: number; hipX: number }
+const visitorCache = new Map<number, VisitorParts>();
+function visitorParts(look: number): VisitorParts {
+  let v = visitorCache.get(look);
+  if (v) return v;
+  const r = mulberry32(look * 7919 + 13);
+  const skin = M(pick(r, SKINS)), shirt = M(pick(r, SHIRTS)), pants = M(pick(r, PANTS)), hair = M(pick(r, HAIRS));
+  const kid = r() < 0.14, wide = rr(r, 0.92, 1.12);
+  const skirt = r() < 0.2;
+  const body = new THREE.Group();
+  // torso (hip line at y = 0.2)
+  if (skirt) frustum(body, 0.25 * wide, 0.11, 0.19, 0.74, shirt, 0, 0.13);
+  frustum(body, 0.21 * wide, 0.22, 0.15, 0.86, shirt, 0, 0.2);
+  box(body, 0.2 * wide, 0.03, 0.152, tint(pants, -0.1), 0, 0.19);
+  const style = ri(r, 0, 3);
+  if (style === 1) box(body, 0.2 * wide, 0.04, 0.154, tint(shirt, -0.25), 0, 0.3);       // stripe
+  else if (style === 2) box(body, 0.06, 0.2, 0.012, tint(shirt, 0.5), 0, 0.21, 0.074);   // zip / tie
+  else if (style === 3) for (const k of [-1, 1]) box(body, 0.03, 0.22, 0.158, tint(pants, 0.1), k * 0.06 * wide, 0.2); // dungarees
+  for (const k of [-1, 1]) {
+    limb(body, [k * 0.115 * wide, 0.39, 0], [k * 0.14 * wide, 0.24, 0.015], 0.036, 0.03, shirt, 5);
+    ball(body, 0.03, skin, k * 0.142 * wide, 0.225, 0.018);
+  }
+  // head
+  const hy = 0.52, hr = 0.105;
+  cyl(body, 0.035, 0.04, 0.03, skin, 0, 0.415, 0, 6);
+  ball(body, hr, skin, 0, hy, 0, 0.98);
+  for (const k of [-1, 1]) box(body, 0.02, 0.026, 0.012, C.ink, k * 0.04, hy - 0.005, hr * 0.93);
+  if (r() < 0.25) { for (const k of [-1, 1]) torus(body, 0.024, 0.005, C.ink, k * 0.04, hy + 0.006, hr * 0.97, TAU, 8, 3); box(body, 0.03, 0.006, 0.006, C.ink, 0, hy + 0.008, hr * 0.99); }
+  const hs = ri(r, 0, 7);
+  if (hs === 0) ball(body, hr * 1.04, hair, 0, hy + 0.03, -0.012, 0.86);                                    // short
+  else if (hs === 1) { ball(body, hr * 1.06, hair, 0, hy + 0.028, -0.014, 0.9); box(body, hr * 1.9, 0.15, hr * 1.1, hair, 0, hy - 0.13, -0.05); } // long bob
+  else if (hs === 2) { ball(body, hr * 1.04, hair, 0, hy + 0.03, -0.012, 0.86); ball(body, 0.05, hair, 0, hy + 0.13, -0.02); }  // bun
+  else if (hs === 3) { const cap = M(pick(r, SHIRTS)); ball(body, hr * 1.05, cap, 0, hy + 0.035, -0.006, 0.8); box(body, 0.15, 0.016, 0.09, cap, 0, hy + 0.045, 0.1); } // cap
+  else if (hs === 4) { const hat = M(pick(r, [0xe8dcc0, 0x5a4a3a, 0xd9a273])); cyl(body, 0.17, 0.17, 0.014, hat, 0, hy + 0.06, 0, 10); cyl(body, 0.085, 0.1, 0.07, hat, 0, hy + 0.07, 0, 8); box(body, 0.001, 0.001, 0.001, hair); } // sun hat
+  else if (hs === 5) { ball(body, hr * 1.05, hair, 0, hy + 0.028, -0.014, 0.9); for (const k of [-1, 1]) ball(body, 0.045, hair, k * 0.1, hy - 0.04, -0.03, 1.5); } // pigtails
+  else if (hs === 6) { for (let i = 0; i < 5; i++) ball(body, 0.05, hair, (i - 2) * 0.04, hy + 0.075 - Math.abs(i - 2) * 0.016, -0.01, 1, 1, 0); ball(body, hr * 1.02, hair, 0, hy + 0.02, -0.03, 0.9); } // curls
+  /* hs 7: bald */
+  const acc = ri(r, 0, 5);
+  if (acc === 0) { const bag = M(pick(r, [0x7a5a3c, 0xd4382a, 0x2f6fc0])); box(body, 0.05, 0.11, 0.12, bag, 0.13 * wide, 0.2, 0); const st = limb(body, [0.1 * wide, 0.4, 0], [-0.08 * wide, 0.24, 0.076], 0.008, 0.008, bag, 3); void st; }
+  else if (acc === 1) { box(body, 0.07, 0.05, 0.04, C.ink, 0, 0.29, 0.085); cyl(body, 0.016, 0.016, 0.02, C.steel, 0, 0.315, 0.11, 6).rotation.x = Math.PI / 2; }
+  else if (acc === 2) { box(body, 0.16, 0.19, 0.07, M(pick(r, SHIRTS)), 0, 0.22, -0.11); }   // backpack
+  else if (acc === 3) { box(body, 0.22 * wide, 0.04, 0.17, M(pick(r, SHIRTS)), 0, 0.395); }   // scarf
+  // one leg (pivot at the hip, hangs down)
+  const leg = new THREE.Group();
+  if (skirt) { box(leg, 0.05, 0.14, 0.055, skin, 0, -0.17); } else box(leg, 0.078, 0.17, 0.09, pants, 0, -0.17);
+  box(leg, 0.08, 0.04, 0.12, M(pick(r, [0x2a2a30, 0xf4f0e6, 0x7a5a3c, 0xd4382a])), 0, -0.2, 0.014);
+  v = { body: bakeParts(body), leg: bakeParts(leg), scale: (kid ? 0.72 : 1) * rr(r, 0.94, 1.06), hipX: 0.052 * wide };
+  visitorCache.set(look, v);
+  return v;
+}
+/** A little visitor (~0.62 tall, facing +Z). Legs pivot at the hip; bob `body`. */
+export function buildVisitor(seed: number): { group: THREE.Group; legL: THREE.Object3D; legR: THREE.Object3D; body: THREE.Object3D } {
+  const look = ((Math.floor(seed) % VISITOR_LOOKS) + VISITOR_LOOKS) % VISITOR_LOOKS;
+  const v = visitorParts(look);
+  const group = new THREE.Group();
+  const body = instantiate(v.body);
+  const legL = instantiate(v.leg), legR = instantiate(v.leg);
+  legL.position.set(-v.hipX, 0.2, 0); legR.position.set(v.hipX, 0.2, 0);
+  group.add(body, legL, legR);
+  group.scale.setScalar(v.scale);
+  return { group, legL, legR, body };
+}
+
+/* ============================================================
+   DOOR
+   ============================================================ */
+/** Closed interior door + frame for a 1-wide, 2.0-high opening, in the wall plane z = 0. */
+export function buildDoor(): THREE.Group {
+  return instantiate(cached('door', () => {
+    const g = new THREE.Group();
+    const frame = M(0x6a4a34), leaf = M(0x9a6a44), panel = M(0x855a38);
+    for (const k of [-1, 1]) box(g, 0.08, 2.0, 0.2, frame, k * 0.46, 0, 0);
+    box(g, 1.0, 0.09, 0.2, frame, 0, 1.91, 0);
+    box(g, 0.84, 1.91, 0.06, leaf, 0, 0, 0);
+    box(g, 0.84, 0.03, 0.1, frame, 0, 0, 0);
+    for (const sz of [-1, 1]) {
+      for (const [y, h] of [[0.14, 0.62], [0.9, 0.86]] as const) for (const kx of [-1, 1]) {
+        box(g, 0.3, h, 0.014, panel, kx * 0.19, y, sz * 0.034);
+        box(g, 0.24, h - 0.06, 0.016, leaf, kx * 0.19, y + 0.03, sz * 0.04);
+      }
+      ball(g, 0.035, BRASS, 0.34, 0.98, sz * 0.06); cyl(g, 0.024, 0.024, 0.012, BRASS, 0.34, 0, 0, 8).position.set(0.34, 0.98, sz * 0.036);
+      box(g, 0.05, 0.12, 0.012, BRASS, 0.34, 0.86, sz * 0.034);
+    }
+    return g;
+  }));
 }
