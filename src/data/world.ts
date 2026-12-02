@@ -1,0 +1,140 @@
+/* ============================================================
+   WORLD DATA — levels, rivals, auction houses, dig sites, donors.
+   ============================================================ */
+import type { StyleId } from './types';
+
+/* --- museum levels (by prestige) ----------------------------- */
+export const LEVELS = [0, 60, 150, 350, 800, 1800, 4000, 9000, 20000, 45000];
+export const LEVEL_NAMES = [
+  'Curiosity Shop', 'Local Gallery', 'Town Collection', 'City Gallery', 'Regional Museum',
+  'Noted Museum', 'Major Museum', 'National Treasure', 'World Museum', 'Wonder of the World',
+];
+export function levelFor(prestige: number): number {
+  let lv = 1;
+  for (let i = 0; i < LEVELS.length; i++) if (prestige >= LEVELS[i]) lv = i + 1;
+  return lv;
+}
+
+/** what each level unlocks, shown on level-up */
+export const LEVEL_UNLOCKS: Record<number, string> = {
+  2: 'Themed rooms · Renting out pieces',
+  3: 'Expeditions · County Saleroom · new decor',
+  4: 'The Artists’ Loft · Wing themes',
+  5: 'Garden Square House · Harringate & Cole',
+  6: 'Dockside Warehouse',
+  7: 'The Civic Museum · The Belvedere Rooms',
+  8: 'Legendary expeditions',
+  9: 'The Grand Palace',
+  10: 'You are a Wonder of the World',
+};
+
+export const UNLOCK = { themes: 2, loans: 2, expeditions: 3, wingThemes: 4 };
+
+/* --- rival museums ------------------------------------------- */
+export type League = 'city' | 'nation' | 'world';
+export interface RivalDef {
+  id: string; name: string; city: string; league: League;
+  prestige: number;
+  growth: number;        // prestige gained per day
+}
+export const RIVALS: RivalDef[] = [
+  { id: 'c1', name: 'Rosewood Curios', city: 'Your City', league: 'city', prestige: 45, growth: 0.25 },
+  { id: 'c2', name: 'Maple Street Gallery', city: 'Your City', league: 'city', prestige: 120, growth: 0.5 },
+  { id: 'c3', name: 'The Old Mill Collection', city: 'Your City', league: 'city', prestige: 280, growth: 0.9 },
+  { id: 'c4', name: 'Harborview Art Museum', city: 'Your City', league: 'city', prestige: 650, growth: 1.6 },
+  { id: 'c5', name: 'The Beaumont Museum', city: 'Your City', league: 'city', prestige: 1500, growth: 2.5 },
+  { id: 'c6', name: 'The Imperial City Museum', city: 'Your City', league: 'city', prestige: 3400, growth: 4 },
+  { id: 'n1', name: 'Kunsthalle Aldermoor', city: 'Aldermoor', league: 'nation', prestige: 6000, growth: 5 },
+  { id: 'n2', name: 'The Pemberton Institute', city: 'Pemberton', league: 'nation', prestige: 9000, growth: 6 },
+  { id: 'n3', name: 'National Museum of Antiquities', city: 'Castleton', league: 'nation', prestige: 13000, growth: 7 },
+  { id: 'n4', name: 'The Whitlock National Gallery', city: 'Fairhaven', league: 'nation', prestige: 19000, growth: 8 },
+  { id: 'n5', name: 'The Royal Academy Museum', city: 'Brightwater', league: 'nation', prestige: 27000, growth: 9 },
+  { id: 'w1', name: 'Museo del Prado', city: 'Madrid', league: 'world', prestige: 40000, growth: 5 },
+  { id: 'w2', name: 'The Uffizi', city: 'Florence', league: 'world', prestige: 55000, growth: 5 },
+  { id: 'w3', name: 'The Hermitage', city: 'St Petersburg', league: 'world', prestige: 75000, growth: 5 },
+  { id: 'w4', name: 'The Vatican Museums', city: 'Vatican City', league: 'world', prestige: 100000, growth: 5 },
+  { id: 'w5', name: 'The Metropolitan', city: 'New York', league: 'world', prestige: 135000, growth: 5 },
+  { id: 'w6', name: 'The British Museum', city: 'London', league: 'world', prestige: 175000, growth: 5 },
+  { id: 'w7', name: 'The Louvre', city: 'Paris', league: 'world', prestige: 230000, growth: 5 },
+];
+export const LEAGUE_NAME: Record<League, string> = { city: 'City', nation: 'National', world: 'World' };
+
+/* --- auction houses ------------------------------------------ */
+export interface HouseDef {
+  id: string; name: string; blurb: string;
+  levelReq: number;
+  every: number;                 // days between sales
+  lots: number;
+  /** rarity weights: common, uncommon, rare, epic, legend, worldicon */
+  weights: number[];
+  fee: number;                   // paddle fee to attend
+}
+export const HOUSES: HouseDef[] = [
+  { id: 'flea', name: 'Sunday Flea Market', blurb: 'Odds, ends and the occasional gem.',
+    levelReq: 1, every: 2, lots: 3, weights: [80, 20, 0, 0, 0, 0], fee: 0 },
+  { id: 'county', name: 'County Saleroom', blurb: 'Estate clearances and regional collections.',
+    levelReq: 3, every: 3, lots: 3, weights: [20, 50, 28, 2, 0, 0], fee: 100 },
+  { id: 'harringate', name: 'Harringate & Cole', blurb: 'An established house for serious collectors.',
+    levelReq: 5, every: 4, lots: 3, weights: [0, 18, 50, 30, 2, 0], fee: 800 },
+  { id: 'belvedere', name: 'The Belvedere Rooms', blurb: 'Where legends change hands.',
+    levelReq: 7, every: 5, lots: 3, weights: [0, 0, 15, 50, 31, 4], fee: 8000 },
+];
+export const HOUSE_BY_ID: Record<string, HouseDef> = Object.fromEntries(HOUSES.map(h => [h.id, h]));
+
+export const BIDDER_NAMES = [
+  'Lady Ashcombe', 'Mr. Okafor', 'The Baroness', 'Dr. Lindqvist', 'Señor Vidal', 'Mme. Fontaine',
+  'A phone bidder', 'Mr. Tanaka', 'The Colonel', 'Ms. Petrova', 'Old Mr. Finch', 'Count Orsini',
+  'Mrs. Abernathy', 'Herr Vogel', 'Miss Chaudhry', 'The Maple Street buyer',
+];
+
+/* --- expeditions --------------------------------------------- */
+export interface SiteDef {
+  id: string; name: string; style: StyleId; icon: string; blurb: string;
+}
+export const SITES: SiteDef[] = [
+  { id: 'nile', name: 'Nile Valley', style: 'egyptian', icon: '🏜', blurb: 'Tombs under the sand.' },
+  { id: 'aegean', name: 'Aegean Coast', style: 'classical', icon: '🏛', blurb: 'Sunken temples and villas.' },
+  { id: 'abbey', name: 'Northern Abbeys', style: 'medieval', icon: '🏰', blurb: 'Ruined cloisters and crypts.' },
+  { id: 'silk', name: 'Silk Road', style: 'asian', icon: '⛰', blurb: 'Caravan towns and cave shrines.' },
+  { id: 'yucatan', name: 'Yucatán Jungle', style: 'precolumbian', icon: '🌴', blurb: 'Pyramids under the canopy.' },
+  { id: 'persia', name: 'Persian Plateau', style: 'islamic', icon: '🕌', blurb: 'Lost palaces and bazaars.' },
+];
+export const SITE_BY_ID: Record<string, SiteDef> = Object.fromEntries(SITES.map(s => [s.id, s]));
+
+export interface DigTierDef {
+  name: string; cost: number; days: number; levelReq: number;
+  size: number; digs: number; caches: number; rocks: number;
+  /** rarity weights for the main relic */
+  weights: number[];
+}
+export const DIG_TIERS: DigTierDef[] = [
+  { name: 'Weekend Survey', cost: 450, days: 2, levelReq: 3, size: 5, digs: 8, caches: 2, rocks: 2,
+    weights: [55, 45, 0, 0, 0, 0] },
+  { name: 'Field Season', cost: 3200, days: 3, levelReq: 4, size: 6, digs: 9, caches: 3, rocks: 4,
+    weights: [0, 55, 42, 3, 0, 0] },
+  { name: 'Grand Expedition', cost: 22000, days: 4, levelReq: 6, size: 6, digs: 9, caches: 3, rocks: 5,
+    weights: [0, 0, 55, 42, 3, 0] },
+  { name: 'Legendary Quest', cost: 130000, days: 5, levelReq: 8, size: 7, digs: 10, caches: 4, rocks: 7,
+    weights: [0, 0, 0, 60, 37, 3] },
+];
+
+/* --- donors --------------------------------------------------- */
+export const DONOR_NAMES = [
+  'Mrs. Pennyworth', 'Professor Achterberg', 'The Dowager Countess', 'Mr. Bellweather',
+  'Aunt Clementine', 'Sir Reginald Fox', 'Mme. Delacroix', 'Dr. Nakamura', 'The Okonkwo family',
+  'Captain Sørensen', 'Mrs. Iyer', 'Old Mr. Castellano', 'Lady Marchmont', 'Mr. Ferreira',
+];
+export const DONOR_MOODS = [
+  { id: 'vain', line: 'I should like my name on a little brass plate.' },
+  { id: 'fond', line: 'It hung in my mother’s hall. It deserves to be seen.' },
+  { id: 'tidy', line: 'Frankly, I need the space in the attic.' },
+  { id: 'wary', line: 'I will need to see how you look after things.' },
+  { id: 'keen', line: 'I have been following your little museum with interest!' },
+];
+
+export const MUSEUM_BORROWERS = [
+  'Maple Street Gallery', 'Harborview Art Museum', 'The Beaumont Museum', 'Kunsthalle Aldermoor',
+  'The Pemberton Institute', 'The Whitlock National Gallery', 'a touring exhibition', 'a film production',
+];
+
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];

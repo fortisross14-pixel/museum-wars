@@ -1,0 +1,211 @@
+/* ============================================================
+   BUILDINGS — the places a museum can rent.
+   Each building has one or more sections (floors or wings) and
+   each section is a set of rooms on a shared tile grid. The first
+   room of the first section comes with the lease; the others are
+   rented one by one. Rents are per week.
+   Doors are listed on BOTH rooms they join.
+   ============================================================ */
+import type { BuildingDef, RoomDef, Side, DoorDef } from './types';
+
+const OPP: Record<Side, Side> = { N: 'S', S: 'N', E: 'W', W: 'E' };
+const DX: Record<Side, number> = { N: 0, S: 0, E: 1, W: -1 };
+const DZ: Record<Side, number> = { N: -1, S: 1, E: 0, W: 0 };
+
+type RoomSeed = Omit<RoomDef, 'doors'> & { entry?: [number, number, Side] };
+
+/** Build a section's rooms, wiring each connecting door onto both rooms. */
+function rooms(seeds: RoomSeed[], links: [string, number, number, Side, string][]): RoomDef[] {
+  const out: RoomDef[] = seeds.map(s => {
+    const doors: DoorDef[] = [];
+    if (s.entry) doors.push({ x: s.entry[0], z: s.entry[1], side: s.entry[2], to: 'outside' });
+    return { id: s.id, name: s.name, rects: s.rects, rent: s.rent, doors };
+  });
+  const byId = Object.fromEntries(out.map(r => [r.id, r]));
+  for (const [a, x, z, side, b] of links) {
+    byId[a].doors.push({ x, z, side, to: b });
+    byId[b].doors.push({ x: x + DX[side], z: z + DZ[side], side: OPP[side], to: a });
+  }
+  return out;
+}
+
+export const BUILDINGS: BuildingDef[] = [
+  /* ---------------------------------------------------------- */
+  {
+    id: 'shop', name: 'The Corner Shop', district: 'Old Quarter',
+    blurb: 'A tiny shopfront on a quiet street. Every great museum starts somewhere.',
+    footfall: 1, levelReq: 1, deposit: 0, ground: '#a9c48f',
+    sections: [{
+      id: 'shop-g', name: 'Shop Floor', kind: 'floor',
+      rooms: rooms([
+        { id: 'shop-front', name: 'Front Room', rent: 400, rects: [{ x: 0, z: 3, w: 4, d: 4 }], entry: [1, 6, 'S'] },
+        { id: 'shop-back', name: 'Back Room', rent: 300, rects: [{ x: 0, z: 0, w: 4, d: 3 }] },
+      ], [['shop-front', 2, 3, 'N', 'shop-back']]),
+    }],
+  },
+  /* ---------------------------------------------------------- */
+  {
+    id: 'loft', name: 'The Artists’ Loft', district: 'Canal Quarter',
+    blurb: 'A converted workshop with tall walls and room to breathe.',
+    footfall: 1.35, levelReq: 4, deposit: 6000, ground: '#b5c2a0',
+    sections: [{
+      id: 'loft-g', name: 'Loft Floor', kind: 'floor',
+      rooms: rooms([
+        { id: 'loft-main', name: 'Main Loft', rent: 3200,
+          rects: [{ x: 0, z: 3, w: 7, d: 5 }, { x: 0, z: 0, w: 4, d: 3 }], entry: [3, 7, 'S'] },
+        { id: 'loft-studio', name: 'Studio', rent: 900, rects: [{ x: 4, z: 0, w: 3, d: 3 }] },
+        { id: 'loft-annex', name: 'Annex', rent: 1700, rects: [{ x: 7, z: 3, w: 4, d: 5 }] },
+      ], [
+        ['loft-main', 3, 1, 'E', 'loft-studio'],
+        ['loft-main', 6, 5, 'E', 'loft-annex'],
+      ]),
+    }],
+  },
+  /* ---------------------------------------------------------- */
+  {
+    id: 'townhouse', name: 'Garden Square House', district: 'Garden Square',
+    blurb: 'An elegant town house on two floors, a short walk from the park.',
+    footfall: 1.9, levelReq: 5, deposit: 22000, ground: '#9fc48a',
+    sections: [
+      {
+        id: 'th-g', name: 'Ground Floor', kind: 'floor',
+        rooms: rooms([
+          { id: 'th-hall', name: 'Entrance Hall', rent: 8500, rects: [{ x: 4, z: 3, w: 4, d: 6 }], entry: [5, 8, 'S'] },
+          { id: 'th-west', name: 'West Salon', rent: 5200, rects: [{ x: 0, z: 3, w: 4, d: 6 }] },
+          { id: 'th-east', name: 'East Parlour', rent: 5200, rects: [{ x: 8, z: 3, w: 4, d: 6 }] },
+          { id: 'th-garden', name: 'Garden Room', rent: 5400, rects: [{ x: 2, z: 0, w: 8, d: 3 }] },
+        ], [
+          ['th-hall', 4, 6, 'W', 'th-west'],
+          ['th-hall', 7, 6, 'E', 'th-east'],
+          ['th-hall', 5, 3, 'N', 'th-garden'],
+        ]),
+      },
+      {
+        id: 'th-u', name: 'Upper Floor', kind: 'floor',
+        rooms: rooms([
+          { id: 'th-landing', name: 'Landing Gallery', rent: 6800, rects: [{ x: 3, z: 2, w: 6, d: 5 }], entry: [5, 6, 'S'] },
+          { id: 'th-library', name: 'Library', rent: 3400, rects: [{ x: 0, z: 2, w: 3, d: 5 }] },
+          { id: 'th-study', name: 'Study', rent: 3400, rects: [{ x: 9, z: 2, w: 3, d: 5 }] },
+          { id: 'th-cabinet', name: 'Cabinet', rent: 2800, rects: [{ x: 3, z: 0, w: 6, d: 2 }] },
+        ], [
+          ['th-landing', 3, 4, 'W', 'th-library'],
+          ['th-landing', 8, 4, 'E', 'th-study'],
+          ['th-landing', 5, 2, 'N', 'th-cabinet'],
+        ]),
+      },
+    ],
+  },
+  /* ---------------------------------------------------------- */
+  {
+    id: 'warehouse', name: 'Dockside Warehouse', district: 'The Harbour',
+    blurb: 'Four cavernous bays on the water. Cheap space, and lots of it.',
+    footfall: 1.7, levelReq: 6, deposit: 45000, ground: '#9db4b8',
+    sections: [{
+      id: 'wh-g', name: 'Warehouse Floor', kind: 'floor',
+      rooms: rooms([
+        { id: 'wh-1', name: 'Quay Bay', rent: 16000, rects: [{ x: 0, z: 7, w: 8, d: 7 }], entry: [4, 13, 'S'] },
+        { id: 'wh-2', name: 'Crane Bay', rent: 12000, rects: [{ x: 8, z: 7, w: 8, d: 7 }] },
+        { id: 'wh-3', name: 'Salt Bay', rent: 12000, rects: [{ x: 0, z: 0, w: 8, d: 7 }] },
+        { id: 'wh-4', name: 'Rope Bay', rent: 12000, rects: [{ x: 8, z: 0, w: 8, d: 7 }] },
+      ], [
+        ['wh-1', 7, 10, 'E', 'wh-2'],
+        ['wh-1', 4, 7, 'N', 'wh-3'],
+        ['wh-3', 7, 3, 'E', 'wh-4'],
+        ['wh-2', 12, 7, 'N', 'wh-4'],
+      ]),
+    }],
+  },
+  /* ---------------------------------------------------------- */
+  {
+    id: 'civic', name: 'The Civic Museum', district: 'Museum Mile',
+    blurb: 'A proper museum building with a great atrium and two wings.',
+    footfall: 2.8, levelReq: 7, deposit: 160000, ground: '#a8c796',
+    sections: [
+      {
+        id: 'cv-c', name: 'Central Hall', kind: 'floor',
+        rooms: rooms([
+          { id: 'cv-atrium', name: 'Atrium', rent: 70000, rects: [{ x: 3, z: 3, w: 8, d: 8 }], entry: [7, 10, 'S'] },
+          { id: 'cv-north', name: 'North Gallery', rent: 28000, rects: [{ x: 3, z: 0, w: 8, d: 3 }] },
+          { id: 'cv-cabw', name: 'West Cabinet', rent: 20000, rects: [{ x: 0, z: 4, w: 3, d: 6 }] },
+          { id: 'cv-cabe', name: 'East Cabinet', rent: 20000, rects: [{ x: 11, z: 4, w: 3, d: 6 }] },
+        ], [
+          ['cv-atrium', 7, 3, 'N', 'cv-north'],
+          ['cv-atrium', 3, 7, 'W', 'cv-cabw'],
+          ['cv-atrium', 10, 7, 'E', 'cv-cabe'],
+        ]),
+      },
+      {
+        id: 'cv-e', name: 'East Wing', kind: 'wing',
+        rooms: rooms([
+          { id: 'cv-e1', name: 'East Gallery I', rent: 38000, rects: [{ x: 0, z: 0, w: 6, d: 6 }], entry: [0, 3, 'W'] },
+          { id: 'cv-e2', name: 'East Gallery II', rent: 36000, rects: [{ x: 6, z: 0, w: 6, d: 6 }] },
+          { id: 'cv-e3', name: 'East Gallery III', rent: 36000, rects: [{ x: 12, z: 0, w: 6, d: 6 }] },
+        ], [
+          ['cv-e1', 5, 3, 'E', 'cv-e2'],
+          ['cv-e2', 11, 3, 'E', 'cv-e3'],
+        ]),
+      },
+      {
+        id: 'cv-w', name: 'West Wing', kind: 'wing',
+        rooms: rooms([
+          { id: 'cv-w1', name: 'Long Gallery', rent: 46000, rects: [{ x: 0, z: 3, w: 12, d: 4 }], entry: [11, 5, 'E'] },
+          { id: 'cv-w2', name: 'Print Room', rent: 19000, rects: [{ x: 0, z: 0, w: 6, d: 3 }] },
+          { id: 'cv-w3', name: 'Treasury', rent: 19000, rects: [{ x: 6, z: 0, w: 6, d: 3 }] },
+        ], [
+          ['cv-w1', 3, 3, 'N', 'cv-w2'],
+          ['cv-w1', 9, 3, 'N', 'cv-w3'],
+        ]),
+      },
+    ],
+  },
+  /* ---------------------------------------------------------- */
+  {
+    id: 'palace', name: 'The Grand Palace', district: 'Royal Park',
+    blurb: 'A palace of state rooms and endless galleries. The address of a world museum.',
+    footfall: 4.2, levelReq: 9, deposit: 1500000, ground: '#96c285',
+    sections: [
+      {
+        id: 'pl-s', name: 'State Floor', kind: 'floor',
+        rooms: rooms([
+          { id: 'pl-hall', name: 'Grand Hall', rent: 480000, rects: [{ x: 4, z: 4, w: 10, d: 8 }], entry: [9, 11, 'S'] },
+          { id: 'pl-ball', name: 'Ballroom', rent: 260000, rects: [{ x: 4, z: 0, w: 10, d: 4 }] },
+          { id: 'pl-wg', name: 'West Gallery', rent: 220000, rects: [{ x: 0, z: 2, w: 4, d: 10 }] },
+          { id: 'pl-eg', name: 'East Gallery', rent: 220000, rects: [{ x: 14, z: 2, w: 4, d: 10 }] },
+        ], [
+          ['pl-hall', 9, 4, 'N', 'pl-ball'],
+          ['pl-hall', 4, 7, 'W', 'pl-wg'],
+          ['pl-hall', 13, 7, 'E', 'pl-eg'],
+        ]),
+      },
+      {
+        id: 'pl-n', name: 'North Wing', kind: 'wing',
+        rooms: rooms([
+          { id: 'pl-n1', name: 'Mirror Room', rent: 210000, rects: [{ x: 0, z: 6, w: 6, d: 6 }], entry: [3, 11, 'S'] },
+          { id: 'pl-n2', name: 'Blue Room', rent: 200000, rects: [{ x: 6, z: 6, w: 6, d: 6 }] },
+          { id: 'pl-n3', name: 'Gold Room', rent: 200000, rects: [{ x: 0, z: 0, w: 6, d: 6 }] },
+          { id: 'pl-n4', name: 'Jade Room', rent: 200000, rects: [{ x: 6, z: 0, w: 6, d: 6 }] },
+        ], [
+          ['pl-n1', 5, 9, 'E', 'pl-n2'],
+          ['pl-n1', 3, 6, 'N', 'pl-n3'],
+          ['pl-n3', 5, 3, 'E', 'pl-n4'],
+        ]),
+      },
+      {
+        id: 'pl-u', name: 'Upper Floor', kind: 'floor',
+        rooms: rooms([
+          { id: 'pl-u1', name: 'Long Gallery', rent: 320000, rects: [{ x: 0, z: 4, w: 16, d: 4 }], entry: [8, 7, 'S'] },
+          { id: 'pl-u2', name: 'West Cabinet', rent: 110000, rects: [{ x: 0, z: 0, w: 5, d: 4 }] },
+          { id: 'pl-u3', name: 'Royal Cabinet', rent: 130000, rects: [{ x: 5, z: 0, w: 6, d: 4 }] },
+          { id: 'pl-u4', name: 'East Cabinet', rent: 110000, rects: [{ x: 11, z: 0, w: 5, d: 4 }] },
+        ], [
+          ['pl-u1', 2, 4, 'N', 'pl-u2'],
+          ['pl-u1', 8, 4, 'N', 'pl-u3'],
+          ['pl-u1', 13, 4, 'N', 'pl-u4'],
+        ]),
+      },
+    ],
+  },
+];
+
+export const BUILDING_BY_ID: Record<string, BuildingDef> =
+  Object.fromEntries(BUILDINGS.map(b => [b.id, b]));
