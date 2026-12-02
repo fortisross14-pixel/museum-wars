@@ -412,6 +412,7 @@ function endDay() {
 export function checkProgress() {
   const s = S();
   if (!s.started) return;
+  checkRequest();                 // a request's reward can lift prestige, so settle it first
   const st = stats();
   if (st.level > s.level) {
     s.level = st.level;
@@ -425,7 +426,6 @@ export function checkProgress() {
     if (s.bestRank <= RIVALS.length) news('good', `You climbed to #${rank} in the rankings!`);
     s.bestRank = rank;
   }
-  checkRequest();
   const sc = scenarioOf(s);
   if (sc) {
     const star = currentStar(s);
