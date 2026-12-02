@@ -64,7 +64,6 @@ const MAT_MATTE = new THREE.MeshLambertMaterial({ vertexColors: true, flatShadin
 const MAT_SHINY = new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 55, specular: 0x777777 });
 const MAT_GLOW = new THREE.MeshBasicMaterial({ vertexColors: true });
 const MAT_GLASS = new THREE.MeshLambertMaterial({ color: 0xcfe8f0, transparent: true, opacity: 0.22, depthWrite: false });
-const MAT_RING = new THREE.MeshBasicMaterial({ color: 0xffd35a, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
 const RENDER_MAT: Record<Kind, THREE.Material> = { matte: MAT_MATTE, shiny: MAT_SHINY, glow: MAT_GLOW, glass: MAT_GLASS };
 const DUMMY = new THREE.MeshBasicMaterial();
 
@@ -338,11 +337,23 @@ function plinth(g: O, w: number, h: number, d: number, art: Artifact) {
     if (rar >= 3) box(g, w + 0.012, 0.025, d + 0.012, trim, 0, sk + (h - sk - cap) * 0.3);
     if (rar === 5) box(g, w + 0.014, 0.05, d + 0.014, M(TRIM[5]), 0, sk + (h - sk - cap) * 0.78);
   }
+  if (rar === 5) glowHalo(g, Math.min(0.84, w + 0.05), Math.min(0.84, d + 0.05));
+}
+/** world icons: a soft golden frame of light on the floor, hugging the base */
+function glowHalo(g: O, w: number, d: number) {
+  const glow = M(0xffdf7a, 'glow'), glow2 = M(0xfff3c4, 'glow');
+  const ow = Math.min(0.84, w + 0.12), od = Math.min(0.84, d + 0.12);
+  const tw = Math.max(0.022, (ow - w) / 2), td = Math.max(0.022, (od - d) / 2);
+  for (const k of [-1, 1]) {
+    box(g, ow, 0.006, td, glow, 0, 0.002, k * (od / 2 - td / 2));
+    box(g, tw, 0.006, od, glow, k * (ow / 2 - tw / 2), 0.002, 0);
+    box(g, w + 0.006, 0.012, 0.012, glow2, 0, 0.004, k * (d / 2 + 0.004));
+    box(g, 0.012, 0.012, d + 0.006, glow2, k * (w / 2 + 0.004), 0.004, 0);
+  }
 }
 /** glass box sitting at `y`, with thin dark posts so it reads at a distance */
 function glassCase(g: O, w: number, h: number, d: number, y: number, lid: Mat = POST) {
-  const o = box(g, w, h, d, M(0xcfe8f0, 'glass'), 0, y);
-  o.userData.glass = true;
+  box(g, w - 0.004, h - 0.002, d - 0.004, M(0xcfe8f0, 'glass'), 0, y);
   const t = 0.012;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(g, t, h, t, POST, sx * (w / 2 - t / 2), y, sz * (d / 2 - t / 2));
   for (const sz of [-1, 1]) box(g, w, t, t, lid, 0, y + h - t, sz * (d / 2 - t / 2));
@@ -379,7 +390,7 @@ interface Fig {
   lean?: number;
 }
 function headGear(g: O, kind: number, f: Fig, hy: number, hr: number) {
-  const { m, m2 } = f;
+  const { m2 } = f;
   if (kind === 2) { // nemes: striped cloth flaring to the shoulders
     frustum(g, hr * 2.5, hr * 1.5, hr * 2.1, 0.62, m2, 0, hy - hr * 0.2, -hr * 0.15);
     for (const s of [-1, 1]) frustum(g, hr * 0.8, hr * 1.7, hr * 0.5, 0.7, m2, s * hr * 0.95, hy - hr * 1.8, hr * 0.15).rotation.z = s * 0.12;
@@ -410,7 +421,6 @@ function headGear(g: O, kind: number, f: Fig, hy: number, hr: number) {
   } else if (kind === 9) { // cap of hair
     ball(g, hr * 1.1, m2, 0, hy + hr * 0.2, -hr * 0.22, 0.95);
   }
-  void m;
 }
 /** rounded torso: waist at y, chest/shoulders at y + h */
 function torso(g: O, y: number, h: number, bulk: number, m: Mat, z = 0) {
@@ -529,7 +539,7 @@ function seatedFigure(p: O, f: Fig, r: Rng, throne = true): THREE.Group {
 /** cross-legged (Buddha, scribe); total height about 0.9 */
 function lotusFigure(p: O, f: Fig, halo: boolean): THREE.Group {
   const g = sub(p);
-  const { m, m2 } = f, hr = 0.105;
+  const { m } = f, hr = 0.105;
   // crossed legs: a wide wedge with two knees
   const legs = cyl(g, 0.24, 0.32, 0.15, m, 0, 0, 0.03, 8); legs.scale.z *= 0.72;
   for (const s of [-1, 1]) ball(g, 0.11, m, s * 0.25, 0.09, 0.08, 0.8);
@@ -549,7 +559,6 @@ function lotusFigure(p: O, f: Fig, halo: boolean): THREE.Group {
     const o2 = cyl(g, 0.34, 0.3, 0.02, tint(C.gold, -0.15), 0, 0, 0, 10); o2.rotation.x = Math.PI / 2; o2.position.set(0, 0.36, -0.17); o2.scale.z *= 1.25;
   }
   if (f.hold === 5) box(g, 0.24, 0.012, 0.12, C.white, 0, 0.2, 0.2);
-  void m2;
   return g;
 }
 /** lying on one side, propped on an elbow; about 1 unit long along X */
@@ -592,7 +601,7 @@ function bust(p: O, f: Fig, r: Rng): THREE.Group {
     ball(g, hr * 1.06, m, 0, hy + hr * 0.2, -hr * 0.15, 0.95);
     for (let i = 0; i < 7; i++) { const a = -0.3 + (i / 6) * (Math.PI + 0.6); box(g, hr * 0.3, hr * 0.14, hr * 0.5, m2, Math.cos(a) * hr * 1.08, hy + hr * 0.45, -Math.sin(a) * hr * 1.0 + hr * 0.1).rotation.y = a; }
   } else headGear(g, kind, f, hy, hr);
-  void r;
+  g.rotation.y = rr(r, -0.3, 0.3); // each sitter looks a slightly different way
   return g;
 }
 
@@ -914,7 +923,6 @@ function slab(g: O, cx: Cx, kind: SlabKind) {
     const n = w > 0.5 ? 3 : 2;
     for (let i = 0; i < n; i++) reliefFig(s, (-0.5 + (i + 0.5) / n) * w * 0.86, 0.05, h * rr(r, 0.66, 0.8), z, lt, r() < 0.7 ? 1 : -1, r() < 0.4);
     if (cx.rar >= 2 && m2 !== m) for (let i = 0; i < n; i++) box(s, w * 0.12, 0.03, 0.012, m2, (-0.5 + (i + 0.5) / n) * w * 0.86, h * 0.86, z);
-    if (cx.rar === 0 || /fragment|worn/.test(cx.n)) { const br = box(s, w * 0.4, h * 0.3, t * 1.4, GREY, 0, 0, 0); br.position.set(w * 0.42, h * 0.98, 0); br.rotation.z = 0.7; br.visible = false; }
   }
 }
 type DiscKind = 'sun' | 'bi' | 'mirror' | 'plate' | 'astrolabe' | 'gold' | 'tondo' | 'record' | 'shield';
@@ -1113,7 +1121,7 @@ function vessel(g: O, cx: Cx, kind: VesselKind) {
     lathe(g, scaleProfile([0, 0, .6, 0, .98, .3, .86, .7, .34, 1, .3, .86, 0, .86], R, H), m);
     const nz = box(g, R * 0.9, H * 0.5, R * 0.5, m, 0, 0, 0); nz.position.set(R * 1.15, H * 0.5, 0);
     cyl(g, R * 0.14, R * 0.14, 0.006, dark, R * 1.4, H * 0.76, 0, 6);
-    const o = torus(g, R * 0.3, R * 0.09, m, -R * 1.05, H * 0.55, 0, TAU, 8, 4); void o;
+    torus(g, R * 0.3, R * 0.09, m, -R * 1.05, H * 0.55, 0, TAU, 8, 4);
     if (cx.rar >= 1) disc(g, R * 0.3, 0.01, m2 === m ? tint(m, 0.25) : m2, 0, H, 0, 8).rotation.x = 0;
     return;
   }
@@ -1188,7 +1196,7 @@ function vessel(g: O, cx: Cx, kind: VesselKind) {
     gem(g, R * 0.1, M(0xffc040, 'glow'), 0, H * 1.1, 0, 1.6);
   } else if (kind === 'kettle') {
     cyl(g, R * 0.1, R * 0.3, H * 0.08, body, 0, H * 0.84, 0, 6); ball(g, R * 0.1, body, 0, H * 0.96, 0);
-    const o = torus(g, R * 0.62, R * 0.06, body, 0, H * 0.84, 0, Math.PI, 8, 4); void o;
+    torus(g, R * 0.62, R * 0.06, body, 0, H * 0.84, 0, Math.PI, 8, 4);
     limb(g, [R * 0.7, H * 0.5, 0], [R * 1.2, H * 0.8, 0], R * 0.14, R * 0.08, body, 5);
   }
 }
@@ -1684,15 +1692,15 @@ function abstractForm(g: O, cx: Cx, kind: AbstractKind) {
     if (r() < 0.5) { const o2 = torus(g, R * 1.2, R * 0.06, pick(r, bright), 0, R * 1.5, 0, TAU, 16, 4); o2.rotation.set(rr(r, 0, 1), rr(r, 0, 2), 0); }
   } else if (kind === 'mobile') {
     const hh = Math.min(H, 1.1);
-    cyl(g, 0.02, 0.14, 0.05, C.ink, 0, 0, 0, 6);
-    limb(g, [0, 0.04, 0], [0.03, hh * 0.86, 0], 0.014, 0.01, C.ink, 5);
+    cyl(g, 0.03, 0.16, 0.06, C.ink, 0, 0, 0, 6);
+    limb(g, [0, 0.05, 0], [0.04, hh * 0.84, 0], 0.018, 0.012, C.ink, 5);
     const arm = (x0: number, y0: number, len: number, depth: number, dir: number) => {
-      const x1 = x0 + dir * len, y1 = y0 - len * 0.22;
-      limb(g, [x0, y0, 0], [x1, y1, 0], 0.006, 0.006, C.ink, 4);
-      const plate = disc(g, rr(r, 0.05, 0.085), 0.008, pick(r, bright), x1, y1 - 0.03, 0, 7); plate.rotation.y = rr(r, -0.6, 0.6); plate.rotation.z = rr(r, 0, 3);
-      if (depth > 0) arm(x0 - dir * len * 0.5, y0 + len * 0.12, len * 0.8, depth - 1, -dir), limb(g, [x0, y0, 0], [x0 - dir * len * 0.5, y0 + len * 0.12, 0], 0.006, 0.006, C.ink, 4);
+      const x1 = x0 + dir * len, y1 = y0 - len * 0.28;
+      limb(g, [x0, y0, 0], [x1, y1, 0], 0.008, 0.008, C.ink, 4);
+      const plate = disc(g, rr(r, 0.07, 0.1), 0.012, pick(r, bright), x1, y1 - 0.02, 0, 7); plate.rotation.set(Math.PI / 2 - rr(r, 0.1, 0.5), rr(r, -0.6, 0.6), 0);
+      if (depth > 0) { const bx = x0 - dir * len * 0.7, by = y0 + len * 0.16; limb(g, [x0, y0, 0], [bx, by, 0], 0.008, 0.008, C.ink, 4); arm(bx, by, len * 0.82, depth - 1, -dir); }
     };
-    arm(0.03, hh * 0.86, W * 0.42, 3, 1);
+    arm(0.04, hh * 0.84, W * 0.44, 3, 1);
   } else if (kind === 'form') {
     // pierced, pebble-smooth reclining form
     const s = W / 0.62;
@@ -1729,8 +1737,7 @@ function abstractForm(g: O, cx: Cx, kind: AbstractKind) {
     for (let i = 0; i < 6; i++) {
       const a = r() * TAU, len = hh * rr(r, 0.55, 0.95), lean = rr(r, 0.15, 0.6);
       const x0 = Math.cos(a) * W * 0.25, z0 = Math.sin(a) * W * 0.25;
-      const o = limb(g, [x0, 0, z0], [x0 - Math.cos(a) * len * Math.sin(lean), len * Math.cos(lean), z0 - Math.sin(a) * len * Math.sin(lean)], 0.03, 0.03, i % 3 === 0 ? pick(r, bright) : m, 4);
-      void o;
+      limb(g, [x0, 0, z0], [x0 - Math.cos(a) * len * Math.sin(lean), len * Math.cos(lean), z0 - Math.sin(a) * len * Math.sin(lean)], 0.03, 0.03, i % 3 === 0 ? pick(r, bright) : m, 4);
     }
     box(g, W * 0.7, 0.03, W * 0.7, tint(m, -0.3));
   } else if (kind === 'row') {
@@ -1746,10 +1753,13 @@ function abstractForm(g: O, cx: Cx, kind: AbstractKind) {
     ball(g, 0.26 * s, M(0xc8d4de, 'shiny'), 0, 0.2 * s, 0, 0.72, 0.66, 2);
     ball(g, 0.12 * s, M(0xaebcc8, 'shiny'), 0, 0.06 * s, 0, 0.4, 0.8, 1);
   } else if (kind === 'fold') {
-    const hh = Math.min(H, 0.9), w = W * 0.5;
-    const p1 = box(g, w, hh, 0.02, m, 0, 0, 0); p1.position.set(-w * 0.42, hh / 2, 0); p1.rotation.y = 0.75;
-    const p2 = box(g, w, hh * 0.8, 0.02, tint(m, 0.12), 0, 0, 0); p2.position.set(w * 0.42, hh * 0.4, 0); p2.rotation.y = -0.75;
-    const p3 = box(g, w * 0.8, hh * 0.5, 0.02, tint(m, -0.1), 0, 0, 0); p3.position.set(w * 0.2, hh * 0.76, 0.04); p3.rotation.set(0.5, -0.4, 0.5);
+    // a self-supporting zig-zag of plate
+    const hh = Math.min(H, 1.05), w = W * 0.42, a = 0.7, n = 3;
+    for (let i = 0; i < n; i++) {
+      const o = box(g, w, hh * (1 - i * 0.14), 0.025, i % 2 ? tint(m, 0.14) : m, 0, 0, 0);
+      o.position.set((i - (n - 1) / 2) * w * Math.cos(a), (hh * (1 - i * 0.14)) / 2, 0); o.rotation.y = i % 2 ? a : -a;
+    }
+    const cap = box(g, w * 0.9, 0.025, w * 0.8, pick(r, bright), 0, 0, 0); cap.position.set(-w * Math.cos(a), hh + 0.012, 0); cap.rotation.set(0.25, -a, 0.2);
   } else if (kind === 'totem') {
     const hh = Math.min(H, 1.25);
     let y = 0, i = 0;
@@ -1800,7 +1810,7 @@ function abstractForm(g: O, cx: Cx, kind: AbstractKind) {
     const w = Math.min(cx.w, 0.8), hh = Math.min(cx.h, 0.56), d = Math.min(cx.d, 0.4);
     box(g, w, 0.03, d, C.white);
     const tankM = M(0x9fd8d0, 'glass');
-    box(g, w - 0.02, hh - 0.03, d - 0.02, tankM, 0, 0.03).userData.glass = true;
+    box(g, w - 0.02, hh - 0.03, d - 0.02, tankM, 0, 0.03);
     for (const kx of [-1, 0, 1]) for (const kz of [-1, 1]) box(g, 0.024, hh, 0.024, C.white, kx * (w / 2 - 0.012), 0, kz * (d / 2 - 0.012));
     for (const kz of [-1, 1]) box(g, w, 0.024, 0.024, C.white, 0, hh - 0.024, kz * (d / 2 - 0.012));
     for (const kx of [-1, 0, 1]) box(g, 0.024, 0.024, d, C.white, kx * (w / 2 - 0.012), hh - 0.024, 0);
@@ -1829,7 +1839,7 @@ function abstractForm(g: O, cx: Cx, kind: AbstractKind) {
   } else { // assemblage
     box(g, 0.3, 0.3, 0.3, C.wood, 0, 0, 0).rotation.y = 0.3;
     const wheel = torus(g, 0.16, 0.016, C.ink, 0, 0.52, 0, TAU, 12, 4); wheel.rotation.y = 0.5;
-    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI; const sp = limb(g, [Math.cos(a) * 0.16 * Math.cos(0.5), 0.52 + Math.sin(a) * 0.16, -Math.cos(a) * 0.16 * Math.sin(0.5)], [-Math.cos(a) * 0.16 * Math.cos(0.5), 0.52 - Math.sin(a) * 0.16, Math.cos(a) * 0.16 * Math.sin(0.5)], 0.004, 0.004, C.steel, 3); void sp; }
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI; limb(g, [Math.cos(a) * 0.16 * Math.cos(0.5), 0.52 + Math.sin(a) * 0.16, -Math.cos(a) * 0.16 * Math.sin(0.5)], [-Math.cos(a) * 0.16 * Math.cos(0.5), 0.52 - Math.sin(a) * 0.16, Math.cos(a) * 0.16 * Math.sin(0.5)], 0.004, 0.004, C.steel, 3); }
     limb(g, [0, 0.3, 0], [0, 0.52, 0], 0.012, 0.012, C.steel, 4);
     ball(g, 0.06, pick(r, bright), 0.14, 0.34, 0.1); box(g, 0.1, 0.14, 0.02, pick(r, bright), -0.12, 0.3, 0.12).rotation.y = -0.4;
   }
@@ -1934,7 +1944,7 @@ function popObject(g: O, cx: Cx, kind: PopKind) {
       for (const k of [-1, 1]) box(s, 0.012, 1.2, 0.44, C.ink, k * 0.226, 0, -0.02);
     } else {
       box(s, 0.5, 0.62, 0.34, C.woodDk, 0, 0, 0);
-      const top = halfDisc(s, 0.25, 0.34, C.woodDk, 0, 0.62, 0); void top;
+      halfDisc(s, 0.25, 0.34, C.woodDk, 0, 0.62, 0);
       const arc = mesh(s, G('halfring', () => new THREE.TorusGeometry(1, 0.07, 4, 10, Math.PI)), M(0xff8a3a, 'glow')); arc.scale.set(0.21, 0.21, 0.5); arc.position.set(0, 0.62, 0.17);
       for (const k of [-1, 1]) box(s, 0.035, 0.6, 0.02, M(k < 0 ? 0xfff06a : 0xff5a8a, 'glow'), k * 0.2, 0.02, 0.172);
       halfDisc(s, 0.16, 0.02, M(0x9fe0ff, 'glow'), 0, 0.62, 0.172);
@@ -2101,7 +2111,6 @@ function manuscript(g: O, cx: Cx, kind: MsKind) {
    ODDS AND ENDS
    ============================================================ */
 function boat(g: O, cx: Cx) {
-  const { r } = cx;
   const L = Math.min(cx.w, 0.64), s = L / 0.64;
   const hull = C.wood;
   for (const k of [-1, 1]) cyl(g, 0.012 * s, 0.012 * s, 0.07 * s, C.dark, k * 0.14 * s, 0, 0, 4);
@@ -2116,7 +2125,6 @@ function boat(g: O, cx: Cx) {
     box(h, 0.025 * s, 0.05 * s, 0.03 * s, C.white, x, 0.06 * s, 0); ball(h, 0.016 * s, C.terra, x, 0.125 * s, 0);
     if (i % 2 === 0) for (const k of [-1, 1]) limb(h, [x, 0.09 * s, k * 0.02 * s], [x - 0.02 * s, 0.0, k * 0.1 * s], 0.004 * s, 0.006 * s, C.woodLt, 3);
   }
-  void r;
 }
 function crossPiece(g: O, cx: Cx, crucifix: boolean) {
   const { m, m2, r } = cx;
@@ -2179,13 +2187,13 @@ function commonPiece(g: O, cx: Cx, noun: string) {
     for (let i = 0; i < 11; i++) { const a = (i / 11) * Math.PI * 1.6; ball(g, 0.017, cols[i % cols.length], Math.cos(a) * 0.1, 0.017, Math.sin(a) * 0.07, 1, 1, 0); }
   } else if (/bone|tool|whorl/.test(noun)) {
     if (/whorl/.test(noun)) { const o = torus(g, 0.045, 0.028, m, 0, 0.028, 0, TAU, 8, 5); o.rotation.x = Math.PI / 2; }
-    else { const o = limb(g, [-0.13, 0.02, 0.03], [0.1, 0.02, -0.03], 0.012, 0.022, C.ivory, 5); void o; ball(g, 0.026, C.ivory, 0.11, 0.024, -0.035); cyl(g, 0, 0.012, 0.05, C.ivory, -0.15, 0.008, 0.035, 4).rotation.z = Math.PI / 2 - 0.2; }
+    else { limb(g, [-0.13, 0.02, 0.03], [0.1, 0.02, -0.03], 0.012, 0.022, C.ivory, 5); ball(g, 0.026, C.ivory, 0.11, 0.024, -0.035); cyl(g, 0, 0.012, 0.05, C.ivory, -0.15, 0.008, 0.035, 4).rotation.z = Math.PI / 2 - 0.2; }
   } else if (/cast/.test(noun)) {
     const b = bust(g, { m: C.plaster, m2: C.plaster, head: 9 }, r); b.scale.setScalar(0.36);
   } else if (/relief/.test(noun)) {
     const s = sub(g); s.rotation.x = -0.25; s.position.z = -0.05;
     box(s, 0.3, 0.26, 0.05, m); reliefFig(s, -0.04, 0.03, 0.2, 0.03, tint(m, 0.15), 1, true);
-    const br = box(s, 0.14, 0.12, 0.06, GREY, 0, 0, 0); br.position.set(0.16, 0.26, 0); br.rotation.z = 0.7; br.visible = false;
+    box(g, 0.08, 0.03, 0.06, m, 0.16, 0, 0.08).rotation.y = 0.5;
   } else if (/figurine|statuette/.test(noun)) {
     const broken = /broken/.test(noun);
     const f = standingFigure(g, { m, m2: m, robe: r() < 0.5, arms: broken ? 3 : 0, head: broken ? 0 : 1 }, r); f.scale.setScalar(0.34);
@@ -2249,10 +2257,11 @@ function placeRaw(root: O, art: Artifact, st: Stand): Slot {
       box(top, 0.84, 0.02, 0.6, trim, 0, 0.02);
       box(top, 0.76, 0.012, 0.52, rar >= 3 ? C.velvet : leg === C.dark ? C.cream : M(0xe9e2d3), 0, 0.034);
       glassCase(top, 0.78, 0.085, 0.54, 0.04);
+      if (rar === 5) glowHalo(root, 0.76, 0.52);
       const g = sub(top, 0, 0.046, 0);
       return { g, w: 0.7, h: 0.07, d: 0.46 };
     }
-    default: plinth(root, 0.44, 0.36, 0.44, art); return { g: at(0.36), w: 0.4, h: 0.5, d: 0.4 };
+    default: plinth(root, 0.44, 0.3, 0.44, art); return { g: at(0.3), w: 0.4, h: 0.5, d: 0.4 };
   }
 }
 const ANIMALS: [RegExp, AnimalKind | 'bird' | 'serpent'][] = [
@@ -2339,8 +2348,9 @@ function buildFloorInner(art: Artifact): THREE.Group {
 
   /* ---------- manuscripts ---------- */
   if (art.type === 'Manuscript' && !has(/stela|stele/)) {
-    const [g, cx] = go(rar === 0 ? 'bare' : 'table');
-    if (rar === 0) { cx.w = 0.38; cx.d = 0.36; }
+    const [g0, cx] = go(rar === 0 ? 'bare' : 'table');
+    let g = g0;
+    if (rar === 0) { cx.w = 0.38; cx.d = 0.36; g = sub(g0); g.scale.setScalar(1.05); }
     let k: MsKind = 'leaf';
     if (has(/ostracon/)) k = 'ostracon';
     else if (has(/comic/)) k = 'comic';
@@ -2361,7 +2371,9 @@ function buildFloorInner(art: Artifact): THREE.Group {
   /* ---------- commons: humble, grey plinth, no glass ---------- */
   if (rar === 0) {
     const [g, cx] = go('bare');
-    commonPiece(g, cx, n);
+    const dull = (x: Mat) => { const mix = (sh: number, to: number) => Math.round(((x.hex >> sh) & 255) * 0.6 + to * 0.4); return M((mix(16, 0xb4) << 16) | (mix(8, 0xac) << 8) | mix(0, 0x9c)); };
+    const s = sub(g); s.scale.setScalar(1.45);
+    commonPiece(s, { ...cx, m: dull(m), m2: dull(m2) }, n);
     return root;
   }
 
@@ -2373,6 +2385,7 @@ function buildFloorInner(art: Artifact): THREE.Group {
   if (has(/sweets|pile of/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'sweets'); return root; }
   if (has(/light box|photograph|light and space|light room|text panel|video still|conceptual/)) { const [g, cx] = go('wide'); abstractForm(g, cx, 'lightbox'); return root; }
   if (has(/suspended threads/)) { const [g, cx] = go('low'); textile(g, cx, 'threads'); return root; }
+  if (has(/poster|photogram/) && art.type !== 'Manuscript') { const [g, cx] = go('tower'); popObject(g, cx, 'poster'); return root; }
   if (has(/assemblage|found-object/)) { const [g, cx] = go('plinth'); abstractForm(g, cx, 'assemblage'); return root; }
   if (has(/bird in space|bird in flight/)) { const [g, cx] = go(big ? 'low' : 'plinth'); abstractForm(g, cx, 'bird'); return root; }
   if (has(/unique forms|continuity/)) { const [g, cx] = go('low'); abstractForm(g, cx, 'stride'); return root; }
@@ -2414,11 +2427,11 @@ function buildFloorInner(art: Artifact): THREE.Group {
 
   /* ---------- keyworded archetypes ---------- */
   if (has(/equestrian/)) {
-    const [g, cx] = go('low');
+    const [g] = go('low');
     const s = sub(g); s.scale.setScalar(1.32);
     animal(s, 'horse', m, m, r);
     const rider = seatedFigure(s, { m, m2: m, head: 4, hold: 3 }, r, false); rider.scale.setScalar(0.42); rider.rotation.y = Math.PI / 2; rider.position.set(-0.02, 0.3, 0);
-    void cx; return root;
+    return root;
   }
   if (has(/mask|knocker/)) {
     const [g, cx] = go(big || art.score >= 80 ? 'tower' : 'totem');
@@ -2479,7 +2492,7 @@ function buildFloorInner(art: Artifact): THREE.Group {
       box(s, hr * 0.5, hr * 0.07, hr * 0.1, tint(m, -0.25), 0, hy - hr * 0.62, hr * 0.8);
       headGear(s, hk, { m, m2: hk === 3 && st === 'precolumbian' ? tint(m, -0.15) : m }, hy, hr);
     }
-    void cx; return root;
+    return root;
   }
   // round things
   if (has(/rosetta/)) { const [g, cx] = go('tower'); box(g, 0.4, 0.2, 0.3, C.dark); slab(sub(g, 0, 0.2, 0), { ...cx, h: 0.9 }, 'rosetta'); return root; }
@@ -2534,18 +2547,18 @@ function buildFloorInner(art: Artifact): THREE.Group {
   /* ---------- figures ---------- */
   if (art.type === 'Sculpture' || has(/statue|figure|figurine|statuette|terracotta votive/)) {
     if (st === 'modernism' || st === 'contemporary') {
-      if (has(/thinker/)) { const [g, cx] = go('low'); const f = seatedFigure(g, { m, m2: tint(m, -0.2), arms: 1, lean: 0.4, head: 9 }, r, false); f.scale.setScalar(1.25); void cx; return root; }
+      if (has(/thinker/)) { const [g] = go('low'); const f = seatedFigure(g, { m, m2: tint(m, -0.2), arms: 1, lean: 0.4, head: 9 }, r, false); f.scale.setScalar(1.25); return root; }
       if (!has(/figure|nude|head|dancer/)) { const [g, cx] = go(big ? 'low' : 'plinth'); abstractForm(g, cx, pick(r, ABSTRACT_SEEDED)); return root; }
     }
     if (has(/piet/)) {
-      const [g, cx] = go('low');
+      const [g] = go('low');
       const f = seatedFigure(g, { m, m2: m, robe: true, head: 5 }, r, false); f.scale.setScalar(1.25);
       frustum(g, 0.6, 0.46, 0.5, 0.5, m, 0, 0, 0.02);
       const body = recliningFigure(g, { m, m2: m, head: 9 }, true); body.scale.setScalar(0.74); body.position.set(-0.02, 0.5, 0.2);
-      void cx; return root;
+      return root;
     }
     if (has(/laoco|group|couple|apollo and daphne|pediment|and his sons/)) {
-      const [g, cx] = go('low');
+      const [g] = go('low');
       const hs = has(/couple|apollo/) ? [1.2, 1.12] : [1.0, 1.35, 0.95];
       hs.forEach((hh, i) => {
         const f = standingFigure(g, { m, m2: m, arms: pick(r, [1, 2, 4]), head: 9, stride: 0.5, robe: has(/couple/) && i === 1, lean: (i - (hs.length - 1) / 2) * 0.12 }, r);
@@ -2553,14 +2566,14 @@ function buildFloorInner(art: Artifact): THREE.Group {
       });
       if (has(/laoco/)) { let p0: V3 = [-0.34, 0.5, 0.1]; for (const p1 of [[-0.1, 0.72, 0.14], [0.12, 0.56, 0.12], [0.34, 0.8, 0.06]] as V3[]) { limb(g, p0, p1, 0.035, 0.035, tint(m, -0.1), 5); p0 = p1; } }
       if (has(/daphne/)) for (let i = 0; i < 6; i++) box(g, 0.1, 0.03, 0.05, C.leaf, 0.12 + rr(r, -0.12, 0.2), 1.0 + i * 0.07, rr(r, -0.1, 0.1)).rotation.z = rr(r, -1, 1);
-      void cx; return root;
+      return root;
     }
     if (has(/reclining|dying|barberini|ecstasy|river god|sleeping/)) {
-      const [g, cx] = go(big ? 'low' : 'wide');
+      const [g] = go(big ? 'low' : 'wide');
       box(g, 0.66, 0.06, 0.34, tint(m, -0.12));
       const f = recliningFigure(g, { m, m2: m, head: has(/ecstasy/) ? 5 : 9 }, has(/dying/)); f.scale.setScalar(0.66); f.position.set(0.03, 0.06, 0);
       if (has(/ecstasy/)) { for (let i = 0; i < 7; i++) limb(g, [-0.1 + i * 0.06, 1.0, -0.2], [-0.16 + i * 0.07, 0.5, -0.2], 0.01, 0.006, C.gold, 3); const a = standingFigure(g, { m, m2: m, wings: true, arms: 1, robe: true, head: 9 }, r); a.scale.setScalar(0.62); a.position.set(-0.22, 0.12, -0.08); }
-      void cx; return root;
+      return root;
     }
     if (has(/seated|enthroned|scribe|boxer at rest|thinker|hatshepsut|khafre|maitreya|meditat|buddha|were-|crouching|wooden altar figure/)) {
       const [g, cx] = go(figStand());
@@ -2588,7 +2601,6 @@ function buildFloorInner(art: Artifact): THREE.Group {
         const fig = standingFigure(g, f, r); fig.scale.setScalar(H);
         if (has(/caryatid/)) { cyl(g, H * 0.1, H * 0.085, H * 0.06, m, 0, H * 0.99, 0, 8); box(g, H * 0.26, H * 0.045, H * 0.24, tint(m, 0.1), 0, H * 1.05); }
         if (has(/terracotta warrior|general/)) for (let i = 0; i < 3; i++) box(g, H * 0.26, H * 0.012, H * 0.19, tint(m, -0.2), 0, H * (0.52 + i * 0.07));
-        if (has(/crucif/)) void 0;
       }
       return root;
     }
@@ -2603,17 +2615,9 @@ function buildFloorInner(art: Artifact): THREE.Group {
   return root;
 }
 
-let ringGeo: THREE.BufferGeometry | null = null;
 /** Sculpture / Object / Manuscript, including its display furniture. */
 export function buildFloorArt(art: Artifact): THREE.Group {
-  const g = instantiate(cached('floor:' + art.id, () => buildFloorRaw(art)));
-  if (art.score >= 200) {
-    ringGeo ??= new THREE.RingGeometry(0.33, 0.42, 28).rotateX(-Math.PI / 2);
-    const ring = new THREE.Mesh(ringGeo, MAT_RING);
-    ring.position.y = 0.012; ring.renderOrder = 1;
-    g.add(ring);
-  }
-  return g;
+  return instantiate(cached('floor:' + art.id, () => buildFloorRaw(art)));
 }
 
 /* ============================================================
@@ -2638,17 +2642,18 @@ function paintingMaterial(art: Artifact): { mat: THREE.Material; aspect: number 
 export function buildWallArt(art: Artifact): THREE.Group {
   const { mat, aspect } = paintingMaterial(art);
   const rar = rarityOf(art.score);
-  // physical size grows a little with rarity; always inside 0.86 x 1.3
-  const fw = [0.028, 0.034, 0.04, 0.05, 0.06, 0.07][rar];
-  const long = [0.44, 0.5, 0.56, 0.62, 0.68, 0.72][rar];
+  // physical size grows a little with rarity; always inside 0.86 x 1.3 x 0.08, ornaments included
+  const fw = [0.028, 0.034, 0.04, 0.048, 0.054, 0.06][rar];
+  const extra = rar >= 4 ? fw * 0.62 : rar === 3 ? 0.006 : 0;
+  const long = [0.48, 0.54, 0.6, 0.66, 0.72, 0.78][rar];
   let w = aspect >= 1 ? long : long * aspect, h = aspect >= 1 ? long / aspect : long;
-  const k = Math.min(1, (0.86 - fw * 2) / w, (1.3 - fw * 2) / h);
+  const k = Math.min(1, (0.85 - fw * 2 - extra * 2) / w, (1.28 - fw * 2 - extra * 2 - (rar === 5 ? 0.07 : 0)) / h);
   w *= k; h *= k;
   const modern = art.style === 'modernism' || art.style === 'contemporary' || art.style === 'popculture';
   const parts = cached(`frame:${rar}:${modern ? 1 : 0}:${q(w)}:${q(h)}`, () => {
     const g = new THREE.Group();
     const wood = modern ? [C.dark, C.black, C.white, C.white, C.gold, C.gold][rar] : [M(0x4a3626), M(0x7a5433), M(0x5a3a24), C.gold, C.gold, C.gold][rar];
-    const depth = [0.03, 0.035, 0.04, 0.05, 0.06, 0.07][rar];
+    const depth = [0.03, 0.034, 0.038, 0.046, 0.054, 0.06][rar];
     const W = w + fw * 2, H = h + fw * 2;
     box(g, W - 0.004, H - 0.004, 0.014, M(0x2a221c), 0, -H / 2 + 0.002, 0.007);
     for (const s of [-1, 1]) {
@@ -2667,8 +2672,8 @@ export function buildWallArt(art: Artifact): THREE.Group {
       const lt = tint(C.gold, 0.25), cs = fw * 1.5;
       for (const sx of [-1, 1]) for (const sy of [-1, 1]) { const o = box(g, cs, cs, depth + 0.008, modern ? C.gold : lt, 0, 0, 0); o.position.set(sx * (W / 2 - fw / 2), sy * (H / 2 - fw / 2), (depth + 0.008) / 2); if (!modern) o.rotation.z = Math.PI / 4; }
       if (rar === 5) {
-        for (const s of [-1, 1]) { ball(g, fw * 0.8, lt, 0, s * (H / 2 - fw / 2), depth * 0.7, 0.8, 0.6, 0); ball(g, fw * 0.8, lt, s * (W / 2 - fw / 2), 0, depth * 0.7, 1.2, 0.6, 0); }
-        gem(g, fw * 0.4, C.red, 0, H / 2 - fw / 2, depth + 0.006).scale.z = 0.01;
+        for (const s of [-1, 1]) { ball(g, fw * 0.7, lt, 0, s * (H / 2 - fw / 2), depth * 0.7, 0.8, 0.4, 0); ball(g, fw * 0.7, lt, s * (W / 2 - fw / 2), 0, depth * 0.7, 1.2, 0.4, 0); }
+        gem(g, fw * 0.4, C.red, 0, H / 2 - fw / 2, depth + 0.004).scale.z = 0.008;
         box(g, Math.min(0.2, w * 0.5), 0.035, 0.012, lt, 0, -H / 2 - 0.045, 0.006); // name plate
       }
     }
@@ -2823,7 +2828,7 @@ const DECOR_BUILDERS: Record<string, (g: THREE.Group) => void> = {
     box(g, 0.26, 0.2, 0.2, C.silver, -0.18, 0.53, -0.06); box(g, 0.28, 0.03, 0.22, M(0xd4382a, 'shiny'), -0.18, 0.73, -0.06);
     for (const k of [-1, 1]) { cyl(g, 0.02, 0.02, 0.05, C.ink, -0.18 + k * 0.06, 0.58, 0.06, 6); cyl(g, 0.022, 0.018, 0.035, C.white, -0.18 + k * 0.06, 0.53, 0.06, 6); }
     for (let i = 0; i < 3; i++) cyl(g, 0.026, 0.022, 0.03, C.white, 0.04, 0.53 + i * 0.028, -0.1, 7);
-    cyl(g, 0.09, 0.09, 0.012, C.white, 0.2, 0.53, 0.0, 10); ball(g, 0.05, M(0xe8a0b8), 0.2, 0.57, 0.0, 0.7); ball(g, 0.085, M(0xdff0f4, 'glass'), 0.2, 0.555, 0.0, 0.9).userData.glass = true;
+    cyl(g, 0.09, 0.09, 0.012, C.white, 0.2, 0.53, 0.0, 10); ball(g, 0.05, M(0xe8a0b8), 0.2, 0.57, 0.0, 0.7); ball(g, 0.085, M(0xdff0f4, 'glass'), 0.2, 0.555, 0.0, 0.9);
     for (const kx of [-1, 1]) for (const kz of [-1, 1]) cyl(g, 0.012, 0.012, 0.72, BRASS, kx * 0.33, 0.53, kz * 0.19, 5);
     awning(g, 0.8, 0.5, 1.27, M(0x2f7a6a), cream);
     limb(g, [-0.34, 0.4, 0.2], [-0.34, 0.46, 0.32], 0.012, 0.012, BRASS, 4);
@@ -2873,7 +2878,7 @@ const DECOR_BUILDERS: Record<string, (g: THREE.Group) => void> = {
     disc(g, 0.17, 0.006, C.white, 0, 0.2, 0.04, 14);
     const tm = M(0x2f5fa8);
     box(g, 0.22, 0.025, 0.008, tm, 0, 0.1, 0.045); for (let i = 0; i < 4; i++) box(g, 0.026, 0.11, 0.008, tm, -0.084 + i * 0.056, 0.125, 0.045);
-    box(g, 0.24, 0.02, 0.008, tm, 0, 0.235, 0.045); const roof = frustum(g, 0.24, 0.06, 0.008, 0.05, tm, 0, 0.255, 0.045); void roof;
+    box(g, 0.24, 0.02, 0.008, tm, 0, 0.235, 0.045); frustum(g, 0.24, 0.06, 0.008, 0.05, tm, 0, 0.255, 0.045);
     for (let i = 0; i < 3; i++) box(g, 0.3 - i * 0.07, 0.022, 0.018, C.white, 0, -0.1 - i * 0.06, 0.03);
   },
   picture_light(g) {
@@ -2976,7 +2981,7 @@ function visitorParts(look: number): VisitorParts {
   else if (hs === 6) { for (let i = 0; i < 5; i++) ball(body, 0.05, hair, (i - 2) * 0.04, hy + 0.075 - Math.abs(i - 2) * 0.016, -0.01, 1, 1, 0); ball(body, hr * 1.02, hair, 0, hy + 0.02, -0.03, 0.9); } // curls
   /* hs 7: bald */
   const acc = ri(r, 0, 5);
-  if (acc === 0) { const bag = M(pick(r, [0x7a5a3c, 0xd4382a, 0x2f6fc0])); box(body, 0.05, 0.11, 0.12, bag, 0.13 * wide, 0.2, 0); const st = limb(body, [0.1 * wide, 0.4, 0], [-0.08 * wide, 0.24, 0.076], 0.008, 0.008, bag, 3); void st; }
+  if (acc === 0) { const bag = M(pick(r, [0x7a5a3c, 0xd4382a, 0x2f6fc0])); box(body, 0.05, 0.11, 0.12, bag, 0.13 * wide, 0.2, 0); limb(body, [0.1 * wide, 0.4, 0], [-0.08 * wide, 0.24, 0.076], 0.008, 0.008, bag, 3); }
   else if (acc === 1) { box(body, 0.07, 0.05, 0.04, C.ink, 0, 0.29, 0.085); cyl(body, 0.016, 0.016, 0.02, C.steel, 0, 0.315, 0.11, 6).rotation.x = Math.PI / 2; }
   else if (acc === 2) { box(body, 0.16, 0.19, 0.07, M(pick(r, SHIRTS)), 0, 0.22, -0.11); }   // backpack
   else if (acc === 3) { box(body, 0.22 * wide, 0.04, 0.17, M(pick(r, SHIRTS)), 0, 0.395); }   // scarf
