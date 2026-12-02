@@ -139,6 +139,8 @@ small, .small { font-size: 12.5px; }
   box-shadow: var(--shadow); max-width: calc(100vw - 20px);
 }
 .placing-bar small { display: block; opacity: .75; }
+.placing-bar > div { min-width: 0; }
+.placing-bar .btn { color: var(--ink); flex: none; }
 
 /* ---------- panel ---------- */
 .panel {
@@ -309,6 +311,7 @@ small, .small { font-size: 12.5px; }
   .dock { left: 6px; right: 6px; transform: none; justify-content: space-between; bottom: max(6px, env(safe-area-inset-bottom)); }
   .dock button { flex: 1; min-width: 0; padding: 6px 2px; }
   .sel-card { bottom: 82px; }
+  .placing-bar { left: 6px; right: 6px; transform: none; max-width: none; justify-content: space-between; }
   .side-info { left: 6px; max-width: 62vw; }
   .view-controls { right: 6px; }
   .view-controls button { width: 38px; height: 38px; }

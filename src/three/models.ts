@@ -264,7 +264,7 @@ const NAME_MATS: [RegExp, Mat][] = [
   [/porcelain|moon jar|white/, C.porcelain], [/alabaster/, C.alabaster],
   [/marble|carrara/, C.marble], [/plaster|stucco|cast\b/, C.plaster],
   [/basalt|volcanic|granodiorite|rosetta|black-figure|black glaze|obsidian/, C.basalt], [/granite/, C.granite],
-  [/sandstone/, C.sandstone], [/limestone/, C.limestone], [/stone|carved fragment|architectural/, C.stone],
+  [/sandstone/, C.sandstone], [/limestone|stel[ae]\b|ostracon/, C.limestone], [/stone|carved fragment|architectural/, C.stone],
   [/ivory|bone|walrus|whalebone|horn|shell|netsuke/, C.ivory],
   [/lacquer/, C.lacquer], [/sandalwood|oak|wood/, C.wood],
   [/terracotta|earthenware|clay|ceramic|pottery|stoneware|red-figure|lustreware|maiolica/, C.terra],
@@ -1054,7 +1054,7 @@ const PROFILE: Record<string, number[]> = {
   amphora: [0, 0, .26, 0, .28, .04, .15, .08, .5, .3, .62, .5, .56, .66, .3, .78, .2, .83, .2, .93, .32, 1, .22, .99],
   krater: [0, 0, .36, 0, .38, .05, .16, .1, .16, .16, .55, .34, .7, .6, .72, .88, .88, 1, .76, .99],
   baluster: [0, 0, .3, 0, .34, .03, .3, .1, .54, .38, .62, .58, .46, .76, .22, .85, .2, .93, .32, 1, .2, .99],
-  meiping: [0, 0, .3, 0, .32, .2, .5, .55, .64, .78, .5, .9, .2, .94, .22, 1, .13, .99],
+  meiping: [0, 0, .32, 0, .36, .2, .52, .5, .6, .72, .5, .88, .22, .94, .24, 1, .14, .99],
   moon: [0, 0, .3, 0, .62, .16, .82, .5, .62, .84, .34, .96, .38, 1, .28, .99],
   jar: [0, 0, .4, 0, .62, .25, .72, .55, .56, .82, .4, .9, .46, 1, .34, .99],
   canopic: [0, 0, .42, 0, .5, .08, .6, .44, .54, .62, .44, .68, 0, .68],
@@ -1349,12 +1349,16 @@ function weapon(g: O, cx: Cx, kind: WeaponKind) {
     box(s, 0.02, 0.09, 0.1, acc, -0.1, 0.02, 0); ball(s, 0.05, M(0x7fe0ff, 'shiny'), -0.02, 0.1, 0);
     return;
   }
-  // blades: displayed on two rests, tip up to the right
-  const L = Math.min(cx.w * 1.05, kind === 'dagger' || kind === 'tumi' ? 0.36 : 0.72);
-  const ang = Math.min(0.7, Math.asin(Math.min(0.95, (cx.h * 0.9) / L)));
-  const rise = Math.sin(ang) * L;
-  for (const k of [-1, 1]) { box(g, 0.03, rise * (k < 0 ? 0.3 : 0.62) + 0.03, 0.03, C.dark, k * L * 0.22, 0, -0.02); }
-  const s = sub(g, 0, rise * 0.5 + 0.04, 0); s.rotation.z = ang;
+  // blades: laid diagonally on a sloping velvet board
+  const short = kind === 'dagger' || kind === 'tumi';
+  const bw = Math.min(cx.w, short ? 0.44 : 0.66), bh = Math.min(cx.d * 1.15, short ? 0.36 : 0.42);
+  const board = sub(g, 0, 0.01, bh * 0.28); board.rotation.x = -0.95;
+  box(board, bw, bh, 0.02, cx.rar >= 3 ? C.velvet : C.navy, 0, 0, -0.012);
+  box(board, bw + 0.02, 0.02, 0.03, C.dark, 0, -0.012, -0.012);
+  limb(g, [0, 0, -bh * 0.2], [0, bh * 0.4, -bh * 0.06], 0.012, 0.012, C.dark, 4);
+  const ang = Math.atan2(bh * 0.5, bw * 0.86);
+  const L = Math.min(Math.hypot(bw * 0.86, bh * 0.5), short ? 0.4 : 0.72) * (kind === 'axe' ? 0.9 : 1);
+  const s = sub(board, 0.02, bh * 0.5, 0.012); s.rotation.z = ang;
   const steel = /bronze/.test(cx.n) ? C.bronze : /gold/.test(cx.n) && kind === 'tumi' ? C.gold : C.steel;
   if (kind === 'tumi') {
     const blade = halfDisc(s, L * 0.3, 0.014, steel, L * 0.2, 0, 0); blade.rotation.z = -Math.PI / 2;
