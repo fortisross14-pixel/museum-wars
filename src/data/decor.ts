@@ -6,51 +6,80 @@
 import type { DecorDef, FinishDef } from './types';
 
 export const DECOR: DecorDef[] = [
-  /* --- floor ------------------------------------------------ */
-  { id: 'donation_box', name: 'Donation Box', kind: 'floor', cost: 150, points: 1, levelReq: 1,
+  /* --- display stands: these hold the pieces ------------------ */
+  { id: 'pedestal', name: 'Pedestal', kind: 'floor', cat: 'display', cost: 80, points: 0, levelReq: 1,
+    size: [1, 1], slots: 1, holds: 'small', blurb: 'Shows one small piece.' },
+  { id: 'table_case', name: 'Table Case', kind: 'floor', cat: 'display', cost: 220, points: 0, levelReq: 1,
+    size: [2, 1], slots: 2, holds: 'small', blurb: 'Two small pieces under glass.' },
+  { id: 'plinth', name: 'Statue Plinth', kind: 'floor', cat: 'display', cost: 300, points: 0, levelReq: 1,
+    size: [2, 2], slots: 1, holds: 'large', blurb: 'For one large statue.' },
+  { id: 'vitrine', name: 'Long Vitrine', kind: 'floor', cat: 'display', cost: 420, points: 1, levelReq: 2,
+    size: [3, 1], slots: 3, holds: 'small', blurb: 'Three small pieces in a row.' },
+  { id: 'island_case', name: 'Island Case', kind: 'floor', cat: 'display', cost: 650, points: 2, levelReq: 3,
+    size: [2, 2], slots: 4, holds: 'small', blurb: 'Four small pieces, seen from all sides.' },
+  /* --- money makers ------------------------------------------- */
+  { id: 'donation_box', name: 'Donation Box', kind: 'floor', cat: 'service', cost: 150, points: 0, levelReq: 1,
     perk: 'donations', blurb: 'Visitors drop coins on the way out.' },
-  { id: 'plant_small', name: 'Potted Fern', kind: 'floor', cost: 60, points: 2, levelReq: 1,
+  { id: 'gift_stand', name: 'Gift Stand', kind: 'floor', cat: 'service', cost: 900, points: 1, levelReq: 3,
+    size: [2, 1], scale: [1.5, 1.25, 1.25], perk: 'gifts', blurb: 'Postcards and souvenirs. Earns per visitor.' },
+  { id: 'cafe_cart', name: 'Coffee Cart', kind: 'floor', cat: 'service', cost: 2200, points: 1, levelReq: 4,
+    size: [2, 1], scale: [1.5, 1.25, 1.25], perk: 'cafe', blurb: 'Espresso between galleries. Earns per visitor.' },
+  /* --- comfort and hygiene: the amenities ---------------------- */
+  { id: 'bench', name: 'Gallery Bench', kind: 'floor', cat: 'comfort', cost: 120, points: 3, levelReq: 1,
+    size: [2, 1], scale: [1.9, 1, 1], blurb: 'A place to sit and look.' },
+  { id: 'sofa', name: 'Velvet Sofa', kind: 'floor', cat: 'comfort', cost: 520, points: 6, levelReq: 3,
+    size: [2, 1], scale: [1.8, 1.15, 1.1], blurb: 'Plush seating for long visits.' },
+  { id: 'sanitizer', name: 'Hand Sanitiser', kind: 'floor', cat: 'hygiene', cost: 90, points: 2, levelReq: 1,
+    blurb: 'Clean hands, cleaner cases.' },
+  { id: 'bin', name: 'Litter Bin', kind: 'floor', cat: 'hygiene', cost: 50, points: 1, levelReq: 1,
+    blurb: 'Keeps wrappers off the floor.' },
+  /* --- decoration ---------------------------------------------- */
+  { id: 'plant_small', name: 'Potted Fern', kind: 'floor', cat: 'decor', cost: 60, points: 2, levelReq: 1,
     blurb: 'A little green goes a long way.' },
-  { id: 'bench', name: 'Gallery Bench', kind: 'floor', cost: 120, points: 3, levelReq: 1,
-    blurb: 'A place to sit and look.' },
-  { id: 'stanchion', name: 'Velvet Rope', kind: 'floor', cost: 90, points: 2, levelReq: 1,
+  { id: 'stanchion', name: 'Velvet Rope', kind: 'floor', cat: 'decor', cost: 90, points: 2, levelReq: 1,
     blurb: 'Makes anything look important.' },
-  { id: 'info_stand', name: 'Info Stand', kind: 'floor', cost: 140, points: 3, levelReq: 1,
+  { id: 'info_stand', name: 'Info Stand', kind: 'floor', cat: 'decor', cost: 140, points: 3, levelReq: 1,
     blurb: 'Tells the story behind the pieces.' },
-  { id: 'floor_lamp', name: 'Floor Lamp', kind: 'floor', cost: 180, points: 3, levelReq: 1,
+  { id: 'floor_lamp', name: 'Floor Lamp', kind: 'floor', cat: 'decor', cost: 180, points: 3, levelReq: 1,
     blurb: 'Warm light for a dark corner.' },
-  { id: 'plant_tall', name: 'Fiddle-leaf Fig', kind: 'floor', cost: 220, points: 4, levelReq: 2,
+  { id: 'plant_tall', name: 'Fiddle-leaf Fig', kind: 'floor', cat: 'decor', cost: 220, points: 4, levelReq: 2,
     blurb: 'Tall, leafy and elegant.' },
-  { id: 'palm', name: 'Indoor Palm', kind: 'floor', cost: 380, points: 5, levelReq: 2,
+  { id: 'palm', name: 'Indoor Palm', kind: 'floor', cat: 'decor', cost: 380, points: 5, levelReq: 2,
     blurb: 'A touch of the conservatory.' },
-  { id: 'gift_stand', name: 'Gift Stand', kind: 'floor', cost: 900, points: 2, levelReq: 3,
-    perk: 'gifts', blurb: 'Postcards and souvenirs. Earns per visitor.' },
-  { id: 'globe', name: 'Antique Globe', kind: 'floor', cost: 650, points: 6, levelReq: 3,
-    blurb: 'A scholar’s showpiece.' },
-  { id: 'sofa', name: 'Velvet Sofa', kind: 'floor', cost: 520, points: 6, levelReq: 3,
-    blurb: 'Plush seating for long visits.' },
-  { id: 'column', name: 'Marble Column', kind: 'floor', cost: 1100, points: 8, levelReq: 4,
+  { id: 'globe', name: 'Antique Globe', kind: 'floor', cat: 'decor', cost: 650, points: 6, levelReq: 3,
+    blurb: 'A scholar\u2019s showpiece.' },
+  { id: 'column', name: 'Marble Column', kind: 'floor', cat: 'decor', cost: 1100, points: 8, levelReq: 4,
     blurb: 'Instant grandeur.' },
-  { id: 'cafe_cart', name: 'Coffee Cart', kind: 'floor', cost: 2200, points: 3, levelReq: 4,
-    perk: 'cafe', blurb: 'Espresso between galleries. Earns per visitor.' },
-  { id: 'fountain', name: 'Marble Fountain', kind: 'floor', cost: 3200, points: 14, levelReq: 5,
-    blurb: 'The centrepiece of a grand hall.' },
-  /* --- wall ------------------------------------------------- */
-  { id: 'plaque', name: 'Brass Plaque', kind: 'wall', cost: 70, points: 1, levelReq: 1,
+  { id: 'fountain', name: 'Marble Fountain', kind: 'floor', cat: 'decor', cost: 3200, points: 16, levelReq: 5,
+    size: [2, 2], scale: [1.9, 1.5, 1.9], blurb: 'The centrepiece of a grand hall.' },
+  /* --- workshop -------------------------------------------------- */
+  { id: 'restore_desk', name: 'Restoration Bench', kind: 'floor', cat: 'staff', cost: 1800, points: 0, levelReq: 4,
+    size: [2, 1], blurb: 'A workplace for one restorer.' },
+  /* --- wall ------------------------------------------------------ */
+  { id: 'plaque', name: 'Brass Plaque', kind: 'wall', cat: 'decor', cost: 70, points: 1, levelReq: 1,
     blurb: 'A small, serious label.' },
-  { id: 'sconce', name: 'Wall Sconce', kind: 'wall', cost: 110, points: 2, levelReq: 1,
+  { id: 'sconce', name: 'Wall Sconce', kind: 'wall', cat: 'decor', cost: 110, points: 2, levelReq: 1,
     blurb: 'A soft pool of light.' },
-  { id: 'clock', name: 'Wall Clock', kind: 'wall', cost: 130, points: 2, levelReq: 1,
+  { id: 'clock', name: 'Wall Clock', kind: 'wall', cat: 'decor', cost: 130, points: 2, levelReq: 1,
     blurb: 'Ticks politely.' },
-  { id: 'banner', name: 'Exhibition Banner', kind: 'wall', cost: 160, points: 3, levelReq: 1,
+  { id: 'banner', name: 'Exhibition Banner', kind: 'wall', cat: 'decor', cost: 160, points: 3, levelReq: 1,
     blurb: 'Announces the show in colour.' },
-  { id: 'picture_light', name: 'Spotlight Rail', kind: 'wall', cost: 260, points: 4, levelReq: 2,
+  { id: 'picture_light', name: 'Spotlight Rail', kind: 'wall', cat: 'decor', cost: 260, points: 4, levelReq: 2,
     blurb: 'Proper gallery lighting.' },
-  { id: 'window', name: 'Arched Window', kind: 'wall', cost: 520, points: 5, levelReq: 2,
+  { id: 'window', name: 'Arched Window', kind: 'wall', cat: 'decor', cost: 520, points: 5, levelReq: 2,
     blurb: 'Daylight and a view.' },
-  { id: 'mirror', name: 'Gilded Mirror', kind: 'wall', cost: 780, points: 6, levelReq: 4,
+  { id: 'mirror', name: 'Gilded Mirror', kind: 'wall', cat: 'decor', cost: 780, points: 6, levelReq: 4,
     blurb: 'Doubles the room, and the glamour.' },
 ];
+
+/** where each slot of a display stand sits, in tiles from its centre (before turning) */
+export function slotOffsets(def: DecorDef): [number, number][] {
+  const [w, d] = def.size ?? [1, 1];
+  const n = def.slots ?? 0;
+  if (n <= 1) return n ? [[0, 0]] : [];
+  if (w === 2 && d === 2) return [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]].slice(0, n) as [number, number][];
+  return Array.from({ length: n }, (_, i) => [i - (n - 1) / 2, 0] as [number, number]);
+}
 
 export const DECOR_BY_ID: Record<string, DecorDef> =
   Object.fromEntries(DECOR.map(d => [d.id, d]));

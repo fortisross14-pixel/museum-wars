@@ -8,6 +8,7 @@ import { SCENARIO_BY_ID } from '../data/scenarios';
 import { STYLES, RARITY_BANDS, rarityIndex } from '../data/styles';
 import { RIVALS } from '../data/world';
 import { BUILDING_BY_ID } from '../data/buildings';
+import { DECOR_BY_ID } from '../data/decor';
 import type { MuseumStats } from './econ';
 import { art, isHome, rankings, nice } from './econ';
 
@@ -26,6 +27,8 @@ const TALLY: Record<string, [string, string]> = {
   relics: ['Bring home', 'expedition relic'], loansOut: ['Rent out', 'piece'],
 };
 
+/** furniture that is not a display stand */
+export const decorCount = (s: GameState) => s.decor.filter(d => DECOR_BY_ID[d.decorId]?.cat !== 'display').length;
 /** visitors over the last seven days, today included */
 export function weekVisitors(s: GameState): number {
   return s.ledger.slice(-6).reduce((n, d) => n + d.visitors, 0) + s.today.visitors;
@@ -128,7 +131,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
       return ratio(set.size, o.count);
     }
     case 'rooms': return ratio(Object.keys(st.rooms).length, o.count);
-    case 'decor': return ratio(s.decor.length, o.count);
+    case 'decor': return ratio(decorCount(s), o.count);
     case 'prestige': return ratio(st.prestige, o.amount);
     case 'buzz': return ratio(s.buzz, o.amount);
     case 'money': return ratio(s.money, o.amount, money(s.money));
@@ -202,7 +205,7 @@ export function makeRequest(s: GameState, st: MuseumStats): SideRequest | null {
   pool.push({
     who: 'Bram', icon: '🧹', deadline: s.day + 5,
     text: '"Place wants cheering up. A few more nice things about, that is all I am saying."',
-    objective: { type: 'decor', count: s.decor.length + 3 }, reward: { buzz: 8, money: cash(1) },
+    objective: { type: 'decor', count: decorCount(s) + 3 }, reward: { buzz: 8, money: cash(1) },
   });
   if (st.prestige > 50) pool.push({
     who: 'Maple Street Gallery', icon: '💌', deadline: s.day + 8,

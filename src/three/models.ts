@@ -2620,6 +2620,28 @@ export function buildFloorArt(art: Artifact): THREE.Group {
   return instantiate(cached('floor:' + art.id, () => buildFloorRaw(art)));
 }
 
+/** The piece on its own, without plinth or case: standing at y = 0 and centred on the origin.
+ *  Used when pieces are placed into separate display stands. */
+export function buildArtObject(art: Artifact): THREE.Group {
+  return instantiate(cached('bare:' + art.id, () => {
+    openSlots = [];
+    const root = buildFloorInner(art);
+    for (const sl of openSlots) fitSlot(root, sl);
+    const slots = openSlots;
+    openSlots = [];
+    root.updateMatrixWorld(true);
+    const out = new THREE.Group();
+    for (const sl of slots) if (sl.g.children.length) out.attach(sl.g);
+    const body = out.children.length ? out : root;
+    body.updateMatrixWorld(true);
+    _fit.setFromObject(body, true);
+    const wrap = new THREE.Group();
+    if (!_fit.isEmpty()) body.position.set(-(_fit.min.x + _fit.max.x) / 2, -_fit.min.y, -(_fit.min.z + _fit.max.z) / 2);
+    wrap.add(body);
+    return wrap;
+  }));
+}
+
 /* ============================================================
    WALL ART — framed paintings
    ============================================================ */

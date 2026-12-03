@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import type { Artifact, DecorDef } from '../data/types';
 import { paintingCanvas } from './paintings';
-import { buildFloorArt, buildDecor } from './models';
+import { buildFloorArt } from './models';
+import { buildFurniture } from './furniture';
 
 const cache = new Map<string, string>();
 let renderer: THREE.WebGLRenderer | null = null;
@@ -109,5 +110,5 @@ export function artThumb(a: Artifact): string {
 }
 
 export function decorThumb(def: DecorDef): string {
-  return get('d' + def.id, () => shoot(buildDecor(def), def.kind === 'wall'));
+  return get('d' + def.id, () => shoot(buildFurniture(def), def.kind === 'wall'));
 }

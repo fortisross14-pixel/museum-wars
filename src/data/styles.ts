@@ -43,7 +43,27 @@ export const TYPE_ICON: Record<ArtType, string> = {
   Painting: '🖼', Sculpture: '🗿', Manuscript: '📜', Object: '🏺',
 };
 
-/** Paintings hang on walls; everything else stands on the floor. */
-export function placementKind(a: Artifact): 'wall' | 'floor' {
-  return a.type === 'Painting' ? 'wall' : 'floor';
+/** Paintings hang on walls; everything else stands in a display stand. */
+export function placementKind(a: Artifact): 'wall' | 'slot' {
+  return a.type === 'Painting' ? 'wall' : 'slot';
+}
+
+function hash01(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+/** how many wall spaces a painting takes: grander works are bigger */
+export function wallSpan(a: Artifact): number {
+  const r = rarityIndex(a), h = hash01(a.id);
+  if (r <= 1) return 1;
+  if (r === 2) return h < 0.5 ? 1 : 2;
+  if (r === 3) return 2;
+  if (r === 4) return h < 0.5 ? 2 : 3;
+  return 3;
+}
+const SMALL_SCULPTURE = /statuette|figurine|small|netsuke|shabti|chess|bust|head|mask|relief|plaque|fragment|cast|maquette/i;
+/** large statues need a plinth; everything else fits a pedestal or a case */
+export function floorSize(a: Artifact): 'small' | 'large' {
+  return a.type === 'Sculpture' && a.score >= 20 && !SMALL_SCULPTURE.test(a.name) ? 'large' : 'small';
 }

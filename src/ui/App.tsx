@@ -7,10 +7,10 @@ import {
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
-  dismissEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, rotatePiece,
-  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress, loadGame, rentNow, newScenario, ackWin,
+  dismissEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, standContents, standFor,
+  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress, loadGame, rentNow, roomRent, newScenario, ackWin,
 } from '../engine/game';
-import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS } from '../engine/econ';
+import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor } from '../engine/econ';
 import * as Game from '../engine/game';
 import { ARTIFACTS } from '../data/artifacts';
 import { roomGeo, roomInfo } from '../engine/layout';
@@ -20,7 +20,7 @@ import { SCENARIOS, SCENARIO_BY_ID, MAX_STARS } from '../data/scenarios';
 import type { Reward } from '../data/scenarios';
 import { scenarioOf, objectiveViews, objectiveText, currentStar, requestView } from '../engine/scenario';
 import { DECOR_BY_ID } from '../data/decor';
-import { STYLES, placementKind, TYPE_ICON } from '../data/styles';
+import { STYLES, placementKind, TYPE_ICON, wallSpan, floorSize } from '../data/styles';
 import { LEVELS, LEVEL_NAMES, WEEKDAYS, UNLOCK, INTRO } from '../data/world';
 import type { Artifact } from '../data/types';
 import { ArtThumb, RarityTag, StyleTag, Stars, Bar, Modal, DecorThumb } from './common';
@@ -319,10 +319,12 @@ function StarterPick() {
           {choices.map(a => (
             <button key={a.id} className="starter" onClick={() => choose(a)}>
               <ArtThumb art={a} size={112} />
-              <b>{a.name}</b>
-              <span className="muted small">{a.author === 'Unknown' ? a.year : a.author}</span>
-              <span className="row gap4 center"><RarityTag art={a} /><StyleTag art={a} /></span>
-              <span className="small">{a.type === 'Painting' ? 'Hangs on a wall' : 'Stands on the floor'}</span>
+              <span className="starter-text">
+                <b>{a.name}</b>
+                <span className="muted small">{a.author === 'Unknown' ? a.year : a.author}</span>
+                <span className="row gap4 wrap starter-tags"><RarityTag art={a} /><StyleTag art={a} /></span>
+                <span className="small starter-how">{a.type === 'Painting' ? 'Hangs on a wall' : 'Stands on a pedestal'}</span>
+              </span>
             </button>
           ))}
         </div>
@@ -503,15 +505,27 @@ function Dock() {
 function PlacingBar() {
   const pl = ui.placing!;
   const s = S();
-  const name = pl.what === 'art' ? art(pl.artId!).name
-    : DECOR_BY_ID[pl.decorId ?? s.decor.find(d => d.uid === pl.uid)?.decorId ?? '']?.name ?? '';
+  const def = pl.what === 'art' ? null : DECOR_BY_ID[pl.decorId ?? s.decor.find(d => d.uid === pl.uid)?.decorId ?? ''];
+  const a = pl.what === 'art' ? art(pl.artId!) : null;
+  const name = a ? a.name : def?.name ?? '';
+  const stand = a && placementKind(a) === 'slot' ? standFor(a) : null;
+  // furniture that is not square can be turned before it is put down
+  const turnable = (def && def.kind === 'floor' && def.size && def.size[0] !== def.size[1]);
+  const hint = a
+    ? (stand ? `Tap a glowing slot in a ${floorSize(a) === 'large' ? 'plinth' : 'stand or case'}, or a floor spot to add a ${stand.name.toLowerCase()} (${fmt(stand.cost)}).`
+      : `Tap a glowing wall spot${wallSpan(a) > 1 ? ` (needs ${wallSpan(a)} spaces)` : ''}. Rotate the view for other walls.`)
+    : pl.kind === 'wall' ? 'Tap a glowing wall spot. Rotate the view for other walls.'
+      : `Tap a glowing floor spot${def?.size ? ` (${def.size[0]}×${def.size[1]} tiles)` : ''}.`;
   return (
     <div className="placing-bar">
       <div>
         <b>{pl.what === 'decor-new' ? 'Buying' : 'Placing'}: {name}</b>
-        <small>{pl.kind === 'wall' ? 'Tap a glowing wall spot. Rotate the view for other walls.' : 'Tap a glowing floor tile.'}</small>
+        <small>{hint}</small>
       </div>
-      <button className="btn" onClick={() => setUi({ placing: null })}>{pl.what === 'decor-new' ? 'Done' : 'Cancel'}</button>
+      <div className="row gap6">
+        {turnable && <button className="btn" onClick={() => setUi({ placing: { ...pl, rot: ((pl.rot ?? 0) + 1) % 4 } })}>Turn</button>}
+        <button className="btn" onClick={() => setUi({ placing: null })}>{pl.what === 'decor-new' ? 'Done' : 'Cancel'}</button>
+      </div>
     </div>
   );
 }
@@ -528,6 +542,10 @@ function SelectionCard() {
     const d = s.decor.find(x => x.uid === sel.uid);
     const def = d && DECOR_BY_ID[d.decorId];
     if (!d || !def) return null;
+    const held = def.slots ? standContents(d.uid) : [];
+    const what = def.cat === 'display' ? `Holds ${def.slots} ${def.holds} piece${def.slots === 1 ? '' : 's'}`
+      : def.cat === 'comfort' ? `+${def.points} seating` : def.cat === 'hygiene' ? `+${def.points} hygiene`
+        : def.points ? `+${def.points} decoration` : '';
     return (
       <div className="sel-card">
         <button className="x" aria-label="Close" onClick={close}>✕</button>
@@ -536,11 +554,18 @@ function SelectionCard() {
           <div className="grow">
             <b>{def.name}</b>
             <div className="muted small">{def.blurb}</div>
-            <div className="small">+{def.points} room quality</div>
+            {what && <div className="small">{what}</div>}
           </div>
         </div>
+        {def.slots ? (
+          <div className="slots">
+            {held.map((hp, i) => hp
+              ? <button key={i} className="slot" onClick={() => setUi({ selected: { type: 'art', artId: hp.artId } })}><ArtThumb art={art(hp.artId)} size={44} /></button>
+              : <span key={i} className="slot empty">empty</span>)}
+          </div>
+        ) : null}
         <div className="row gap6 wrap">
-          <button className="btn primary" onClick={() => setUi({ placing: { what: 'decor-move', kind: def.kind, uid: d.uid }, panel: null })}>Move</button>
+          <button className="btn primary" onClick={() => setUi({ placing: { what: 'decor-move', kind: def.kind, uid: d.uid, rot: d.placement.rot ?? 0 }, panel: null })}>Move</button>
           {def.kind === 'floor' && <button className="btn" onClick={() => rotateDecor(d.uid)}>Turn</button>}
           <button className="btn" onClick={() => { sellDecor(d.uid); close(); }}>Sell {fmt(Math.round(def.cost / 2))}</button>
         </div>
@@ -555,7 +580,10 @@ function SelectionCard() {
   const room = p.placement ? s.rooms[p.placement.roomId] : null;
   const factor = room?.theme ? (a.style === room.theme ? THEME_MATCH : THEME_MISS) : 1;
   const value = artValue(a);
-  const startPlace = () => setUi({ placing: { what: 'art', kind: placementKind(a), artId: a.id }, panel: null });
+  const startPlace = () => setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null });
+  const cond = Math.round(p.cond ?? 100);
+  const needs = placementKind(a) === 'wall' ? (wallSpan(a) > 1 ? `${wallSpan(a)} wall spaces` : '1 wall space')
+    : floorSize(a) === 'large' ? 'needs a plinth' : 'pedestal or case';
   return (
     <div className="sel-card">
       <button className="x" aria-label="Close" onClick={close}>✕</button>
@@ -566,10 +594,11 @@ function SelectionCard() {
           <div className="muted small">{a.author === 'Unknown' ? '' : a.author + ' · '}{a.year}</div>
           <div className="row gap4 wrap"><RarityTag art={a} /><StyleTag art={a} /></div>
           <div className="small sel-nums">
-            <span>⭐ {Math.round(pieceAppeal(a) * factor)}{factor > 1 ? ' ▲' : factor < 1 ? ' ▼' : ''}</span>
+            <span>⭐ {Math.round(pieceAppeal(a) * factor * condFactor(p.cond))}{factor > 1 ? ' ▲' : factor < 1 ? ' ▼' : ''}</span>
             <span>💰 {fmt(value)}</span>
-            <span>{TYPE_ICON[a.type]} {a.type}</span>
+            <span>{TYPE_ICON[a.type]} {needs}</span>
           </div>
+          <div className={'cond' + (cond < 60 ? ' low' : '')}><span>Condition {cond}%</span><Bar value={cond / 100} color={cond < 60 ? '#d8453f' : '#2f9e63'} /></div>
         </div>
       </div>
       {mode === 'main' && (more
@@ -580,7 +609,6 @@ function SelectionCard() {
       {mode === 'main' && home && (
         <div className="row gap6 wrap">
           <button className="btn primary" onClick={startPlace}>{p.placement ? 'Move' : 'Place'}</button>
-          {p.placement?.kind === 'floor' && <button className="btn" onClick={() => rotatePiece(a.id)}>Turn</button>}
           {p.placement && <button className="btn" onClick={() => storePiece(a.id)}>Store</button>}
           {!p.returnDay && <button className="btn" onClick={() => {
             if (s.level < UNLOCK.loans) toast('info', `Renting out pieces unlocks at level ${UNLOCK.loans}.`);
@@ -688,7 +716,7 @@ function Modals() {
     return (
       <Modal onClose={close}>
         <h2>{room.name}</h2>
-        <p className="big-num">{fmt(room.rent)}<small> / week</small></p>
+        <p className="big-num">{fmt(roomRent(m.roomId))}<small> / week</small></p>
         <p className="muted">{roomGeo(m.roomId).tiles.length} floor tiles. You pay {fmt(rentNow(m.roomId))} today for the rest of this week.</p>
         {!ok && <p className="note">Rent a room next to it first.</p>}
         {ok && s.money < rentNow(m.roomId) && <p className="note">You need {fmt(rentNow(m.roomId) - s.money)} more.</p>}

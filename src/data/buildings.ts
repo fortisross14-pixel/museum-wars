@@ -14,15 +14,33 @@ const DZ: Record<Side, number> = { N: -1, S: 1, E: 0, W: 0 };
 
 type RoomSeed = Omit<RoomDef, 'doors'> & { entry?: [number, number, Side] };
 
+/** Layouts below are drawn on a coarse grid and enlarged here, so rooms have
+ *  space for furniture that covers several tiles. Shared walls stay shared. */
+const GROW = 1.5;
+const g = (v: number) => Math.round(v * GROW);
+/** the enlarged tile that sits in the middle of a coarse tile */
+const mid = (v: number) => Math.floor((v + 0.5) * GROW);
+function growDoor(x: number, z: number, side: Side): [number, number] {
+  if (side === 'N') return [mid(x), g(z)];
+  if (side === 'S') return [mid(x), g(z + 1) - 1];
+  if (side === 'W') return [g(x), mid(z)];
+  return [g(x + 1) - 1, mid(z)];
+}
+
 /** Build a section's rooms, wiring each connecting door onto both rooms. */
 function rooms(seeds: RoomSeed[], links: [string, number, number, Side, string][]): RoomDef[] {
   const out: RoomDef[] = seeds.map(s => {
     const doors: DoorDef[] = [];
-    if (s.entry) doors.push({ x: s.entry[0], z: s.entry[1], side: s.entry[2], to: 'outside' });
-    return { id: s.id, name: s.name, rects: s.rects, rent: s.rent, doors };
+    if (s.entry) {
+      const [x, z] = growDoor(s.entry[0], s.entry[1], s.entry[2]);
+      doors.push({ x, z, side: s.entry[2], to: 'outside' });
+    }
+    const rects = s.rects.map(r => ({ x: g(r.x), z: g(r.z), w: g(r.x + r.w) - g(r.x), d: g(r.z + r.d) - g(r.z) }));
+    return { id: s.id, name: s.name, rects, rent: s.rent, doors };
   });
   const byId = Object.fromEntries(out.map(r => [r.id, r]));
-  for (const [a, x, z, side, b] of links) {
+  for (const [a, x0, z0, side, b] of links) {
+    const [x, z] = growDoor(x0, z0, side);
     byId[a].doors.push({ x, z, side, to: b });
     byId[b].doors.push({ x: x + DX[side], z: z + DZ[side], side: OPP[side], to: a });
   }

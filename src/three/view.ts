@@ -5,18 +5,20 @@
    the engine; this file only draws and reports taps.
    ============================================================ */
 import * as THREE from 'three';
-import type { Side, SectionDef, Placement } from '../data/types';
-import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID } from '../data/decor';
-import { STYLES } from '../data/styles';
+import type { Side, SectionDef, Placement, DecorDef } from '../data/types';
+import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, slotOffsets } from '../data/decor';
+import { STYLES, placementKind, wallSpan } from '../data/styles';
 import { S, hasState, ui, setUi, getLayoutVersion, fx, toast } from '../engine/store';
 import type { Placing, Selection } from '../engine/store';
 import {
-  building, freeSlots, occupancy, placePiece, buyDecor, moveDecor, stats, fmt, canRent,
+  building, occupancy, placePiece, buyDecor, moveDecor, stats, fmt, canRent, spotsForArt, floorSpots, wallSpots,
+  footCenter, dims, roomRent,
 } from '../engine/game';
-import type { Slot } from '../engine/game';
+import type { Spot } from '../engine/game';
 import { art, isHome } from '../engine/econ';
 import { roomGeo, roomAt, sectionBounds, sectionEntry, tkey, DX, DZ, OPP } from '../engine/layout';
-import { buildFloorArt, buildWallArt, buildDecor, buildVisitor, buildDoor } from './models';
+import { buildWallArt, buildArtObject, buildVisitor, buildDoor } from './models';
+import { buildFurniture, buildStaff, STAND_TOP, STAND_FIT } from './furniture';
 
 const WALL_H = 2.4;
 const WALL_T = 0.14;
@@ -29,7 +31,7 @@ const SIDE_NX: Record<Side, number> = { N: 0, S: 0, W: 1, E: -1 };
 const SIDE_NZ: Record<Side, number> = { N: 1, S: -1, W: 0, E: 0 };
 
 interface WallObj {
-  root: THREE.Group; body: THREE.Group; attach: THREE.Group;
+  key: string; body: THREE.Group; attach: THREE.Group;
   roomId: string; side: Side; exterior: boolean; rented: boolean;
   cur: number; target: number;
 }
@@ -43,6 +45,7 @@ interface Agent {
   phase: number;
   arriveFace: number | null;
   arriveEmote: string | null;
+  staff?: 'guards' | 'janitors';
 }
 interface Pop { sprite: THREE.Sprite; life: number; }
 
@@ -65,6 +68,36 @@ function box(w: number, h: number, d: number): THREE.BoxGeometry {
   return g;
 }
 const TRIM = '#f3efe6';
+const _box = new THREE.Box3(), _size = new THREE.Vector3();
+const _probe = new THREE.Object3D();
+/** free slots in display stands glow gold, to tell them from bare floor */
+const SLOT_MARK = new THREE.MeshBasicMaterial({ color: 0xffc233, transparent: true, opacity: 0.75, depthWrite: false });
+/** the natural size of a built model, measured once */
+function sizeOf(obj: THREE.Object3D): THREE.Vector3 {
+  let v = obj.userData.size as THREE.Vector3 | undefined;
+  if (!v) {
+    const p = obj.parent, sc = obj.scale.clone(), pos = obj.position.clone(), rot = obj.rotation.y;
+    if (p) p.remove(obj);
+    obj.scale.setScalar(1); obj.position.set(0, 0, 0); obj.rotation.y = 0;
+    obj.updateMatrixWorld(true);
+    v = _box.setFromObject(obj).getSize(_size).clone();
+    obj.scale.copy(sc); obj.position.copy(pos); obj.rotation.y = rot;
+    if (p) p.add(obj);
+    obj.userData.size = v;
+  }
+  return v;
+}
+/** a painting fills the wall spaces it covers, without touching the ceiling */
+function paintingScale(obj: THREE.Object3D, span: number): number {
+  const v = sizeOf(obj);
+  return Math.min((span - 0.14) / Math.max(0.1, v.x), 1.8 / Math.max(0.1, v.y), [1.3, 2.5, 3.6][Math.min(2, span - 1)]);
+}
+/** a piece is sized to suit the stand it is on */
+function objectScale(obj: THREE.Object3D, standId: string): number {
+  const v = sizeOf(obj);
+  const [fw, fh] = STAND_FIT[standId] ?? [0.6, 0.8];
+  return Math.min(fw / Math.max(0.05, v.x, v.z), fh / Math.max(0.05, v.y), 2.4);
+}
 const wallCache = new Map<string, THREE.BoxGeometry>();
 /** a box whose +Z face is group 1 (paint) and every other face group 0 (trim): 2 draws, not 6 */
 function wallBox(w: number, h: number, d: number): THREE.BoxGeometry {
@@ -130,6 +163,12 @@ export class MuseumView {
   /** built meshes are kept per piece so a rebuild never regenerates them */
   private itemCache = new Map<string, THREE.Object3D>();
   private walls: WallObj[] = [];
+  /** which wall run each wall edge belongs to: roomId|x,z,side */
+  private wallOfEdge = new Map<string, WallObj>();
+  /** the object drawn for each piece ('a'+id) and each bit of furniture ('d'+uid) */
+  private selIndex = new Map<string, THREE.Object3D>();
+  private litterG = new THREE.Group();
+  private builtDirt = -1;
   private pickables: THREE.Object3D[] = [];
   private agents: Agent[] = [];
   private pops: Pop[] = [];
@@ -184,7 +223,7 @@ export class MuseumView {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.markers, this.agentsG, this.popsG);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG);
 
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
@@ -326,6 +365,7 @@ export class MuseumView {
       this.focus(ui.focusRoom, this.camRoom === '' || sectionChanged);
       this.camRoom = ui.focusRoom;
     }
+    if (this.builtDirt !== Math.round(s.dirt * 8)) this.buildLitter(section);
     if (this.markersDirty || this.builtPlacing !== ui.placing) {
       this.builtPlacing = ui.placing; this.markersDirty = false; this.refreshMarkers();
     }
@@ -418,10 +458,12 @@ export class MuseumView {
     const s = S();
     if (fresh) this.buildEnv(section);
     const prevWall = new Map<string, number>();
-    if (!fresh) for (const w of this.walls) prevWall.set(w.root.name, w.cur);
+    if (!fresh) for (const w of this.walls) prevWall.set(w.key, w.cur);
     this.disposeGroup(this.sec);
     this.walls = [];
+    this.wallOfEdge.clear();
     this.pickables = [];
+    this.selIndex.clear();
 
     // ---- floors (one instanced mesh for the section) ----
     let count = 0;
@@ -446,60 +488,10 @@ export class MuseumView {
         tileMesh.setColorAt(i, col);
         i++;
       }
-      // ---- walls ----
-      const wallColor = rs.rented ? (WALL_BY_ID[rs.wall]?.color ?? '#e9e2d3') : '#737c88';
-      for (const w of geo.walls) {
-        const root = new THREE.Group();
-        root.name = r.id + '|' + w.x + ',' + w.z + ',' + w.side;
-        root.position.set(
-          w.x + 0.5 + DX[w.side] * 0.5, 0, w.z + 0.5 + DZ[w.side] * 0.5);
-        root.rotation.y = SIDE_ROT[w.side];
-        const body = new THREE.Group();
-        const attach = new THREE.Group();
-        root.add(body, attach);
-        const inner = mat(wallColor), trim = mat(rs.rented ? TRIM : '#858e9a');
-        const mats = [trim, inner];
-        const across = roomAt(section, w.x + DX[w.side], w.z + DZ[w.side]);
-        if (!w.door) {
-          const mesh = new THREE.Mesh(wallBox(1, WALL_H, WALL_T), mats);
-          mesh.position.set(0, WALL_H / 2, WALL_T / 2);
-          mesh.castShadow = true; mesh.receiveShadow = true;
-          body.add(mesh);
-          // skirting board
-          const skirt = new THREE.Mesh(box(1, 0.12, 0.03),
-            mat(!rs.rented ? '#6a727e' : rs.theme ? STYLES[rs.theme].color : '#d9d2c2'));
-          skirt.position.set(0, 0.06, WALL_T + 0.015);
-          body.add(skirt);
-        } else {
-          for (const sx of [-0.46, 0.46]) {
-            const jamb = new THREE.Mesh(wallBox(0.08, WALL_H, WALL_T), mats);
-            jamb.position.set(sx, WALL_H / 2, WALL_T / 2); jamb.castShadow = true;
-            body.add(jamb);
-          }
-          const lintel = new THREE.Mesh(wallBox(1, 0.36, WALL_T), mats);
-          lintel.position.set(0, WALL_H - 0.18, WALL_T / 2); lintel.castShadow = true;
-          body.add(lintel);
-          const open = w.door.to === 'outside' ? rs.rented : (rs.rented && s.rooms[w.door.to]?.rented);
-          if (!open) {
-            const door = buildDoor();
-            door.position.set(0, 0, WALL_T / 2);
-            body.add(door);
-          }
-          if (w.door.to === 'outside' && rs.rented) {
-            const matG = new THREE.Mesh(box(0.8, 0.03, 0.5), mat('#9c3d36'));
-            matG.position.set(0, 0.015, 0.4);
-            root.add(matG);
-          }
-        }
-        this.sec.add(root);
-        this.walls.push({
-          root, body, attach, roomId: r.id, side: w.side, exterior: across === null, rented: rs.rented,
-          cur: prevWall.get(root.name) ?? 0, target: 0,
-        });
-      }
+      this.buildWalls(section, r.id, prevWall);
       // ---- "to let" sign ----
       if (!rs.rented) {
-        const sign = textSprite(['TO LET', fmt(r.rent) + '/wk'], { bg: canRent(r.id) ? '#2f7d5b' : '#6b7480', scale: 1.7 });
+        const sign = textSprite(['TO LET', fmt(roomRent(r.id)) + '/wk'], { bg: canRent(r.id) ? '#2f7d5b' : '#6b7480', scale: 1.9 });
         sign.position.set(geo.cx, 1.1, geo.cz);
         sign.userData.rentRoom = r.id;
         this.sec.add(sign);
@@ -509,23 +501,7 @@ export class MuseumView {
     if (tileMesh.instanceColor) tileMesh.instanceColor.needsUpdate = true;
     this.sec.add(tileMesh);
 
-    // ---- items ----
-    const wallByName = new Map(this.walls.map(w => [w.root.name, w]));
-    const putItem = (obj: THREE.Object3D, pl: Placement, sel: Selection, wallY: number) => {
-      obj.userData.sel = sel;
-      if (pl.kind === 'floor') {
-        obj.position.set(pl.x + 0.5, 0, pl.z + 0.5);
-        obj.rotation.y = (pl.rot ?? 0) * Math.PI / 2;
-        this.sec.add(obj);
-      } else {
-        const w = wallByName.get(pl.roomId + '|' + pl.x + ',' + pl.z + ',' + pl.side);
-        if (!w) return;
-        obj.position.set(0, wallY, WALL_T + 0.004);
-        if (sel?.type === 'art') obj.scale.setScalar(1.15);
-        w.attach.add(obj);
-      }
-      this.pickables.push(obj);
-    };
+    // ---- furniture, and the pieces standing in it ----
     const inSection = new Set(section.rooms.map(r => r.id));
     const used = new Set<string>();
     const cached = (key: string, make: () => THREE.Object3D) => {
@@ -534,31 +510,193 @@ export class MuseumView {
       if (!o) { o = make(); this.itemCache.set(key, o); }
       return o;
     };
-    for (const p of s.pieces) {
-      if (!p.placement || !inSection.has(p.placement.roomId) || !isHome(p, s.day)) continue;
-      const a = art(p.artId);
-      const wall = p.placement.kind === 'wall';
-      const obj = cached('a' + p.artId, () => wall ? buildWallArt(a) : buildFloorArt(a));
-      putItem(obj, p.placement, { type: 'art', artId: p.artId }, 1.4);
-    }
+    const stands = new Map<number, { group: THREE.Group; def: DecorDef }>();
     for (const d of s.decor) {
       if (!inSection.has(d.placement.roomId)) continue;
       const def = DECOR_BY_ID[d.decorId];
       if (!def) continue;
-      putItem(cached('d' + d.uid, () => buildDecor(def)), d.placement, { type: 'decor', uid: d.uid }, 1.35);
+      const base = cached('d' + d.uid + d.decorId, () => buildFurniture(def));
+      const sel: Selection = { type: 'decor', uid: d.uid };
+      if (def.kind === 'wall') {
+        base.userData.sel = sel;
+        this.hang(base, d.placement, 1, 1.35, 1);
+        this.selIndex.set('d' + d.uid, base);
+        continue;
+      }
+      // a fresh wrapper each build: the stand is reused, what stands in it may have changed
+      const g = new THREE.Group();
+      g.add(base);
+      const c = footCenter(def, d.placement);
+      g.position.set(c.x, 0, c.z);
+      g.rotation.y = (d.placement.rot ?? 0) * Math.PI / 2;
+      g.userData.sel = sel;
+      this.sec.add(g);
+      this.pickables.push(g);
+      this.selIndex.set('d' + d.uid, g);
+      if (def.slots) stands.set(d.uid, { group: g, def });
+    }
+    // ---- art ----
+    for (const p of s.pieces) {
+      const pl = p.placement;
+      if (!pl || !inSection.has(pl.roomId) || !isHome(p, s.day)) continue;
+      const a = art(p.artId);
+      const sel: Selection = { type: 'art', artId: p.artId };
+      if (pl.kind === 'wall') {
+        const obj = cached('w' + p.artId, () => buildWallArt(a));
+        obj.userData.sel = sel;
+        this.hang(obj, pl, pl.span ?? 1, 1.4, paintingScale(obj, pl.span ?? 1));
+        this.selIndex.set('a' + p.artId, obj);
+      } else if (pl.kind === 'slot') {
+        const st = stands.get(pl.uid!);
+        if (!st) continue;
+        const obj = cached('o' + p.artId, () => buildArtObject(a));
+        const off = slotOffsets(st.def)[pl.slot ?? 0] ?? [0, 0];
+        obj.position.set(off[0], STAND_TOP[st.def.id] ?? 0.8, off[1]);
+        obj.rotation.y = 0;
+        obj.scale.setScalar(objectScale(obj, st.def.id));
+        obj.userData.sel = sel;
+        st.group.add(obj);
+        this.selIndex.set('a' + p.artId, obj);
+      }
     }
     for (const key of this.itemCache.keys()) if (!used.has(key)) this.itemCache.delete(key);
+    this.buildLitter(section);
     this.updateWallTargets();
     for (const w of this.walls) this.applyWall(w);
     this.fitShadow(section);
     this.shadowDirty = true;
   }
 
+  /** one room's walls, merged into straight runs so a long wall is a single mesh */
+  private buildWalls(section: SectionDef, roomId: string, prevWall: Map<string, number>) {
+    const s = S();
+    const rs = s.rooms[roomId];
+    const geo = roomGeo(roomId);
+    const wallColor = rs.rented ? (WALL_BY_ID[rs.wall]?.color ?? '#e9e2d3') : '#737c88';
+    const inner = mat(wallColor), trim = mat(rs.rented ? TRIM : '#858e9a');
+    const mats = [trim, inner];
+    const skirtMat = mat(!rs.rented ? '#6a727e' : rs.theme ? STYLES[rs.theme].color : '#d9d2c2');
+    for (const side of ['N', 'E', 'S', 'W'] as Side[]) {
+      const along = side === 'N' || side === 'S';
+      // sort edges along the wall, then cut into runs
+      const edges = geo.walls.filter(w => w.side === side)
+        .map(w => ({ w, line: along ? w.z : w.x, pos: along ? w.x : w.z, ext: roomAt(section, w.x + DX[side], w.z + DZ[side]) === null }))
+        .sort((a, b) => a.line - b.line || a.pos - b.pos);
+      let k = 0;
+      while (k < edges.length) {
+        const first = edges[k];
+        let n = 1;
+        if (!first.w.door) {
+          while (k + n < edges.length) {
+            const e = edges[k + n];
+            if (e.line !== first.line || e.pos !== first.pos + n || e.w.door || e.ext !== first.ext) break;
+            n++;
+          }
+        }
+        // the middle of the run, on the wall line
+        const mid = first.pos + n / 2;
+        const root = new THREE.Group();
+        root.position.set(
+          along ? mid : first.w.x + (side === 'E' ? 1 : 0), 0,
+          along ? first.w.z + (side === 'S' ? 1 : 0) : mid);
+        root.rotation.y = SIDE_ROT[side];
+        const body = new THREE.Group();
+        root.add(body);
+        if (!first.w.door) {
+          const mesh = new THREE.Mesh(wallBox(n, WALL_H, WALL_T), mats);
+          mesh.position.set(0, WALL_H / 2, WALL_T / 2);
+          mesh.castShadow = true; mesh.receiveShadow = true;
+          body.add(mesh);
+          const skirt = new THREE.Mesh(box(n, 0.12, 0.03), skirtMat);
+          skirt.position.set(0, 0.06, WALL_T + 0.015);
+          body.add(skirt);
+        } else {
+          const door = first.w.door;
+          for (const sx of [-0.46, 0.46]) {
+            const jamb = new THREE.Mesh(wallBox(0.08, WALL_H, WALL_T), mats);
+            jamb.position.set(sx, WALL_H / 2, WALL_T / 2); jamb.castShadow = true;
+            body.add(jamb);
+          }
+          const lintel = new THREE.Mesh(wallBox(1, 0.36, WALL_T), mats);
+          lintel.position.set(0, WALL_H - 0.18, WALL_T / 2); lintel.castShadow = true;
+          body.add(lintel);
+          const open = door.to === 'outside' ? rs.rented : (rs.rented && s.rooms[door.to]?.rented);
+          if (!open) {
+            const leaf = buildDoor();
+            leaf.position.set(0, 0, WALL_T / 2);
+            body.add(leaf);
+          }
+          if (door.to === 'outside' && rs.rented) {
+            const matG = new THREE.Mesh(box(0.8, 0.03, 0.5), mat('#9c3d36'));
+            matG.position.set(0, 0.015, 0.4);
+            root.add(matG);
+          }
+        }
+        const attach = new THREE.Group();           // world-space: paintings are positioned absolutely
+        this.sec.add(root, attach);
+        const key = roomId + '|' + side + '|' + first.line + ',' + first.pos;
+        const wall: WallObj = {
+          key, body, attach, roomId, side, exterior: first.ext, rented: rs.rented, cur: prevWall.get(key) ?? 0, target: 0,
+        };
+        this.walls.push(wall);
+        for (let j = 0; j < n; j++) this.wallOfEdge.set(roomId + '|' + edges[k + j].w.x + ',' + edges[k + j].w.z + ',' + side, wall);
+        k += n;
+      }
+    }
+  }
+
+  /** where the middle of a wall span is, just proud of the wall face */
+  private wallPoint(x: number, z: number, side: Side, span: number, y: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const along = side === 'N' || side === 'S';
+    const inset = WALL_T + 0.006;
+    return out.set(
+      along ? x + span / 2 : x + (side === 'E' ? 1 - inset : inset), y,
+      along ? z + (side === 'S' ? 1 - inset : inset) : z + span / 2);
+  }
+  /** hang something on the wall run that owns its first edge */
+  private hang(obj: THREE.Object3D, pl: Placement, span: number, y: number, scale: number) {
+    const wall = this.wallOfEdge.get(pl.roomId + '|' + pl.x + ',' + pl.z + ',' + pl.side);
+    if (!wall || !pl.side) return;
+    this.wallPoint(pl.x, pl.z, pl.side, span, y, obj.position);
+    obj.rotation.y = SIDE_ROT[pl.side];
+    obj.scale.setScalar(scale);
+    wall.attach.add(obj);
+    this.pickables.push(obj);
+  }
+
+  /** scraps on the floor when the museum is dirty */
+  private buildLitter(section: SectionDef) {
+    const s = S();
+    this.disposeGroup(this.litterG);
+    this.builtDirt = Math.round(s.dirt * 8);
+    if (s.dirt < 0.08) return;
+    const tiles: { x: number; z: number }[] = [];
+    for (const r of section.rooms) if (s.rooms[r.id]?.rented) tiles.push(...roomGeo(r.id).tiles);
+    const n = Math.min(400, Math.floor(tiles.length * s.dirt * 0.45));
+    if (!n) return;
+    const mesh = new THREE.InstancedMesh(box(0.13, 0.012, 0.09), new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const col = new THREE.Color();
+    let seed = 99;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const colours = ['#e8e2d0', '#cfc7b0', '#b9a98a', '#d9b98a', '#9aa7b0'];
+    for (let i = 0; i < n; i++) {
+      const t = tiles[Math.floor(rand() * tiles.length)];
+      q.setFromAxisAngle(up, rand() * Math.PI);
+      m4.compose(new THREE.Vector3(t.x + 0.12 + rand() * 0.76, 0.008, t.z + 0.12 + rand() * 0.76), q, one);
+      mesh.setMatrixAt(i, m4);
+      mesh.setColorAt(i, col.set(colours[Math.floor(rand() * colours.length)]));
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this.litterG.add(mesh);
+  }
+
   private fitShadow(section: SectionDef) {
     const bd = sectionBounds(section);
     const r = Math.max(bd.maxX - bd.minX, bd.maxZ - bd.minZ) * 0.75 + 5;
     const c = this.sun.shadow.camera;
-    c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 120;
+    c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = 1; c.far = 160;
     c.updateProjectionMatrix();
     this.sun.target.position.set((bd.minX + bd.maxX) / 2, 0, (bd.minZ + bd.maxZ) / 2);
   }
@@ -586,46 +724,73 @@ export class MuseumView {
   }
 
   /* ---------------- placement markers ---------------- */
+  /** where a spot's marker (and the ghost) goes */
+  private spotPose(sp: Spot, out: THREE.Object3D, y = 0) {
+    if (sp.type === 'floor') {
+      out.position.set(sp.x + sp.w / 2, y, sp.z + sp.d / 2);
+      out.rotation.y = sp.rot * Math.PI / 2;
+    } else if (sp.type === 'wall') {
+      this.wallPoint(sp.x, sp.z, sp.side, sp.span, 1.4, out.position);
+      out.rotation.y = SIDE_ROT[sp.side];
+    } else {
+      const d = S().decor.find(x => x.uid === sp.uid);
+      const def = d && DECOR_BY_ID[d.decorId];
+      if (!d || !def) return;
+      const c = footCenter(def, d.placement);
+      const off = slotOffsets(def)[sp.slot] ?? [0, 0];
+      const a = (d.placement.rot ?? 0) * Math.PI / 2, cs = Math.cos(a), sn = Math.sin(a);
+      out.position.set(c.x + off[0] * cs + off[1] * sn, STAND_TOP[def.id] ?? 0.8, c.z - off[0] * sn + off[1] * cs);
+      out.rotation.y = a;
+    }
+  }
+
   private refreshMarkers() {
     this.disposeGroup(this.markers);
     if (this.ghost) { this.scene.remove(this.ghost); this.ghost = null; }
     const pl = ui.placing;
     if (!pl || !hasState()) return;
-    const slots = freeSlots(ui.sectionId, pl.kind);
-    const up = new Set(this.walls.filter(w => w.target === 1).map(w => w.root.name));
+    const s = S();
+    const rot = pl.rot ?? 0;
+    const moving = pl.what === 'decor-move' ? s.decor.find(d => d.uid === pl.uid) : undefined;
+    const def = pl.what === 'art' ? null : DECOR_BY_ID[pl.decorId ?? moving?.decorId ?? ''] ?? null;
+    let spots: Spot[] = [];
+    if (pl.what === 'art' && pl.artId) spots = spotsForArt(ui.sectionId, pl.artId, rot);
+    else if (def) spots = def.kind === 'wall' ? wallSpots(ui.sectionId, 1) : floorSpots(ui.sectionId, def, rot, pl.uid);
     this.markerMat?.dispose();
     const m = new THREE.MeshBasicMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.5, depthWrite: false });
     this.markerMat = m;
-    for (const sl of slots) {
+    let hiddenWalls = 0;
+    for (const sp of spots) {
       let mesh: THREE.Mesh;
-      if (sl.kind === 'floor') {
-        mesh = new THREE.Mesh(box(0.78, 0.03, 0.78), m);
-        mesh.position.set(sl.x + 0.5, 0.03, sl.z + 0.5);
+      if (sp.type === 'floor') {
+        const one = sp.w === 1 && sp.d === 1;
+        mesh = new THREE.Mesh(one ? box(0.78, 0.03, 0.78) : box(0.46, 0.03, 0.46), m);
+        this.spotPose(sp, mesh, 0.03);
+        mesh.rotation.y = 0;
+      } else if (sp.type === 'wall') {
+        const wall = this.wallOfEdge.get(sp.roomId + '|' + sp.x + ',' + sp.z + ',' + sp.side);
+        if (!wall || wall.target !== 1) { hiddenWalls++; continue; }
+        mesh = new THREE.Mesh(sp.span === 1 ? box(0.7, 0.9, 0.03) : box(0.46, 0.9, 0.03), m);
+        this.spotPose(sp, mesh);
       } else {
-        if (!up.has(sl.roomId + '|' + sl.x + ',' + sl.z + ',' + sl.side)) continue;
-        mesh = new THREE.Mesh(box(0.7, 0.9, 0.03), m);
-        const side = sl.side!;
-        mesh.position.set(
-          sl.x + 0.5 + DX[side] * (0.5 - WALL_T - 0.03), 1.4, sl.z + 0.5 + DZ[side] * (0.5 - WALL_T - 0.03));
-        mesh.rotation.y = SIDE_ROT[side];
+        mesh = new THREE.Mesh(box(0.5, 0.05, 0.5), SLOT_MARK);
+        this.spotPose(sp, mesh);
+        mesh.position.y += 0.03;
       }
-      mesh.userData.slot = sl;
+      mesh.userData.spot = sp;
       this.markers.add(mesh);
     }
     if (!this.markers.children.length && this.warnedFor !== pl) {
       this.warnedFor = pl;
-      toast('info', pl.kind === 'wall' ? 'No free wall in view. Rotate, or try another room.' : 'No free floor here. Try another room.');
+      toast('info', hiddenWalls ? 'No free wall in view. Rotate the view, or try another room.'
+        : pl.kind === 'wall' ? 'No wall space big enough. Try another room.' : 'No room for it here. Try turning it, or another room.');
     }
     // the thing being placed follows the pointer as a ghost
     if (pl.what === 'art' && pl.artId) {
       const a = art(pl.artId);
-      this.ghost = pl.kind === 'wall' ? buildWallArt(a) : buildFloorArt(a);
-    } else {
-      const s = S();
-      const id = pl.decorId ?? s.decor.find(d => d.uid === pl.uid)?.decorId;
-      const def = id ? DECOR_BY_ID[id] : null;
-      if (def) this.ghost = buildDecor(def);
-    }
+      this.ghost = placementKind(a) === 'wall' ? buildWallArt(a) : buildArtObject(a);
+      if (placementKind(a) === 'wall') this.ghost.scale.setScalar(paintingScale(this.ghost, wallSpan(a)));
+    } else if (def) this.ghost = buildFurniture(def);
     if (this.ghost) {
       this.ghost.visible = false;
       this.ghost.traverse((o: THREE.Object3D) => { o.castShadow = false; });
@@ -637,11 +802,7 @@ export class MuseumView {
     if (this.selBox) { this.scene.remove(this.selBox); this.selBox.dispose(); this.selBox = null; }
     const sel = ui.selected;
     if (!sel) return;
-    const obj = this.pickables.find(o => {
-      const u = o.userData.sel as Selection;
-      return u && u.type === sel.type && (u.type === 'art' ? u.artId === (sel as { artId: string }).artId
-        : u.uid === (sel as { uid: number }).uid);
-    });
+    const obj = this.selIndex.get(sel.type === 'art' ? 'a' + sel.artId : 'd' + sel.uid);
     if (!obj) return;
     this.scene.updateMatrixWorld(true);
     const b3 = new THREE.Box3().setFromObject(obj).expandByScalar(0.04);
@@ -766,17 +927,29 @@ export class MuseumView {
     // things worth looking at in this section
     const inSection = new Set(g.section.rooms.map(r => r.id));
     const spots: { tile: string; face: number }[] = [];
+    const standsSeen = new Set<number>();
     for (const p of s.pieces) {
       const pl = p.placement;
       if (!pl || !inSection.has(pl.roomId) || !isHome(p, s.day)) continue;
       if (pl.kind === 'wall') {
-        const k = tkey(pl.x, pl.z);
+        // stand in front of the middle of the picture
+        const along = pl.side === 'N' || pl.side === 'S', half = Math.floor(((pl.span ?? 1) - 1) / 2);
+        const k = tkey(pl.x + (along ? half : 0), pl.z + (along ? 0 : half));
         if (g.tiles.has(k)) spots.push({ tile: k, face: Math.atan2(DX[pl.side!], DZ[pl.side!]) });
-      } else {
-        for (const side of ['N', 'E', 'S', 'W'] as Side[]) {
-          const k = tkey(pl.x + DX[side], pl.z + DZ[side]);
+      } else if (pl.kind === 'slot' && !standsSeen.has(pl.uid!)) {
+        standsSeen.add(pl.uid!);
+        const d = s.decor.find(x => x.uid === pl.uid);
+        const def = d && DECOR_BY_ID[d.decorId];
+        if (!d || !def) continue;
+        // any free tile touching the stand, looking at its middle
+        const [w, dd] = dims(def, d.placement.rot);
+        const c = footCenter(def, d.placement);
+        const ring: string[] = [];
+        for (let i = 0; i < w; i++) { ring.push(tkey(d.placement.x + i, d.placement.z - 1), tkey(d.placement.x + i, d.placement.z + dd)); }
+        for (let j = 0; j < dd; j++) { ring.push(tkey(d.placement.x - 1, d.placement.z + j), tkey(d.placement.x + w, d.placement.z + j)); }
+        for (const k of ring) {
           const t = g.tiles.get(k);
-          if (t && t.room === pl.roomId) { spots.push({ tile: k, face: Math.atan2(DX[OPP[side]], DZ[OPP[side]]) }); break; }
+          if (t && t.room === pl.roomId) spots.push({ tile: k, face: Math.atan2(c.x - (t.x + 0.5), c.z - (t.z + 0.5)) });
         }
       }
     }
@@ -818,12 +991,41 @@ export class MuseumView {
     if (s.ticket > 0) this.pop('+' + fmt(s.ticket), door.x + 0.5, door.z + 0.5);
   }
 
+  /** guards and janitors on their rounds: keep as many on the floor as are employed (a few at most) */
+  private syncStaff() {
+    const s = S();
+    for (const role of ['guards', 'janitors'] as const) {
+      const want = Math.min(s.staff[role], 4);
+      const have = this.agents.filter(a => a.staff === role);
+      for (let i = want; i < have.length; i++) {
+        this.agentsG.remove(have[i].group);
+        this.agents.splice(this.agents.indexOf(have[i]), 1);
+      }
+      if (have.length >= want) continue;
+      const g = this.walkGraph();
+      const keys = [...g.tiles.keys()];
+      if (!keys.length) return;
+      for (let i = have.length; i < want; i++) {
+        const t = g.tiles.get(keys[Math.floor(Math.random() * keys.length)])!;
+        const v = buildStaff(role);
+        v.group.position.set(t.x + 0.5, 0, t.z + 0.5);
+        v.group.traverse((o: THREE.Object3D) => { o.castShadow = false; });
+        const blob = new THREE.Mesh(BLOB_GEO, BLOB_MAT);
+        blob.rotation.x = -Math.PI / 2; blob.position.y = 0.012;
+        v.group.add(blob);
+        this.agentsG.add(v.group);
+        this.agents.push({ ...v, path: [], plan: [], wait: Math.random() * 2, face: 0, leaving: false, phase: 0, arriveFace: null, arriveEmote: null, staff: role });
+      }
+    }
+  }
+
   private stepAgents(dt: number) {
     if (dt <= 0) return;
     const st = stats();
+    this.syncStaff();
     const want = st.visitors <= 0 ? 0 : Math.min(26, Math.round(0.6 + Math.sqrt(st.visitors) * 0.5));
     this.spawnIn -= dt;
-    if (this.spawnIn <= 0 && this.agents.length < want) {
+    if (this.spawnIn <= 0 && this.agents.filter(a => !a.staff).length < want) {
       this.spawnAgent();
       this.spawnIn = 13 / Math.max(1, want) * (0.6 + Math.random() * 0.8);
     }
@@ -852,6 +1054,12 @@ export class MuseumView {
       } else {
         graph ??= this.walkGraph();
         const here = tkey(Math.floor(pos.x), Math.floor(pos.z));
+        if (a.staff && !a.plan.length) {
+          // staff never leave: pick somewhere else to walk to
+          const keys = [...graph.tiles.keys()];
+          if (keys.length) a.plan.push({ tile: keys[Math.floor(Math.random() * keys.length)], face: Math.random() * 6, wait: 1 + Math.random() * 3 });
+          else { a.wait = 2; continue; }
+        }
         const step = a.plan.shift();
         const entry = sectionEntry(graph.section);
         const goal = step ? step.tile : entry ? tkey(entry.door.x, entry.door.z) : here;
@@ -1005,17 +1213,11 @@ export class MuseumView {
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
     const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
     if (!hit) { this.ghost.visible = false; return; }
-    const sl = hit.object.userData.slot as Slot;
+    const sp = hit.object.userData.spot as Spot;
     this.ghost.visible = true;
-    if (sl.kind === 'floor') {
-      this.ghost.position.set(sl.x + 0.5, 0, sl.z + 0.5);
-      this.ghost.rotation.y = 0;
-    } else {
-      const side = sl.side!;
-      this.ghost.position.set(
-        sl.x + 0.5 + DX[side] * (0.5 - WALL_T - 0.01), 1.4, sl.z + 0.5 + DZ[side] * (0.5 - WALL_T - 0.01));
-      this.ghost.rotation.y = SIDE_ROT[side];
-    }
+    // a piece bound for a new stand is shown at stand height
+    const lift = sp.type === 'floor' && ui.placing.what === 'art' ? 0.9 : 0;
+    this.spotPose(sp, this.ghost, lift);
   }
 
   private tap(e: PointerEvent) {
@@ -1025,7 +1227,7 @@ export class MuseumView {
     // 1. placing something: a glowing marker places it; a tap on another room looks there instead
     if (ui.placing) {
       const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
-      if (hit) { this.placeAt(hit.object.userData.slot as Slot); return; }
+      if (hit) { this.placeAt(hit.object.userData.spot as Spot); return; }
       // fingers are blunt: accept the nearest marker within a small radius
       const r = this.canvas.getBoundingClientRect();
       let best: THREE.Object3D | null = null, bestD = e.pointerType === 'mouse' ? 10 : 26;
@@ -1035,7 +1237,7 @@ export class MuseumView {
         const d = Math.hypot(r.left + (v.x + 1) / 2 * r.width - e.clientX, r.top + (1 - v.y) / 2 * r.height - e.clientY);
         if (d < bestD) { bestD = d; best = m; }
       }
-      if (best) { this.placeAt(best.userData.slot as Slot); return; }
+      if (best) { this.placeAt(best.userData.spot as Spot); return; }
       const room = this.roomUnder();
       if (room && s.rooms[room]?.rented && room !== ui.focusRoom) setUi({ focusRoom: room });
       return;
@@ -1075,27 +1277,28 @@ export class MuseumView {
     return section ? roomAt(section, x, z) : null;
   }
 
-  private placeAt(sl: Slot) {
+  private placeAt(sp: Spot) {
     const pl = ui.placing;
     if (!pl) return;
-    const placement: Placement = { roomId: sl.roomId, kind: sl.kind, x: sl.x, z: sl.z, side: sl.side };
-    if (sl.kind === 'floor') placement.rot = this.rotIndex & 3;      // face the camera
     if (pl.what === 'art' && pl.artId) {
-      if (placePiece(pl.artId, placement)) {
+      const before = S().money;
+      if (placePiece(pl.artId, sp)) {
         fx.sound?.('place');
+        if (S().money < before) { this.spotPose(sp, _probe); this.pop('-' + fmt(before - S().money), _probe.position.x, _probe.position.z, '#ff9a8a'); }
         setUi({ placing: null, selected: { type: 'art', artId: pl.artId } });
       }
     } else if (pl.what === 'decor-move' && pl.uid != null) {
-      if (moveDecor(pl.uid, placement)) {
+      if (moveDecor(pl.uid, sp)) {
         fx.sound?.('place');
         setUi({ placing: null, selected: { type: 'decor', uid: pl.uid } });
       }
     } else if (pl.what === 'decor-new' && pl.decorId) {
       // stay in placing mode so several can be bought in a row
-      if (buyDecor(pl.decorId, placement)) {
+      if (buyDecor(pl.decorId, sp)) {
         const def = DECOR_BY_ID[pl.decorId];
         fx.sound?.('place');
-        this.pop('-' + fmt(def.cost), sl.x + 0.5, sl.z + 0.5, '#ff9a8a');
+        this.spotPose(sp, _probe);
+        this.pop('-' + fmt(def.cost), _probe.position.x, _probe.position.z, '#ff9a8a');
         if (S().money < def.cost) { setUi({ placing: null }); toast('info', 'That was the last one you can afford.'); }
         else this.markersDirty = true;
       }

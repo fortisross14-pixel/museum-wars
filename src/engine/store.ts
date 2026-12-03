@@ -113,6 +113,7 @@ export interface Placing {
   artId?: string;
   decorId?: string;
   uid?: number;
+  rot?: number;           // quarter turns, for floor furniture
 }
 export type Modal =
   | null

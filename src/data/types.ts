@@ -77,15 +77,22 @@ export interface BuildingDef {
   sections: SectionDef[];
 }
 
-/* --- decoration ----------------------------------------------- */
+/* --- furniture: display stands, amenities, decoration ------------ */
 export type DecorKind = 'floor' | 'wall';
+/** display = holds pieces; comfort & hygiene = amenities; decor = looks; service = earns; staff = workplace */
+export type DecorCat = 'display' | 'decor' | 'comfort' | 'hygiene' | 'service' | 'staff';
 export interface DecorDef {
   id: string;
   name: string;
   kind: DecorKind;
+  cat: DecorCat;
   cost: number;
-  points: number;         // room-quality points
+  points: number;         // decoration / comfort / hygiene points, by category
   levelReq: number;
+  size?: [number, number];        // floor footprint in tiles (width, depth) before turning; default 1x1
+  scale?: [number, number, number];
+  slots?: number;                 // display stands: how many pieces it holds
+  holds?: 'small' | 'large';
   perk?: 'donations' | 'gifts' | 'cafe';
   blurb: string;
 }
@@ -100,12 +107,19 @@ export interface FinishDef {
 }
 
 /* --- live state ------------------------------------------------ */
+/** Where something is.
+ *  - floor: furniture, anchored at the lowest-x, lowest-z tile of its footprint, turned `rot` quarter turns
+ *  - wall:  a painting or wall piece on the `side` edge of tile (x,z), covering `span` edges along the wall
+ *  - slot:  a piece standing in slot `slot` of display stand `uid` */
 export interface Placement {
   roomId: string;
-  kind: 'floor' | 'wall';
+  kind: 'floor' | 'wall' | 'slot';
   x: number; z: number;
-  side?: Side;            // wall placements: which edge of the tile
-  rot?: number;           // floor placements: 0..3 quarter turns
+  side?: Side;
+  rot?: number;
+  span?: number;
+  uid?: number;
+  slot?: number;
 }
 
 export type PieceSource = 'starter' | 'auction' | 'donation' | 'loan' | 'dig' | 'event';
@@ -115,6 +129,8 @@ export interface OwnedPiece {
   source: PieceSource;
   acquiredDay: number;
   placement: Placement | null;      // null = in storage
+  /** condition 0..100; it wears while on show and restorers bring it back */
+  cond?: number;
   /** on loan TO us: the day it must go back to its lender */
   returnDay?: number;
   lender?: string;
@@ -179,6 +195,7 @@ export interface LedgerDay {
   shop: number;
   loans: number;
   rent: number;
+  wages: number;
   other: number;          // net of one-off income and spending
 }
 
@@ -236,6 +253,12 @@ export interface GameState {
   lifetimeVisitors: number;
   bestRank: number;
   news: NewsItem[];
+  /** people on the payroll */
+  staff: { janitors: number; guards: number; restorers: number };
+  /** how dirty the museum is, 0 (spotless) to 1 */
+  dirt: number;
+  /** which generation of building layouts this save was made with */
+  layoutRev: number;
   /** sandbox (free play) or a campaign scenario */
   mode: 'sandbox' | 'scenario';
   scenarioId: string | null;
