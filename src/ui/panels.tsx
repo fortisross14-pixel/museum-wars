@@ -7,20 +7,22 @@ import type { ReactNode } from 'react';
 import { S, ui, setUi, toast } from '../engine/store';
 import {
   stats, fmt, building, setTicket, startMarketing, setTheme, setFinish, setLighting, canClose, closeRoom,
-  canRent, moveCost, startExpedition, acceptLoanRequest, declineLoanRequest, autoPlace, checkProgress, setAutoTicket, hire, fire, roomRent,
+  canRent, moveCost, startExpedition, acceptLoanRequest, declineLoanRequest, autoPlace, checkProgress, setAutoTicket, roomRent,
+  needsStand, hireStaff, staffTrouble, staffPlace, RESEARCH_ALL, startResearch, fairTicket, ROLE_IDS,
 } from '../engine/game';
 import {
   art, artValue, pieceAppeal, isHome, rankings, themeCost, marketingCost, THEME_MATCH, WING_BONUS, DECOR_BONUS, AMENITY_BONUS,
-  WAGES, STAFF_LEVEL, TILES_PER_GUARD,
+  STAR_CAP, CURATOR_BONUS, working, beat, rentedIds, SMALL_TEAM,
 } from '../engine/econ';
+import { getView } from '../three/view';
 import { roomGeo, roomInfo, allRooms } from '../engine/layout';
 import { rulesOf } from '../engine/scenario';
 import { BUILDINGS } from '../data/buildings';
-import { DECOR, FLOORS, WALLS, LIGHTING } from '../data/decor';
+import { DECOR, FLOORS, WALLS, LIGHTING, PERIOD_POINTS } from '../data/decor';
 import { STYLES, STYLE_IDS, placementKind, RARITY_BANDS } from '../data/styles';
-import { HOUSES, HOUSE_BY_ID, SITES, SITE_BY_ID, DIG_TIERS, UNLOCK, LEAGUE_NAME, DONOR_MOODS } from '../data/world';
+import { HOUSES, HOUSE_BY_ID, SITES, SITE_BY_ID, DIG_TIERS, UNLOCK, LEAGUE_NAME, DONOR_MOODS, ROLES } from '../data/world';
 import type { League } from '../data/world';
-import type { Artifact, OwnedPiece, StyleId } from '../data/types';
+import type { Artifact, OwnedPiece, StyleId, Staffer } from '../data/types';
 import { ArtThumb, DecorThumb, RarityTag, StyleTag, Stars, Bar } from './common';
 
 const TITLES: Record<string, string> = {
@@ -71,7 +73,11 @@ function Collection() {
   const [tab, setTab] = useState<'stored' | 'shown' | 'away'>(stored.length ? 'stored' : 'shown');
   const list = (tab === 'stored' ? stored : tab === 'shown' ? shown : away)
     .slice().sort((a, b) => art(b.artId).score - art(a.artId).score);
-  const place = (a: Artifact) => setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null, selected: null });
+  const place = (a: Artifact) => {
+    // anything that is not a painting needs a display stand bought and put down first
+    if (needsStand(a.id)) setUi({ modal: { type: 'needStand', artId: a.id } });
+    else setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null, selected: null });
+  };
   return (
     <>
       <Tabs tabs={[['stored', 'In storage', stored.length], ['shown', 'On display', shown.length], ['away', 'Away', away.length]]}
@@ -79,8 +85,8 @@ function Collection() {
       {tab === 'stored' && stored.length > 1 && (
         <button className="btn wide" onClick={() => {
           const n = autoPlace(ui.sectionId); checkProgress();
-          toast('info', n ? `Placed ${n} pieces.` : 'No free spots on this floor.');
-        }}>Auto-place everything</button>
+          toast('info', n ? `Placed ${n} piece${n === 1 ? '' : 's'}.` : 'No free wall or empty stand on this floor.');
+        }}>Fill free walls and stands</button>
       )}
       {!list.length && <Empty>{tab === 'stored' ? 'Nothing in storage. Everything is on show.'
         : tab === 'shown' ? 'Nothing on display yet.' : 'No pieces are away.'}</Empty>}
@@ -124,19 +130,28 @@ function PieceRow({ p, onPlace }: { p: OwnedPiece; onPlace?: (a: Artifact) => vo
    DECORATE
    ------------------------------------------------------------ */
 const CAT_NOTE: Record<string, string> = {
-  display: 'holds', comfort: 'seating', hygiene: 'hygiene', decor: 'decoration', service: '', staff: '',
+  display: 'holds', comfort: 'seating', hygiene: 'hygiene', decor: 'decoration', service: '', staff: '', facility: '',
 };
+type DecorTab = 'display' | 'floor' | 'facility' | 'wall' | 'room';
 function Decorate() {
   const s = S();
-  const [tab, setTab] = useState<'display' | 'floor' | 'wall' | 'room'>('display');
-  const rs = stats().rooms[ui.focusRoom];
-  const list = DECOR.filter(d => tab === 'display' ? d.cat === 'display' : tab === 'wall' ? d.kind === 'wall' : d.kind === 'floor' && d.cat !== 'display');
+  const [tab, setTab] = useState<DecorTab>(() => (['display', 'floor', 'facility', 'wall', 'room'] as string[]).includes(ui.tab ?? '') ? ui.tab as DecorTab : 'display');
+  const st = stats();
+  const rs = st.rooms[ui.focusRoom];
+  const theme = s.rooms[ui.focusRoom]?.theme;
+  const big = (d: typeof DECOR[number]) => d.cat === 'facility' || d.cat === 'service' || d.cat === 'staff';
+  const list = DECOR.filter(d => tab === 'display' ? d.cat === 'display' : tab === 'wall' ? d.kind === 'wall'
+    : tab === 'facility' ? big(d) : d.kind === 'floor' && d.cat !== 'display' && !big(d))
+    // period settings appear once researched, the room's own tradition first
+    .filter(d => !d.research || s.research.done.includes(d.research))
+    .sort((a, b) => Number(!!b.themed && b.themed === theme) - Number(!!a.themed && a.themed === theme));
+  const wanted = new Set(st.nextReqs.filter(q => !q.met && q.decor).map(q => q.decor));
   return (
     <>
-      <Tabs tabs={[['display', 'Stands'], ['floor', 'Furniture'], ['wall', 'Walls'], ['room', 'Floors & paint']]} value={tab} onChange={setTab} />
+      <Tabs tabs={[['display', 'Stands'], ['floor', 'Furniture'], ['facility', 'Facilities'], ['wall', 'Walls'], ['room', 'Floors']]} value={tab} onChange={setTab} />
       {rs && (
         <button className="hint-row" onClick={() => setUi({ panel: 'room' })}>
-          <span>{roomInfo(ui.focusRoom).room.name}</span><Stars value={rs.stars} />
+          <span>{roomInfo(ui.focusRoom).room.name}</span><Stars value={rs.stars} cap={rs.cap} />
           <span className="muted small">decor {Math.round(rs.decor * 100)}% · amenities {Math.round(rs.amenity * 100)}%</span>
         </button>
       )}
@@ -145,23 +160,27 @@ function Decorate() {
           {list.map(d => {
             const locked = s.level < d.levelReq;
             const size = d.kind === 'floor' ? `${d.size?.[0] ?? 1}×${d.size?.[1] ?? 1}` : '';
-            const gives = d.cat === 'display' ? `holds ${d.slots} ${d.holds}` : d.perk ? 'earns 💵' : d.points ? `+${d.points} ${CAT_NOTE[d.cat]}` : d.blurb;
+            const gives = d.cat === 'display' ? `holds ${d.slots} ${d.holds}` : d.perk ? 'earns 💵'
+              : d.themed ? (d.themed === theme ? `+${PERIOD_POINTS} here` : `+${PERIOD_POINTS} in a ${STYLES[d.themed].name} room`)
+                : d.id === 'restroom' ? `+${d.points} hygiene` : big(d) ? d.blurb : d.points ? `+${d.points} ${CAT_NOTE[d.cat]}` : d.blurb;
             return (
-              <button key={d.id} className={'tile' + (locked ? ' locked' : '')} disabled={locked || s.money < d.cost}
+              <button key={d.id} className={'tile' + (locked ? ' locked' : '') + (wanted.has(d.id) ? ' wanted' : '')} disabled={locked || s.money < d.cost}
                 onClick={() => setUi({ placing: { what: 'decor-new', kind: d.kind, decorId: d.id, rot: 0 }, panel: null, selected: null })}>
                 <DecorThumb def={d} size={64} />
                 <b>{d.name}</b>
                 {locked ? <span className="small muted">Level {d.levelReq}</span> : <>
                   <span className="small"><span className={s.money < d.cost ? 'bad-text' : ''}>{fmt(d.cost)}</span>{size ? ` · ${size}` : ''}</span>
                   <span className="small muted">{gives}</span>
+                  {wanted.has(d.id) && <span className="small wanted-text">Needed for level {s.level + 1}</span>}
                 </>}
               </button>
             );
           })}
         </div>
       )}
-      {tab === 'display' && <p className="muted small">Small pieces go on pedestals or in cases; large statues need a plinth. Paintings hang straight on the wall.</p>}
-      {tab === 'floor' && <p className="muted small">Seating and hygiene are amenities; plants, lamps and the like are decoration. Both lift a room that already has art in it.</p>}
+      {tab === 'display' && <p className="muted small">Buy a stand and put it down first; then place a piece in it from your Collection. Small pieces go on pedestals or in cases, large statues need a plinth. Paintings hang straight on the wall.</p>}
+      {tab === 'floor' && <p className="muted small">Seating and hygiene are amenities; plants, lamps and the like are decoration. Both lift a room that already has art in it. Researchers can discover period settings for themed rooms.</p>}
+      {tab === 'facility' && <p className="muted small">A growing museum needs more than art: restrooms, a shop, somewhere for staff to rest and work. Each level asks for more, and they all take floor space.</p>}
     </>
   );
 }
@@ -257,16 +276,27 @@ function RoomSettings() {
   for (const p of s.pieces) if (p.placement?.roomId === roomId) counts[art(p.artId).style] = (counts[art(p.artId).style] ?? 0) + 1;
   const wingTheme = st.wingThemes[info.section.id];
   const closable = canClose(roomId);
+  const capName = q.best >= 0 ? RARITY_BANDS[q.best].name : '';
+  const nextCap = q.best >= 0 ? STAR_CAP.findIndex((c, i) => i > q.best && c > q.cap) : -1;
+  const style = rs.theme ? STYLES[rs.theme] : null;
+  const here = s.staffers.filter(m => (m.role === 'janitor' || m.role === 'guard' || m.role === 'curator') && m.rooms.includes(roomId));
   return (
     <>
       <div className="stat-hero">
-        <div><Stars value={q.stars} /><div className="small muted">room rating</div></div>
+        <div><Stars value={q.stars} cap={q.cap} /><div className="small muted">room rating</div></div>
         <div><b className="big">{Math.round(q.appeal)}</b><div className="small muted">appeal</div></div>
         <div><b className="big">{q.pieces}</b><div className="small muted">pieces</div></div>
       </div>
+      <button className="btn wide" onClick={() => { getView()?.focus(roomId); if (window.innerWidth < 900) setUi({ panel: null }); }}>◎ Centre the camera here</button>
+      {q.pieces > 0 && (
+        <div className={'note' + (q.stars >= q.cap ? '' : ' good')}>
+          Best piece here: <b>{capName}</b>, so this room can reach <b>{q.cap}★</b>.
+          {nextCap > 0 ? ` ${/^[aeiou]/i.test(RARITY_BANDS[nextCap].name) ? 'An' : 'A'} ${RARITY_BANDS[nextCap].name} piece would raise that to ${STAR_CAP[nextCap]}★.` : ''}
+        </div>
+      )}
       <div className="score">
         <ScoreRow icon="🖼" name="Art" stars={q.artStars} of={3} color="#e8643c"
-          note={q.artStars >= 3 ? 'The room is well filled.' : `More pieces fill the room: about ${Math.ceil(Math.max(4, q.tiles * 0.22))} for full marks here.`} />
+          note={q.artStars >= 3 ? 'The room is well filled.' : `The room is ${pct(q.units / q.unitsWanted)} full. A wide painting or a large statue fills more than a small piece.`} />
         <ScoreRow icon="🪴" name="Decoration" stars={q.decor} of={1} color="#5f9a55"
           note={`Furnishing ${pct(q.furnishing)} · floor, walls and light ${pct(q.finish)}`} />
         <ScoreRow icon="🛋" name="Amenities" stars={q.amenity} of={1} color="#3f8fd0"
@@ -274,6 +304,15 @@ function RoomSettings() {
         {q.bonusStars < q.decor + q.amenity - 0.01 && (
           <div className="note">Decoration and amenities can only add as many stars as the art has earned. Show more art.</div>
         )}
+        {q.artStars + q.bonusStars > q.cap + 0.01 && q.pieces > 0 && (
+          <div className="note">This room has earned more than its best piece allows. It needs a rarer piece to rate higher.</div>
+        )}
+      </div>
+      <div className="breakdown">
+        <div><span>🧹 Cleanliness</span><b className={q.dirt > 0.4 ? 'bad-text' : ''}>{q.dirt < 0.15 ? 'Spotless' : q.dirt < 0.4 ? 'A bit grubby' : 'Dirty'}</b></div>
+        <div><span>🛡 Security</span><b className={q.security < 0.6 ? 'bad-text' : ''}>{q.security >= 1 ? 'Well watched' : q.security >= 0.6 ? 'Thinly watched' : 'Unwatched'}</b></div>
+        {q.curated && <div><span>🎓 Curated</span><b className="good-text">+{Math.round((CURATOR_BONUS - 1) * 100)}% appeal</b></div>}
+        {here.length > 0 && <div><span>Assigned here</span><b>{here.map(m => m.name).join(', ')}</b></div>}
       </div>
       <button className="link" onClick={() => setMore(!more)}>{more ? 'Hide the sums' : 'How does this earn?'}</button>
       {more && (
@@ -289,6 +328,24 @@ function RoomSettings() {
       <Tabs tabs={[['theme', 'Theme'], ['finish', 'Floors & paint']]} value={tab} onChange={setTab} />
       {tab === 'finish' ? <Finishes /> : (
         <>
+          {style ? (
+            <div className={'note' + (q.matching === q.pieces ? ' good' : '')}>
+              <b>{style.icon} {style.name} room.</b> {q.matching} of {q.pieces} piece{q.pieces === 1 ? '' : 's'} match and earn +{Math.round((THEME_MATCH - 1) * 100)}%.
+              {q.pieces > q.matching ? ` The other ${q.pieces - q.matching} lose a quarter: move them to another room.` : q.pieces ? ' The bonus is fully applied.' : ''}
+            </div>
+          ) : q.oneStyle && q.pieces >= 2 ? (
+            <div className="note">
+              <b>No theme set, so no bonus yet.</b> Every piece here is {STYLES[q.oneStyle].name}. {s.level >= UNLOCK.themes
+                ? `Make this a ${STYLES[q.oneStyle].name} room and each one earns +${Math.round((THEME_MATCH - 1) * 100)}%.` : `Themes unlock at level ${UNLOCK.themes}.`}
+              {s.level >= UNLOCK.themes && (
+                <button className="btn primary" disabled={s.money < cost} onClick={() => setTheme(roomId, q.oneStyle)}>
+                  Set the {STYLES[q.oneStyle].name} theme · {fmt(cost)}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="note"><b>No theme set.</b> A mixed room gives no bonus and no penalty.</div>
+          )}
           <p className="small muted">
             {s.level < UNLOCK.themes ? `Themes unlock at level ${UNLOCK.themes}.`
               : `A themed room gives matching pieces +${Math.round((THEME_MATCH - 1) * 100)}%, others −25%. Changing costs ${fmt(cost)}.`}
@@ -501,16 +558,18 @@ function Loans() {
 /* ------------------------------------------------------------
    MUSEUM
    ------------------------------------------------------------ */
+type MuseumTab = 'money' | 'staff' | 'research' | 'rooms' | 'move' | 'news';
 function Museum() {
-  const [tab, setTab] = useState<'money' | 'staff' | 'rooms' | 'move' | 'news'>('money');
+  const all: [MuseumTab, string][] = [['money', 'Money'], ['staff', 'Staff'], ['research', 'Research'], ['rooms', 'Rooms'], ['move', 'Move'], ['news', 'News']];
   const scenario = S().mode === 'scenario';
+  const tabs = all.filter(t => !(scenario && t[0] === 'move'));
+  const [tab, setTab] = useState<MuseumTab>(() => tabs.some(t => t[0] === ui.tab) ? ui.tab as MuseumTab : 'money');
   return (
     <>
-      <Tabs tabs={scenario
-        ? [['money', 'Money'], ['staff', 'Staff'], ['rooms', 'Rooms'], ['news', 'News']]
-        : [['money', 'Money'], ['staff', 'Staff'], ['rooms', 'Rooms'], ['move', 'Move'], ['news', 'News']]} value={tab} onChange={setTab} />
+      <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === 'money' && <Money />}
       {tab === 'staff' && <Staff />}
+      {tab === 'research' && <Research />}
       {tab === 'rooms' && <Rooms />}
       {tab === 'move' && <Locations />}
       {tab === 'news' && <News />}
@@ -518,50 +577,124 @@ function Museum() {
   );
 }
 
+export const SkillDots = ({ n }: { n: number }) => (
+  <span className="skill" title={`Skill ${n} of 3`}>{[1, 2, 3].map(i => <i key={i} className={i <= n ? 'on' : ''} />)}</span>
+);
 function Staff() {
   const s = S();
   const st = stats();
-  const yesterday = s.ledger[s.ledger.length - 1]?.visitors ?? 0;
-  const load = Math.max(yesterday, st.visitors) / st.cleanCap;
-  const rows: { role: 'janitors' | 'guards' | 'restorers'; icon: string; name: string; meter: number; head: string; line: string }[] = [
-    { role: 'janitors', icon: '🧹', name: 'Janitors', meter: 1 - s.dirt,
-      head: s.dirt < 0.15 ? 'Spotless' : s.dirt < 0.45 ? 'Getting grubby' : 'Dirty',
-      line: load > 1 ? `Too many visitors to clean up after (${Math.round(load * 100)}% of capacity).` : 'Keeping up with the crowds. Bins help too.' },
-    { role: 'guards', icon: '🛡', name: 'Guards', meter: st.security,
-      head: st.security >= 1 ? 'Well watched' : st.security > 0.6 ? 'Thinly watched' : 'Unwatched',
-      line: st.security >= 1 ? 'Thefts and vandalism are unlikely.' : `About ${st.guardsNeeded} guard${st.guardsNeeded === 1 ? '' : 's'} would cover ${st.tiles} tiles (one per ${TILES_PER_GUARD}).` },
-    { role: 'restorers', icon: '🎨', name: 'Restorers', meter: st.avgCond / 100,
-      head: `Collection at ${Math.round(st.avgCond)}%`,
-      line: st.desks === 0 ? 'Needs a Restoration Bench (Decorate → Furniture).' : st.worn ? `${st.worn} piece${st.worn === 1 ? ' is' : 's are'} badly worn.` : 'Pieces on show wear slowly; restorers bring them back.' },
+  const n = s.staffers.length;
+  const meters: [string, string, number, string][] = [
+    ['🧹', 'Cleanliness', 1 - st.dirt, st.dirt < 0.15 ? 'Spotless' : st.dirt < 0.4 ? 'Getting grubby' : 'Dirty'],
+    ['🛡', 'Security', st.security, st.security >= 0.99 ? 'Well watched' : st.security > 0.6 ? 'Thinly watched' : 'Unwatched'],
+    ['🎨', 'Collection', st.avgCond / 100, `${Math.round(st.avgCond)}% condition${st.worn ? ` · ${st.worn} worn` : ''}`],
   ];
+  const select = (m: Staffer) => {
+    const rooms = beat(s, m, rentedIds(s));
+    const patch: Partial<typeof ui> = { selected: { type: 'staff', id: m.id } };
+    if (rooms.length && !rooms.includes(ui.focusRoom)) { patch.focusRoom = rooms[0]; patch.sectionId = roomInfo(rooms[0]).section.id; }
+    if (window.innerWidth < 900) patch.panel = null;
+    setUi(patch);
+  };
   return (
     <div className="col gap12">
-      {rows.map(r => {
-        const locked = s.level < STAFF_LEVEL[r.role];
-        return (
-          <div key={r.role} className={'card' + (locked ? ' locked' : '')}>
-            <div className="row gap8">
-              <span className="big-ico">{r.icon}</span>
-              <div className="grow">
-                <b>{r.name} · {r.head}</b>
-                <Bar value={r.meter} color={r.meter > 0.75 ? '#2f9e63' : r.meter > 0.45 ? '#f0b23c' : '#d8453f'} />
-              </div>
-            </div>
-            <div className="small muted">{locked ? `Unlocks at level ${STAFF_LEVEL[r.role]}.` : r.line}</div>
-            {!locked && (
-              <div className="row gap8">
-                <div className="stepper small">
-                  <button onClick={() => fire(r.role)} disabled={s.staff[r.role] <= 0} aria-label={'Let one go: ' + r.name}>−</button>
-                  <b>{s.staff[r.role]}</b>
-                  <button onClick={() => hire(r.role)} aria-label={'Hire: ' + r.name}>＋</button>
-                </div>
-                <span className="small muted grow">{fmt(WAGES[r.role])} a day each</span>
-              </div>
-            )}
+      <div className="meters">
+        {meters.map(([icon, name, v, text]) => (
+          <div key={name}>
+            <b>{icon} {name}</b>
+            <Bar value={v} color={v > 0.75 ? '#2f9e63' : v > 0.45 ? '#f0b23c' : '#d8453f'} />
+            <span className="small muted">{text}</span>
           </div>
-        );
-      })}
-      <div className="small muted">Wages: {fmt(st.wagesPerDay)} a day. In a small museum you manage alone; bigger crowds and buildings need help.</div>
+        ))}
+      </div>
+      <h3>Your staff{n ? ` · ${fmt(st.wagesPerDay)} a day` : ''}</h3>
+      {!n && <Empty>Nobody yet. In a small museum you manage alone; bigger crowds and buildings need help.</Empty>}
+      <div className="list">
+        {s.staffers.map(m => {
+          const trouble = staffTrouble(m);
+          return (
+            <div key={m.id} className="item staff-row" onClick={() => select(m)}>
+              <span className="big-ico">{ROLES[m.role].icon}</span>
+              <div className="grow">
+                <b>{m.name} <span className="muted">· {ROLES[m.role].name}</span> <SkillDots n={m.skill} /></b>
+                <div className="small muted">{staffPlace(m)} · {fmt(m.wage)}/day</div>
+                {trouble && <div className="small bad-text">{trouble}</div>}
+              </div>
+              <span className="mood" title={`Morale ${Math.round(m.morale)}`}>{m.morale >= 70 ? '😀' : m.morale >= 45 ? '😐' : '😟'}</span>
+            </div>
+          );
+        })}
+      </div>
+      {n > 0 && <p className="small muted">Tap someone to see them, give them rooms to look after, or send them where they are needed. You can also pick them up in the museum and drop them in a room.</p>}
+      {n > SMALL_TEAM && st.staffSeats < n && (
+        <div className="note">{n} staff and {st.staffSeats ? `room for ${st.staffSeats}` : 'nowhere'} to take a break. Build a Staff Room (Decorate → Facilities) or they will grow unhappy and leave.</div>
+      )}
+      <h3>Looking for work</h3>
+      <div className="list">
+        {s.candidates.map(m => (
+          <div key={m.id} className="item">
+            <span className="big-ico">{ROLES[m.role].icon}</span>
+            <div className="grow">
+              <b>{m.name} <span className="muted">· {ROLES[m.role].name}</span> <SkillDots n={m.skill} /></b>
+              <div className="small muted">{fmt(m.wage)} a day · {m.trait}</div>
+            </div>
+            <button className="btn primary" onClick={() => hireStaff(m.id)}>Hire</button>
+          </div>
+        ))}
+      </div>
+      {ROLE_IDS.filter(r => s.level < ROLES[r].level).map(r => (
+        <div key={r} className="card quiet locked"><b>{ROLES[r].icon} {ROLES[r].plural}</b><div className="small muted">From level {ROLES[r].level}. {ROLES[r].does}</div></div>
+      ))}
+      <p className="small muted">New faces every few days. More skill costs more and gets more done.
+        {ROLE_IDS.filter(r => s.level >= ROLES[r].level).map(r => ` ${ROLES[r].plural}: ${ROLES[r].does.toLowerCase()}`).join('')}</p>
+    </div>
+  );
+}
+
+function Research() {
+  const s = S();
+  const st = stats();
+  const r = s.research;
+  const team = working(s, 'researcher').length;
+  const hired = s.staffers.filter(m => m.role === 'researcher').length;
+  const active = RESEARCH_ALL.find(x => x.id === r.active);
+  if (s.level < ROLES.researcher.level && !r.done.length) {
+    return <Empty>Research begins at level {ROLES.researcher.level}: hire a researcher and build them a lab. They discover period settings for your themed rooms, and better ways to run the museum.</Empty>;
+  }
+  const general = RESEARCH_ALL.filter(x => !x.id.startsWith('set_'));
+  const settings = RESEARCH_ALL.filter(x => x.id.startsWith('set_'));
+  const themes = new Set(Object.values(s.rooms).filter(x => x.rented && x.theme).map(x => 'set_' + x.theme));
+  const row = (x: typeof RESEARCH_ALL[number]) => {
+    const done = r.done.includes(x.id), on = r.active === x.id;
+    return (
+      <div key={x.id} className={'card' + (on ? ' on' : done ? ' quiet' : '')}>
+        <div className="row gap8">
+          <span className="big-ico">{x.icon}</span>
+          <div className="grow">
+            <b>{x.name}{themes.has(x.id) && !done ? ' · for a room you have' : ''}</b>
+            <div className="small muted">{x.blurb}</div>
+          </div>
+          {done ? <span className="tag">Done</span>
+            : on ? <span className="small">{Math.min(99, Math.round(r.points / x.cost * 100))}%</span>
+              : <button className="btn primary" disabled={!team} onClick={() => startResearch(x.id)}>{x.cost} pts</button>}
+        </div>
+        {on && <Bar value={r.points / x.cost} color="#7a5cd6" />}
+      </div>
+    );
+  };
+  return (
+    <div className="col gap12">
+      <div className="card">
+        <b>🔬 {team ? `${team} researcher${team === 1 ? '' : 's'} at work` : hired ? 'No lab to work in' : 'No researchers'}</b>
+        <div className="small muted">{team ? `About ${Math.round(st.researchRate)} points a day.`
+          : hired ? 'Build a Research Lab (Decorate → Facilities). Each lab seats two.' : 'Hire one under Staff, and build a Research Lab (Decorate → Facilities).'}
+          {active ? ` Working on: ${active.name}.` : team ? ` Choose a project below.${r.points >= 1 ? ` ${Math.round(r.points)} points banked.` : ''}` : ''}</div>
+      </div>
+      <h3>Running the museum</h3>
+      <div className="list">{general.map(row)}</div>
+      <h3>Period settings</h3>
+      <p className="small muted">A showpiece decoration for one tradition. In a room with that theme it is worth +{PERIOD_POINTS} decoration, more than anything in the catalogue.</p>
+      <div className="list">{[...settings].sort((a, b) => Number(themes.has(b.id)) - Number(themes.has(a.id))).map(row)}</div>
     </div>
   );
 }
@@ -607,8 +740,11 @@ function Money() {
         </div>
         <div className={'verdict ' + (r >= 1.5 ? 'bad' : r >= 1.15 ? 'warn' : 'good')}>{verdict}</div>
         <div className="small muted center-text">About {Math.round(st.visitors)} visitors and {fmt(perDay)} a day</div>
+        {!s.autoTicket && s.ticket !== fairTicket() && (
+          <button className="btn wide" onClick={() => setTicket(fairTicket())}>Use the fair price: {fmt(fairTicket())}</button>
+        )}
         <button className={'toggle' + (s.autoTicket ? ' on' : '')} onClick={() => setAutoTicket(!s.autoTicket)}>
-          <i />Keep the price fair for me
+          <i />{s.autoTicket ? 'The price follows the fair price each day' : 'You set the price. Tap to have it follow the fair price'}
         </button>
       </div>
       <div className="card">
@@ -626,7 +762,7 @@ function Money() {
         <div className="breakdown">
           <div><span>Tickets</span><b className="good-text">{fmt(sum('tickets'))}</b></div>
           <div><span>Donations</span><b className="good-text">{fmt(sum('donations'))}</b></div>
-          {sum('shop') > 0 && <div><span>Shop & café</span><b className="good-text">{fmt(sum('shop'))}</b></div>}
+          {sum('shop') > 0 && <div><span>Shop, café and food</span><b className="good-text">{fmt(sum('shop'))}</b></div>}
           {sum('loans') > 0 && <div><span>Pieces rented out</span><b className="good-text">{fmt(sum('loans'))}</b></div>}
           <div><span>Rent</span><b className="bad-text">−{fmt(sum('rent'))}</b></div>
           {sum('wages') > 0 && <div><span>Wages</span><b className="bad-text">−{fmt(sum('wages'))}</b></div>}
@@ -653,16 +789,18 @@ function Rooms() {
             {sec.rooms.map(r => {
               const rs = s.rooms[r.id], q = st.rooms[r.id];
               return (
-                <div key={r.id} className={'card' + (rs.rented ? '' : ' quiet')}>
+                <div key={r.id} className={'card' + (rs.rented ? ' tappable' : ' quiet')}
+                  onClick={() => { if (rs.rented) setUi({ sectionId: sec.id, focusRoom: r.id, panel: 'room', selected: null }); }}>
                   <div className="row gap8">
                     <div className="grow">
                       <b>{r.name}</b>
                       <div className="small muted">{roomGeo(r.id).tiles.length} tiles · {fmt(roomRent(r.id))}/wk
-                        {rs.rented && rs.theme ? ` · ${STYLES[rs.theme].name}` : ''}</div>
-                      {q && <Stars value={q.stars} />}
+                        {rs.rented ? ` · ${rs.theme ? STYLES[rs.theme].name : 'no theme'}` : ''}</div>
+                      {q && <div className="row gap6 wrap"><Stars value={q.stars} cap={q.cap} />
+                        <span className="small muted">{q.pieces} piece{q.pieces === 1 ? '' : 's'}{q.dirt > 0.4 ? ' · dirty' : ''}{q.security < 0.6 ? ' · unwatched' : ''}</span></div>}
                     </div>
                     {rs.rented
-                      ? <button className="btn" onClick={() => setUi({ sectionId: sec.id, focusRoom: r.id, panel: window.innerWidth < 900 ? null : ui.panel })}>View</button>
+                      ? <span className="btn">Details ›</span>
                       : <button className="btn primary" disabled={!canRent(r.id)}
                         onClick={() => setUi({ modal: { type: 'rent', roomId: r.id } })}>Rent</button>}
                   </div>
@@ -732,7 +870,7 @@ function Rankings() {
           </div>
         ))}
       </div>
-      <p className="small muted">Prestige comes from the pieces you show, how good the rooms are, and word of mouth.</p>
+      <p className="small muted">Prestige comes from the pieces you show, how good the rooms are, and word of mouth. It also earns your levels.</p>
     </>
   );
 }

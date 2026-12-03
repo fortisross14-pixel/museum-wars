@@ -2,7 +2,7 @@
    SFX — a handful of synthesised blips. No audio files.
    The audio context is created on the first tap (browsers require it).
    ============================================================ */
-type Name = 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig';
+type Name = 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig' | 'cheer';
 
 let ctx: AudioContext | null = null;
 let out: AudioNode | null = null;       // everything plays through one limiter
@@ -59,5 +59,11 @@ export function sfx(name: Name) {
     case 'bid': tone(660, 0, 0.07, 'triangle', 0.14); break;
     case 'tick': tone(880, 0, 0.04, 'square', 0.03); break;
     case 'dig': tone(140, 0, 0.1, 'triangle', 0.2, 0.5); break;
+    case 'cheer':
+      // a short rising fanfare with a sparkle on top
+      [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.16, 'triangle', 0.16));
+      tone(1047, 0.36, 0.5, 'triangle', 0.16); tone(1319, 0.36, 0.5, 'sine', 0.09); tone(1568, 0.36, 0.5, 'sine', 0.07);
+      tone(2093, 0.5, 0.3, 'sine', 0.04); tone(2637, 0.6, 0.3, 'sine', 0.03);
+      break;
   }
 }

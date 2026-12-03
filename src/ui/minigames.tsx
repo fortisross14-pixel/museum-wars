@@ -259,7 +259,7 @@ export function DigGame({ expId }: { expId: number }) {
   const s = S();
   const exp = s.expeditions.find(x => x.id === expId);
   const [relic] = useState<Artifact | null>(() => digRelic(expId));
-  const [board] = useState<DigBoard | null>(() => exp ? makeDig(exp.tier) : null);
+  const [board] = useState<DigBoard | null>(() => exp ? makeDig(exp.tier, S().research.done.includes('fieldwork') ? 2 : 0) : null);
   const [cash, setCash] = useState(0);
   const [, force] = useState(0);
   const [packed, setPacked] = useState(false);

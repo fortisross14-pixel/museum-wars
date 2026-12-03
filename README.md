@@ -4,10 +4,14 @@ A low-poly, isometric museum tycoon. Start in a rented corner shop with two
 objects; end with a palace that out-ranks the Louvre.
 
 - **Rent** rooms and bigger buildings. Rent is due every seventh day.
-- **Hang and place** paintings on walls, sculptures and cased objects on the floor.
+- **Hang and place** paintings on walls; sculptures and objects go in display stands you put down first.
 - **Decorate** rooms (furniture, wall pieces, floors, paint, lighting) to raise their quality.
 - **Theme** a room, or a whole wing or floor, for a bonus on matching pieces.
 - **Earn** from tickets, donations, a gift stand or café, and renting pieces out.
+- **Staff** the place: janitors, guards, curators, restorers and researchers are people you hire, send to rooms and keep happy.
+- **Grow up**: each level asks for more than art (restrooms, a shop, a staff room, a research lab), which is what pushes a museum into bigger buildings.
+- **Research** period settings for themed rooms, and better ways to run the museum.
+- **Decide**: visitors, donors, buyers and shadier callers turn up with offers that branch on your answer.
 - **Acquire** pieces at auctions, from donors, on expeditions (each a minigame), and now and then from an event.
 - **Climb** the city, national and world rankings.
 

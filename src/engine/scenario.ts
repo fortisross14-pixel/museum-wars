@@ -27,8 +27,11 @@ const TALLY: Record<string, [string, string]> = {
   relics: ['Bring home', 'expedition relic'], loansOut: ['Rent out', 'piece'],
 };
 
-/** furniture that is not a display stand */
-export const decorCount = (s: GameState) => s.decor.filter(d => DECOR_BY_ID[d.decorId]?.cat !== 'display').length;
+/** furniture that is there to be enjoyed: not display stands, tills or workplaces */
+export const decorCount = (s: GameState) => s.decor.filter(d => {
+  const c = DECOR_BY_ID[d.decorId]?.cat;
+  return c === 'decor' || c === 'comfort' || c === 'hygiene' || c === 'facility';
+}).length;
 /** visitors over the last seven days, today included */
 export function weekVisitors(s: GameState): number {
   return s.ledger.slice(-6).reduce((n, d) => n + d.visitors, 0) + s.today.visitors;
@@ -187,10 +190,11 @@ export function makeRequest(s: GameState, st: MuseumStats): SideRequest | null {
   const best = Math.max(0, ...Object.values(st.rooms).map(r => r.stars));
   const week = weekVisitors(s);
   const pool: SideRequest[] = [];
-  if (best < 5) pool.push({
+  // only when some room's best piece allows another half star
+  if (best < 5 && Object.values(st.rooms).some(r => r.cap >= best + 0.5)) pool.push({
     who: 'The critic', icon: '🧐', deadline: s.day + 6,
-    text: `"I shall call again within the week. Show me a room worth ${starText(Math.min(5, best + 0.5))}."`,
-    objective: { type: 'roomStars', stars: Math.min(5, best + 0.5) }, reward: { buzz: 12, money: cash(1) },
+    text: `"I shall call again within the week. Show me a room worth ${starText(best + 0.5)}."`,
+    objective: { type: 'roomStars', stars: best + 0.5 }, reward: { buzz: 12, money: cash(1) },
   });
   if (week > 20) pool.push({
     who: 'The school board', icon: '🚌', deadline: s.day + 7,
@@ -199,11 +203,11 @@ export function makeRequest(s: GameState, st: MuseumStats): SideRequest | null {
   });
   pool.push({
     who: 'A collector', icon: '🎩', deadline: s.day + 6,
-    text: '"A little thin on the walls. Hang three more and I shall make it worth your while."',
+    text: '"A little thin, is it not? Put three more pieces on show and I shall make it worth your while."',
     objective: { type: 'displayed', count: st.displayed + 3 }, reward: { money: cash(2.5) },
   });
   pool.push({
-    who: 'Bram', icon: '🧹', deadline: s.day + 5,
+    who: 'Bram the caretaker', icon: '🧹', deadline: s.day + 5,
     text: '"Place wants cheering up. A few more nice things about, that is all I am saying."',
     objective: { type: 'decor', count: decorCount(s) + 3 }, reward: { buzz: 8, money: cash(1) },
   });

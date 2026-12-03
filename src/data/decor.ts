@@ -3,7 +3,8 @@
    Every decor item adds quality points to its room; three of them
    also earn money (donation box, gift stand, coffee cart).
    ============================================================ */
-import type { DecorDef, FinishDef } from './types';
+import type { DecorDef, FinishDef, StyleId } from './types';
+import { STYLES, STYLE_IDS } from './styles';
 
 export const DECOR: DecorDef[] = [
   /* --- display stands: these hold the pieces ------------------ */
@@ -52,7 +53,22 @@ export const DECOR: DecorDef[] = [
     blurb: 'Instant grandeur.' },
   { id: 'fountain', name: 'Marble Fountain', kind: 'floor', cat: 'decor', cost: 3200, points: 16, levelReq: 5,
     size: [2, 2], scale: [1.9, 1.5, 1.9], blurb: 'The centrepiece of a grand hall.' },
-  /* --- workshop -------------------------------------------------- */
+  /* --- facilities: big things a growing museum cannot do without --- */
+  { id: 'restroom', name: 'Restrooms', kind: 'floor', cat: 'facility', cost: 1200, points: 6, levelReq: 2,
+    size: [3, 2], blurb: 'Nobody stays long without them.' },
+  { id: 'food_stand', name: 'Food Stand', kind: 'floor', cat: 'facility', cost: 2600, points: 2, levelReq: 5,
+    size: [2, 2], perk: 'food', blurb: 'Sandwiches and cake. Earns per visitor.' },
+  { id: 'learning_center', name: 'Learning Corner', kind: 'floor', cat: 'facility', cost: 4200, points: 4, levelReq: 6,
+    size: [3, 2], blurb: 'Tables, worksheets and a patient guide. Schools love it.' },
+  { id: 'kids_playground', name: 'Children\u2019s Corner', kind: 'floor', cat: 'facility', cost: 6500, points: 4, levelReq: 7,
+    size: [3, 3], blurb: 'Families come, and stay, when the children have somewhere to play.' },
+  /* --- workplaces ------------------------------------------------- */
+  { id: 'staff_room', name: 'Staff Room', kind: 'floor', cat: 'staff', cost: 1500, points: 0, levelReq: 3,
+    size: [3, 2], blurb: 'Lockers, a table and a kettle. Keeps six staff happy.' },
+  { id: 'curator_desk', name: 'Curator\u2019s Desk', kind: 'floor', cat: 'staff', cost: 1400, points: 1, levelReq: 4,
+    size: [2, 1], blurb: 'A workplace for one curator.' },
+  { id: 'research_desk', name: 'Research Lab', kind: 'floor', cat: 'staff', cost: 3200, points: 0, levelReq: 5,
+    size: [3, 2], blurb: 'Books, a microscope and room to think. A workplace for two researchers.' },
   { id: 'restore_desk', name: 'Restoration Bench', kind: 'floor', cat: 'staff', cost: 1800, points: 0, levelReq: 4,
     size: [2, 1], blurb: 'A workplace for one restorer.' },
   /* --- wall ------------------------------------------------------ */
@@ -79,6 +95,22 @@ export function slotOffsets(def: DecorDef): [number, number][] {
   if (n <= 1) return n ? [[0, 0]] : [];
   if (w === 2 && d === 2) return [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]].slice(0, n) as [number, number][];
   return Array.from({ length: n }, (_, i) => [i - (n - 1) / 2, 0] as [number, number]);
+}
+
+/* --- period settings: one per tradition, unlocked by research -------- */
+const SETTING: Record<StyleId, string> = {
+  egyptian: 'Painted Papyrus Columns', classical: 'Marble Colonnade', medieval: 'Carved Oak Screen',
+  renaissance: 'Loggia Arch', baroque: 'Gilded Draperies', asian: 'Lacquer Screen and Lantern',
+  romanticism: 'Ruined Arch', impressionism: 'Garden Trellis', modernism: 'Chrome and Glass Frame',
+  contemporary: 'Neon Installation', popculture: 'Billboard Stand', precolumbian: 'Stepped Stone Gate', islamic: 'Tiled Niche',
+};
+export const PERIOD_POINTS = 11;
+for (const id of STYLE_IDS) {
+  DECOR.push({
+    id: 'set_' + id, name: SETTING[id], kind: 'floor', cat: 'decor', cost: 900, points: 2, levelReq: 1,
+    size: [2, 1], themed: id, research: 'set_' + id,
+    blurb: `A period setting. Worth far more in a ${STYLES[id].name} room.`,
+  });
 }
 
 export const DECOR_BY_ID: Record<string, DecorDef> =

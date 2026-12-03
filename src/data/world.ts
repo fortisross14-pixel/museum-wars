@@ -16,19 +16,67 @@ export function levelFor(prestige: number): number {
 }
 
 /** what each level unlocks, shown on level-up */
-export const LEVEL_UNLOCKS: Record<number, string> = {
-  2: 'Themed rooms · Renting out pieces',
-  3: 'Expeditions · County Saleroom · new decor',
-  4: 'The Artists’ Loft · Wing themes',
-  5: 'Garden Square House · Harringate & Cole',
-  6: 'Dockside Warehouse',
-  7: 'The Civic Museum · The Belvedere Rooms',
-  8: 'Legendary expeditions',
-  9: 'The Grand Palace',
-  10: 'You are a Wonder of the World',
+export const LEVEL_UNLOCKS: Record<number, string[]> = {
+  2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'Restrooms'],
+  3: ['Expeditions', 'The County Saleroom', 'Gift stand, staff room and island cases'],
+  4: ['The Artists\u2019 Loft', 'Curators and restorers', 'Whole-floor themes'],
+  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Research lab and food stand'],
+  6: ['Dockside Warehouse', 'Learning corner', 'Grand expeditions'],
+  7: ['The Civic Museum', 'The Belvedere Rooms', 'Children\u2019s corner'],
+  8: ['Legendary expeditions'],
+  9: ['The Grand Palace'],
+  10: ['You are a Wonder of the World'],
+};
+
+/** what a museum must have, besides prestige, before it can reach a level */
+export interface LevelReq { text: string; decor?: string; role?: 'curator' | 'researcher' | 'restorer' | 'janitor' | 'guard'; }
+export const LEVEL_REQS: Record<number, LevelReq[]> = {
+  3: [{ text: 'Restrooms', decor: 'restroom' }],
+  4: [{ text: 'A gift stand', decor: 'gift_stand' }, { text: 'A staff room', decor: 'staff_room' }],
+  5: [{ text: 'A curator at a desk', role: 'curator' }],
+  6: [{ text: 'A researcher in a lab', role: 'researcher' }],
+  7: [{ text: 'A food stand', decor: 'food_stand' }, { text: 'A learning corner', decor: 'learning_center' }],
+  8: [{ text: 'A children\u2019s corner', decor: 'kids_playground' }, { text: 'A restorer at a bench', role: 'restorer' }],
 };
 
 export const UNLOCK = { themes: 2, loans: 2, expeditions: 3, wingThemes: 4 };
+
+/* --- staff ------------------------------------------------------ */
+export interface RoleDef {
+  name: string; plural: string; icon: string; level: number;
+  wages: [number, number, number];        // by skill
+  desk?: string;                          // furniture they need to work at
+  perDesk?: number;
+  does: string;
+}
+export const ROLES: Record<'janitor' | 'guard' | 'restorer' | 'curator' | 'researcher', RoleDef> = {
+  janitor: { name: 'Janitor', plural: 'Janitors', icon: '🧹', level: 2, wages: [25, 35, 50], does: 'Keeps their rooms clean.' },
+  guard: { name: 'Guard', plural: 'Guards', icon: '🛡', level: 2, wages: [40, 55, 75], does: 'Watches their rooms for thieves and vandals.' },
+  curator: { name: 'Curator', plural: 'Curators', icon: '🎓', level: 4, wages: [120, 160, 220], desk: 'curator_desk', perDesk: 1,
+    does: 'Lifts the appeal of their rooms and can check where a piece really came from.' },
+  restorer: { name: 'Restorer', plural: 'Restorers', icon: '🎨', level: 4, wages: [90, 120, 160], desk: 'restore_desk', perDesk: 1,
+    does: 'Repairs worn and damaged pieces.' },
+  researcher: { name: 'Researcher', plural: 'Researchers', icon: '🔬', level: 5, wages: [110, 150, 200], desk: 'research_desk', perDesk: 2,
+    does: 'Earns research points for new discoveries.' },
+};
+export const STAFF_NAMES = [
+  'Odette', 'Ines', 'Tobias', 'Wren', 'Mateo', 'Priya', 'Kofi', 'Elin', 'Hugo', 'Saoirse', 'Dmitri', 'Yuki', 'Amara', 'Lucien',
+  'Greta', 'Nadia', 'Jonas', 'Marisol', 'Edgar', 'Zofia', 'Idris', 'Colette', 'Rafael', 'Hattie', 'Anselm', 'Beatrix', 'Cyrus', 'Leona', 'Osric',
+];
+export const STAFF_TRAITS = ['Early riser', 'Hums while working', 'Knows everyone', 'Never late', 'Tea drinker', 'Quiet and thorough',
+  'Tells long stories', 'Fond of the cats', 'Former sailor', 'Reads on breaks', 'Crossword fiend', 'Good with children'];
+
+/* --- research ---------------------------------------------------- */
+export interface ResearchDef { id: string; name: string; icon: string; cost: number; blurb: string; }
+export const RESEARCH: ResearchDef[] = [
+  { id: 'conservation', name: 'Conservation Science', icon: '🧪', cost: 120, blurb: 'Pieces on show wear 40% more slowly.' },
+  { id: 'crowds', name: 'Visitor Studies', icon: '🧭', cost: 100, blurb: 'Better signage and routes: 6% more visitors.' },
+  { id: 'marketing', name: 'Audience Research', icon: '📣', cost: 100, blurb: 'Word of mouth settles 8 points higher.' },
+  { id: 'fieldwork', name: 'Field Methods', icon: '⛏', cost: 110, blurb: 'Two extra digs on every expedition.' },
+  { id: 'provenance', name: 'Provenance Archive', icon: '📚', cost: 150, blurb: 'Donors call more often, and trust you more.' },
+];
+/** period settings for each tradition are added by the decor catalogue */
+export const SETTING_RESEARCH_COST = 60;
 
 /* --- rival museums ------------------------------------------- */
 export type League = 'city' | 'nation' | 'world';

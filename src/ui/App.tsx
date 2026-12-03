@@ -3,14 +3,16 @@
    ============================================================ */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast, readProgress,
+  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast, readProgress, endCheer,
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
-  dismissEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, standContents, standFor,
-  loanOut, sellDecor, rotateDecor, owned, autoPlace, checkProgress, loadGame, rentNow, roomRent, newScenario, ackWin,
+  dismissEvent, chooseEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, standContents, standFor,
+  loanOut, sellDecor, rotateDecor, owned, loadGame, rentNow, roomRent, newScenario, ackWin, needsStand, coachTip,
+  staffer, staffTrouble, staffPlace, toggleStaffRoom, clearStaffRooms, fireStaff,
 } from '../engine/game';
-import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor } from '../engine/econ';
+import type { Tip } from '../engine/game';
+import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor, rentedIds } from '../engine/econ';
 import * as Game from '../engine/game';
 import { ARTIFACTS } from '../data/artifacts';
 import { roomGeo, roomInfo } from '../engine/layout';
@@ -21,11 +23,11 @@ import type { Reward } from '../data/scenarios';
 import { scenarioOf, objectiveViews, objectiveText, currentStar, requestView } from '../engine/scenario';
 import { DECOR_BY_ID } from '../data/decor';
 import { STYLES, placementKind, TYPE_ICON, wallSpan, floorSize } from '../data/styles';
-import { LEVELS, LEVEL_NAMES, WEEKDAYS, UNLOCK, INTRO } from '../data/world';
+import { LEVELS, LEVEL_NAMES, LEVEL_UNLOCKS, WEEKDAYS, UNLOCK, INTRO, ROLES } from '../data/world';
 import type { Artifact } from '../data/types';
 import { ArtThumb, RarityTag, StyleTag, Stars, Bar, Modal, DecorThumb } from './common';
 import { useGame } from './useGame';
-import { Panel } from './panels';
+import { Panel, SkillDots } from './panels';
 import { AuctionGame, CharmGame, DigGame } from './minigames';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
 
@@ -52,7 +54,7 @@ export default function App() {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       if (e.key === 'Escape') {
         const m = ui.modal;
-        if (m && (m.type === 'rent' || m.type === 'move' || m.type === 'settings')) setUi({ modal: null });
+        if (m && (m.type === 'rent' || m.type === 'move' || m.type === 'settings' || m.type === 'level' || m.type === 'needStand')) setUi({ modal: null });
         else if (!m) setUi({ placing: null, selected: null, panel: null });
         return;
       }
@@ -125,8 +127,9 @@ export default function App() {
         {ui.placing ? <PlacingBar /> : <Dock />}
         {ui.panel && !ui.placing && <Panel />}
         {ui.selected && !ui.placing && (
-          <SelectionCard key={ui.selected.type === 'art' ? ui.selected.artId : 'd' + ui.selected.uid} />
+          <SelectionCard key={ui.selected.type === 'art' ? ui.selected.artId : ui.selected.type === 'staff' ? 's' + ui.selected.id : 'd' + ui.selected.uid} />
         )}
+        <Cheers />
         <Modals />
       </>}
       <Toasts />
@@ -209,6 +212,10 @@ function CampaignMenu({ back }: { back: () => void }) {
   const [pick, setPick] = useState<string | null>(null);
   const [sure, setSure] = useState(false);
   const progress = readProgress();
+  const isOpen = (i: number) => i === 0 || (progress[SCENARIOS[i - 1].id]?.stars ?? 0) >= 1 || (progress[SCENARIOS[i].id]?.stars ?? 0) > 0;
+  // museums you have reached, and the one that comes next; the rest stay a surprise
+  const firstShut = SCENARIOS.findIndex((_, i) => !isOpen(i));
+  const hidden = firstShut < 0 ? 0 : SCENARIOS.filter((_, i) => i > firstShut && !isOpen(i)).length;
   const start = (id: string) => {
     newScenario(id);
     if (S().started) enter('collection');
@@ -229,11 +236,16 @@ function CampaignMenu({ back }: { back: () => void }) {
           <p className="muted">{b.name} · start with {fmt(sc.money)}</p>
           {sc.rules && <p className="note">{sc.rules.note}</p>}
           <div className="chapters">
-            {sc.stars.map((st, i) => (
-              <div key={i} className={'chapter' + (i < earned ? ' done' : '')}>
+            {sc.stars.map((st, i) => i > earned ? (
+              <div key={i} className="chapter locked">
+                <b><i>🔒</i> Chapter {i + 1}</b>
+                <span>Revealed when you finish the chapter before it.</span>
+              </div>
+            ) : (
+              <div key={i} className={'chapter' + (i < earned ? ' done' : ' now')}>
                 <b><i>{i < earned ? '★' : '☆'}</i> {st.title}</b>
-                {st.objectives.map((o, j) => <span key={j}>{objectiveText(o)}</span>)}
-                <small>Reward: {rewardText(st.reward)}</small>
+                {i < earned ? <span>Done.</span> : st.objectives.map((o, j) => <span key={j}>{objectiveText(o)}</span>)}
+                {i === earned && <small>Reward: {rewardText(st.reward)}</small>}
               </div>
             ))}
           </div>
@@ -255,11 +267,12 @@ function CampaignMenu({ back }: { back: () => void }) {
       <div className="title-card wide">
         <button className="link back" onClick={back}>‹ Back</button>
         <h2>Campaign</h2>
-        <p className="muted">Each museum has three chapters. Earn a star to open the next one; come back any time for the rest.</p>
+        <p className="muted">Each museum has three chapters, one at a time. Earn a star to open the next museum; come back any time for the rest.</p>
         <div className="scen-grid">
           {SCENARIOS.map((sc, i) => {
             const earned = progress[sc.id]?.stars ?? 0;
-            const open = i === 0 || (progress[SCENARIOS[i - 1].id]?.stars ?? 0) >= 1 || earned > 0;
+            const open = isOpen(i);
+            if (!open && i !== firstShut) return null;
             return (
               <button key={sc.id} className={'scen' + (open ? '' : ' locked')} disabled={!open} onClick={() => setPick(sc.id)}>
                 <span className="scen-ico">{open ? sc.icon : '🔒'}</span>
@@ -272,6 +285,7 @@ function CampaignMenu({ back }: { back: () => void }) {
             );
           })}
         </div>
+        {hidden > 0 && <p className="small muted">…and {hidden} more museum{hidden === 1 ? '' : 's'} further down the road.</p>}
       </div>
     </div>
   );
@@ -323,7 +337,7 @@ function StarterPick() {
                 <b>{a.name}</b>
                 <span className="muted small">{a.author === 'Unknown' ? a.year : a.author}</span>
                 <span className="row gap4 wrap starter-tags"><RarityTag art={a} /><StyleTag art={a} /></span>
-                <span className="small starter-how">{a.type === 'Painting' ? 'Hangs on a wall' : 'Stands on a pedestal'}</span>
+                <span className="small starter-how">{a.type === 'Painting' ? 'Hangs on a wall' : 'Needs a display stand'}</span>
               </span>
             </button>
           ))}
@@ -344,9 +358,9 @@ function TopBar() {
   const rentWarn = s.money < st.rent && daysToRent <= 2;
   return (
     <div className="topbar">
-      <button className="tb-block tb-name" onClick={() => { if (!ui.placing) setUi({ panel: ui.panel === 'museum' ? null : 'museum', selected: null }); }}>
+      <button className="tb-block tb-name" aria-label="Your level and how to raise it" onClick={() => { if (!ui.placing) setUi({ modal: { type: 'level' } }); }}>
         <span className="tb-title">{s.museumName}</span>
-        <span className="tb-sub">Lv {level}<span className="lvname"> · {LEVEL_NAMES[level - 1]}</span></span>
+        <span className="tb-sub">Lv {level}<span className="lvname"> · {LEVEL_NAMES[level - 1]}</span>{st.prestigeLevel > level && <em className="held"> · 🚧</em>}</span>
         <Bar value={prog} color="#f0b23c" />
       </button>
       <div className="tb-stats">
@@ -390,7 +404,8 @@ function SideInfo() {
   const sc = scenarioOf(s);
   const star = currentStar(s);
   const objs = sc ? objectiveViews(s, st) : [];
-  const req = requestView(s, st);
+  const req = s.request?.accepted ? requestView(s, st) : null;
+  const tip = coachTip();
   return (
     <div className="side-info">
       {sc && (
@@ -430,6 +445,12 @@ function SideInfo() {
           </span>
         </button>
       )}
+      {tip && !ui.placing && (
+        <button className="chip tip" onClick={() => followTip(tip)}>
+          <span className="chip-ico">{tip.icon}</span>
+          <span className="chip-body"><small>Next step</small><b>{tip.text}</b></span>
+        </button>
+      )}
       {s.speed === 0 && s.day === 1 && s.clock === 0 && st.displayed >= 1 && (
         <button className="chip nudge" onClick={() => setSpeed(1)}>
           <span className="chip-ico">▶</span><span className="chip-body"><b>Open the doors</b></span>
@@ -458,15 +479,58 @@ function SideInfo() {
   );
 }
 
+/** take the player to wherever the tip is about */
+function followTip(tip: Tip) {
+  const base = { selected: null, placing: null } as const;
+  if (tip.go === 'stands') setUi({ ...base, panel: 'decor', tab: 'display' });
+  else if (tip.go === 'collection') setUi({ ...base, panel: 'collection' });
+  else if (tip.go === 'desk') setUi({ ...base, panel: 'decor', tab: 'facility' });
+  else if (tip.go === 'level') setUi({ ...base, modal: { type: 'level' } });
+  else if (tip.go === 'money') setUi({ ...base, panel: 'museum', tab: 'money' });
+  else if (tip.go === 'room' && tip.roomId) {
+    const sec = roomInfo(tip.roomId).section.id;
+    setUi({ ...base, sectionId: sec, focusRoom: tip.roomId, panel: 'room' });
+    getView()?.focus(tip.roomId);
+  } else if (tip.go === 'staff') {
+    if (tip.staffId != null) setUi({ ...base, panel: null, selected: { type: 'staff', id: tip.staffId } });
+    else setUi({ ...base, panel: 'museum', tab: 'staff' });
+  }
+}
+
 const Ico = ({ d, flip }: { d: string; flip?: boolean }) => (
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4"
     strokeLinecap="round" strokeLinejoin="round" style={flip ? { transform: 'scaleX(-1)' } : undefined}><path d={d} /></svg>
 );
 const ROTATE = 'M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5';
 
+const HELP_KEY = 'museum-wars-controls-seen';
+const seenHelp = () => { try { return localStorage.getItem(HELP_KEY) === '1'; } catch { return true; } };
 function ViewControls() {
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  // keyboard players get the keys up front; on a phone the hint waits behind the ? button
+  const [help, setHelp] = useState(() => !touch && !seenHelp());
+  const shut = () => { setHelp(false); try { localStorage.setItem(HELP_KEY, '1'); } catch { /* ignore */ } };
   return (
     <div className="view-controls">
+      {help && !ui.panel && !ui.placing && !ui.selected && (
+        <div className="keys-help" role="note">
+          <b>Getting around</b>
+          {touch ? <>
+            <span><i>☝</i> Drag to move</span>
+            <span><i>🤏</i> Pinch to zoom</span>
+            <span><i>🔄</i> Twist two fingers to turn</span>
+            <span><i>🧑</i> Drag a staff member to a room</span>
+          </> : <>
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows: move</span>
+            <span><kbd>Q</kbd><kbd>E</kbd> or right-drag: turn</span>
+            <span><kbd>+</kbd><kbd>−</kbd> or wheel: zoom</span>
+            <span><kbd>Space</kbd> pause · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> speed</span>
+            <span>Drag a staff member to a room</span>
+          </>}
+          <button className="btn small" onClick={shut}>Got it</button>
+        </div>
+      )}
+      <button onClick={() => (help ? shut() : setHelp(true))} aria-label="How to move around"><b>?</b></button>
       <button onClick={() => getView()?.rotate(-1)} aria-label="Rotate left"><Ico d={ROTATE} flip /></button>
       <button onClick={() => getView()?.rotate(1)} aria-label="Rotate right"><Ico d={ROTATE} /></button>
       <button onClick={() => getView()?.zoomBy(0.8)} aria-label="Zoom in"><Ico d="M12 5v14M5 12h14" /></button>
@@ -505,6 +569,18 @@ function Dock() {
 function PlacingBar() {
   const pl = ui.placing!;
   const s = S();
+  if (pl.what === 'staff') {
+    const m = staffer(pl.staffId ?? -1);
+    return (
+      <div className="placing-bar">
+        <div>
+          <b>Sending: {m?.name ?? 'someone'}</b>
+          <small>Tap a room with a blue marker. {m?.role === 'janitor' ? 'They will clean it straight away.' : m?.role === 'guard' ? 'They will watch it today.' : 'They will look after it.'}</small>
+        </div>
+        <button className="btn" onClick={() => setUi({ placing: null, selected: m ? { type: 'staff', id: m.id } : null })}>Cancel</button>
+      </div>
+    );
+  }
   const def = pl.what === 'art' ? null : DECOR_BY_ID[pl.decorId ?? s.decor.find(d => d.uid === pl.uid)?.decorId ?? ''];
   const a = pl.what === 'art' ? art(pl.artId!) : null;
   const name = a ? a.name : def?.name ?? '';
@@ -512,7 +588,7 @@ function PlacingBar() {
   // furniture that is not square can be turned before it is put down
   const turnable = (def && def.kind === 'floor' && def.size && def.size[0] !== def.size[1]);
   const hint = a
-    ? (stand ? `Tap a glowing slot in a ${floorSize(a) === 'large' ? 'plinth' : 'stand or case'}, or a floor spot to add a ${stand.name.toLowerCase()} (${fmt(stand.cost)}).`
+    ? (stand ? `Tap a glowing place in a ${floorSize(a) === 'large' ? 'plinth' : 'pedestal or case'}. No glow? Buy a ${stand.name.toLowerCase()} under Decorate first.`
       : `Tap a glowing wall spot${wallSpan(a) > 1 ? ` (needs ${wallSpan(a)} spaces)` : ''}. Rotate the view for other walls.`)
     : pl.kind === 'wall' ? 'Tap a glowing wall spot. Rotate the view for other walls.'
       : `Tap a glowing floor spot${def?.size ? ` (${def.size[0]}×${def.size[1]} tiles)` : ''}.`;
@@ -573,6 +649,8 @@ function SelectionCard() {
     );
   }
 
+  if (sel.type === 'staff') return <StaffCard id={sel.id} close={close} />;
+
   const p = owned(sel.artId);
   if (!p) return null;
   const a = art(sel.artId);
@@ -580,7 +658,11 @@ function SelectionCard() {
   const room = p.placement ? s.rooms[p.placement.roomId] : null;
   const factor = room?.theme ? (a.style === room.theme ? THEME_MATCH : THEME_MISS) : 1;
   const value = artValue(a);
-  const startPlace = () => setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null });
+  const startPlace = () => {
+    // a piece cannot stand on thin air: the stand comes first
+    if (!p.placement && needsStand(a.id)) { setUi({ modal: { type: 'needStand', artId: a.id } }); return; }
+    setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null });
+  };
   const cond = Math.round(p.cond ?? 100);
   const needs = placementKind(a) === 'wall' ? (wallSpan(a) > 1 ? `${wallSpan(a)} wall spaces` : '1 wall space')
     : floorSize(a) === 'large' ? 'needs a plinth' : 'pedestal or case';
@@ -641,6 +723,172 @@ function SelectionCard() {
   );
 }
 
+/** someone who works here: who they are, where they are, and what to do with them */
+function StaffCard({ id, close }: { id: number; close: () => void }) {
+  const s = S();
+  const m = staffer(id);
+  const [mode, setMode] = useState<'main' | 'rooms' | 'fire'>('main');
+  if (!m) return null;
+  const def = ROLES[m.role];
+  const trouble = staffTrouble(m);
+  const mobile = m.role === 'janitor' || m.role === 'guard' || m.role === 'curator';
+  const rooms = rentedIds(s);
+  const mood = m.morale >= 75 ? 'Happy' : m.morale >= 55 ? 'Content' : m.morale >= 40 ? 'Restless' : 'Unhappy';
+  const sentToday = m.sentDay === s.day;
+  return (
+    <div className="sel-card staff-card">
+      <button className="x" aria-label="Close" onClick={close}>✕</button>
+      <div className="row gap8">
+        <span className="staff-face">{def.icon}</span>
+        <div className="grow">
+          <b className="sel-name">{m.name}</b>
+          <div className="small row gap6 wrap"><span>{def.name}</span><SkillDots n={m.skill} /><span className="muted">{fmt(m.wage)} a day</span></div>
+          <div className="muted small">{m.trait} · {def.does}</div>
+          <div className={'cond' + (m.morale < 40 ? ' low' : '')}><span>Mood: {mood}</span><Bar value={m.morale / 100} color={m.morale < 40 ? '#d8453f' : m.morale < 55 ? '#f0b23c' : '#2f9e63'} /></div>
+        </div>
+      </div>
+      <div className="small"><b>Where:</b> {staffPlace(m)}</div>
+      {trouble && <div className="note">{trouble}{trouble.startsWith('Needs') ? '. Buy one under Decorate → Facilities.' : '. A staff room, and a place to work, cheer people up.'}</div>}
+      {mode === 'main' && (
+        <div className="row gap6 wrap">
+          {mobile && (
+            <button className="btn primary" disabled={m.role === 'janitor' && sentToday}
+              onClick={() => setUi({ placing: { what: 'staff', kind: 'room', staffId: m.id }, panel: null })}>
+              {m.role === 'janitor' && sentToday ? 'Extra round done today' : 'Send to a room'}
+            </button>
+          )}
+          {mobile && rooms.length > 1 && <button className="btn" onClick={() => setMode('rooms')}>Usual rooms</button>}
+          {def.desk && trouble?.startsWith('Needs') && (
+            <button className="btn primary" onClick={() => setUi({ panel: 'decor', tab: 'facility', selected: null })}>Buy their workplace</button>
+          )}
+          <button className="btn" onClick={() => setMode('fire')}>Let go</button>
+        </div>
+      )}
+      {mode === 'main' && mobile && <div className="small muted">Tip: you can also drag {m.name} across the floor and drop them in a room.</div>}
+      {mode === 'rooms' && (
+        <div className="col gap6">
+          <div className="small muted">Tick the rooms {m.name} should keep to. With none ticked they cover {m.role === 'curator' ? 'the best rooms' : 'the whole museum'}, spread thinner.</div>
+          <div className="row gap6 wrap">
+            {rooms.map(rid => (
+              <button key={rid} className={'btn small toggle' + (m.rooms.includes(rid) ? ' on' : '')} onClick={() => toggleStaffRoom(m.id, rid)}>
+                {m.rooms.includes(rid) ? '✓ ' : ''}{roomInfo(rid).room.name}
+              </button>
+            ))}
+          </div>
+          <div className="row gap6 wrap">
+            {m.rooms.length > 0 && <button className="btn ghost" onClick={() => clearStaffRooms(m.id)}>Clear</button>}
+            <button className="btn" onClick={() => setMode('main')}>Done</button>
+          </div>
+        </div>
+      )}
+      {mode === 'fire' && (
+        <div className="row gap6 wrap center">
+          <span className="small">Let {m.name} go for good?</span>
+          <button className="btn danger" onClick={() => { fireStaff(m.id); close(); }}>Yes, let go</button>
+          <button className="btn ghost" onClick={() => setMode('main')}>Keep</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ */
+const CONFETTI = ['#f0b23c', '#c8491f', '#2f9e63', '#5aa9e6', '#b07cd8', '#ff8fa3'];
+/** a burst of paper for the big moments */
+function Confetti({ n = 36 }: { n?: number }) {
+  const [bits] = useState(() => Array.from({ length: n }, (_, i) => ({
+    left: Math.random() * 100, delay: Math.random() * 0.5, dur: 1.6 + Math.random() * 1.4,
+    turn: (Math.random() * 720 - 360) | 0, color: CONFETTI[i % CONFETTI.length], w: 6 + Math.random() * 6,
+  })));
+  return (
+    <div className="confetti" aria-hidden="true">
+      {bits.map((b, i) => (
+        <i key={i} style={{ left: b.left + '%', width: b.w, height: b.w * 1.6, background: b.color,
+          animationDelay: b.delay + 's', animationDuration: b.dur + 's', ['--turn' as string]: b.turn + 'deg' }} />
+      ))}
+    </div>
+  );
+}
+/** confetti and a fanfare, once per moment */
+function Fanfare() {
+  useEffect(() => { fx.sound?.('cheer'); }, []);
+  return <Confetti n={48} />;
+}
+
+/** a banner for goals, objectives and challenges met */
+function Cheers() {
+  const c = fx.cheers[0];
+  const id = c?.id;
+  useEffect(() => {
+    if (id == null) return;
+    fx.sound?.('cheer');
+    const t = setTimeout(() => endCheer(id), 3600);
+    return () => clearTimeout(t);
+  }, [id]);
+  if (!c) return null;
+  return (
+    <div className="cheer-wrap" key={c.id}>
+      <Confetti />
+      <button className="cheer" onClick={() => endCheer(c.id)}>
+        <span className="cheer-ico">{c.icon}</span>
+        <span className="cheer-body">
+          <b>{c.title}</b>
+          <span>{c.text}</span>
+          {c.reward && <em>{c.reward}</em>}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function LevelModal({ close }: { close: () => void }) {
+  const s = S();
+  const st = stats();
+  const level = Math.max(s.level, st.level);
+  const next = LEVELS[level];
+  const floor = LEVELS[level - 1];
+  const prestige = Math.round(st.prestige);
+  const go = (q: { decor?: string; role?: string }) => {
+    if (q.decor) setUi({ modal: null, selected: null, panel: 'decor', tab: DECOR_BY_ID[q.decor]?.cat === 'display' ? 'display' : 'facility' });
+    else setUi({ modal: null, selected: null, panel: 'museum', tab: 'staff' });
+  };
+  return (
+    <Modal onClose={close}>
+      <div className="event-ico">🏛️</div>
+      <h2>Level {level} · {LEVEL_NAMES[level - 1]}</h2>
+      {next ? <>
+        <div className="level-bar">
+          <Bar value={Math.max(0, Math.min(1, (st.prestige - floor) / (next - floor)))} color="#f0b23c" />
+          <small>⭐ {prestige.toLocaleString('en-US')} of {next.toLocaleString('en-US')} prestige</small>
+        </div>
+        <div className="obj-list left">
+          <b>To reach level {level + 1}</b>
+          <span className={'obj' + (st.prestige >= next ? ' done' : '')}><i>{st.prestige >= next ? '✓' : '○'}</i><span>{next.toLocaleString('en-US')} prestige</span></span>
+          {st.nextReqs.map((q, i) => (
+            <span key={i} className={'obj' + (q.met ? ' done' : '')}>
+              <i>{q.met ? '✓' : '○'}</i><span>{q.text}</span>
+              {!q.met && <button className="link" onClick={() => go(q)}>{q.decor ? 'Buy' : 'Hire'}</button>}
+            </span>
+          ))}
+        </div>
+        {(LEVEL_UNLOCKS[level + 1] ?? []).length > 0 && (
+          <div className="obj-list left">
+            <b>Level {level + 1} unlocks</b>
+            {LEVEL_UNLOCKS[level + 1].map((u, i) => <span key={i} className="obj"><i>🔓</i><span>{u}</span></span>)}
+          </div>
+        )}
+      </> : <p>The top of the ladder. There is nowhere higher to climb.</p>}
+      <div className="howto">
+        <p><b>How prestige grows.</b> Every piece on show adds its appeal (⭐ on its card). Rarer pieces add far more.</p>
+        <p><b>Rooms multiply it.</b> A room with more stars makes its pieces count for more. Themes add +50% to matching pieces.</p>
+        <p><b>Word of mouth lifts it.</b> Happy visitors, fair tickets and clean rooms spread the word.</p>
+        <p><b>Bigger levels need more than art.</b> Restrooms, a shop, staff and somewhere for them to work. They take space, which is why museums move.</p>
+      </div>
+      <button className="btn big primary" onClick={close}>OK</button>
+    </Modal>
+  );
+}
+
 /* ------------------------------------------------------------ */
 function Modals() {
   const s = S();
@@ -672,6 +920,8 @@ function Modals() {
     const leave = (then: () => void) => { ackWin(); setUi({ panel: null, selected: null, placing: null, modal: null }); then(); };
     return (
       <Modal>
+        <Fanfare key={'star' + s.sc.star} />
+        <div className="fanfare-title">Chapter complete!</div>
         <StarRow n={s.sc.star} big />
         <h2>{got.title}</h2>
         <p>{got.done}</p>
@@ -682,7 +932,7 @@ function Modals() {
         )}
         {gift && <div className="row center gap8"><ArtThumb art={gift} size={84} /><div className="col gap4"><b>{gift.name}</b><RarityTag art={gift} /></div></div>}
         <p className="muted small">Day {s.day}. {s.sc.star === 1 && nextScn ? `${nextScn.name} is now open. ` : ''}
-          {upcoming ? `Next chapter here: ${upcoming.title}.` : 'This museum is complete.'}</p>
+          {upcoming ? `A new chapter opens: ${upcoming.title}.` : 'This museum is complete.'}</p>
         <div className="col gap8">
           <button className="btn big primary" onClick={ackWin}>{upcoming ? 'Keep going here' : 'Keep playing here'}</button>
           {nextScn && <button className="btn big" onClick={() => leave(() => {
@@ -697,15 +947,41 @@ function Modals() {
   }
   if (s.eventCard) {
     const e = s.eventCard;
+    const pic = e.artId ?? e.show;
+    const level = e.fanfare === 'level';
     return (
-      <Modal>
-        <div className="event-ico">{e.icon}</div>
-        <h2>{e.title}</h2>
-        <p>{e.text}</p>
-        {e.artId && <div className="row center gap8"><ArtThumb art={art(e.artId)} size={96} /><div className="col gap4"><b>{art(e.artId).name}</b><RarityTag art={art(e.artId)} /></div></div>}
+      <Modal key={e.id}>
+        {e.fanfare && <Fanfare />}
+        <div className={'event-ico' + (e.fanfare ? ' bounce' : '')}>{e.icon}</div>
+        <h2 className={level ? 'level-up' : ''}>{e.title}</h2>
+        {e.sub && <div className="event-sub">{e.sub}</div>}
+        {e.text.split('\n\n').map((para, i) => <p key={i}>{para}</p>)}
+        {pic && (
+          <div className="row center gap8">
+            <ArtThumb art={art(pic)} size={96} />
+            <div className="col gap4 left-text"><b>{art(pic).name}</b><span className="row gap4 wrap"><RarityTag art={art(pic)} /><StyleTag art={art(pic)} /></span>
+              {!e.artId && <small className="muted">Catalogue value {fmt(artValue(art(pic)))}</small>}</div>
+          </div>
+        )}
+        {e.list && e.list.length > 0 && (
+          <div className="obj-list left">
+            {level && <b>Unlocks</b>}
+            {e.list.map((line, i) => <span key={i} className="obj"><i>{level ? '🔓' : '·'}</i><span>{line}</span></span>)}
+          </div>
+        )}
         {e.money != null && <div className={'event-money ' + (e.money >= 0 ? 'good' : 'bad')}>{e.money >= 0 ? '+' : ''}{fmt(e.money)}</div>}
-        {e.buzz != null && <div className={'event-money ' + (e.buzz >= 0 ? 'good' : 'bad')}>{e.buzz >= 0 ? '+' : ''}{e.buzz} buzz</div>}
-        <button className="btn big primary" onClick={dismissEvent}>OK</button>
+        {e.buzz != null && <div className={'event-money ' + (e.buzz >= 0 ? 'good' : 'bad')}>{e.buzz >= 0 ? '+' : ''}{e.buzz} word of mouth</div>}
+        {e.choices?.length ? (
+          <div className="col gap8">
+            {e.choices.map((c, i) => (
+              <button key={c.id} className={'btn big choice' + (i === 0 ? ' primary' : '')} disabled={!!c.disabled} onClick={() => chooseEvent(c.id)}>
+                <span>{c.label}</span>
+                {(c.disabled || c.note) && <small>{c.disabled || c.note}</small>}
+              </button>
+            ))}
+          </div>
+        ) : <button className="btn big primary" onClick={dismissEvent}>{level ? 'Onwards!' : 'OK'}</button>}
+        {s.cardQueue.length > 0 && <small className="muted">{s.cardQueue.length} more to read</small>}
       </Modal>
     );
   }
@@ -753,15 +1029,37 @@ function Modals() {
       </Modal>
     );
   }
+  if (m.type === 'level') return <LevelModal close={close} />;
+  if (m.type === 'needStand') {
+    const a = art(m.artId);
+    const stand = standFor(a);
+    const large = floorSize(a) === 'large';
+    return (
+      <Modal onClose={close}>
+        <div className="row center"><ArtThumb art={a} size={84} /><span className="arrow-then">→</span><DecorThumb def={stand} size={84} /></div>
+        <h2>First, a display stand</h2>
+        <p><b>{a.name}</b> cannot sit on the bare floor. {large
+          ? 'A statue this size needs a plinth.'
+          : 'Small pieces go on a pedestal, or share a display case.'}</p>
+        <div className="obj-list left">
+          <span className="obj"><i>1</i><span>Open <b>Decorate → Stands</b> and buy a {stand.name.toLowerCase()} ({fmt(stand.cost)}).</span></span>
+          <span className="obj"><i>2</i><span>Tap a glowing floor spot to put it down.</span></span>
+          <span className="obj"><i>3</i><span>Come back to your <b>Collection</b> and place the piece in it.</span></span>
+        </div>
+        <p className="muted small">Paintings need no stand: they hang straight on the wall.</p>
+        <div className="row gap8 center">
+          <button className="btn big primary" onClick={() => setUi({ modal: null, selected: null, panel: 'decor', tab: 'display' })}>Show me the stands</button>
+          <button className="btn big" onClick={close}>Later</button>
+        </div>
+      </Modal>
+    );
+  }
   if (m.type === 'settings') {
     return (
       <Modal onClose={close}>
         <h2>{s.museumName}</h2>
         <p className="muted">Day {s.day} · {s.lifetimeVisitors.toLocaleString('en-US')} visitors so far. The game saves itself every day.</p>
         <div className="col gap8">
-          <button className="btn big" onClick={() => { const n = autoPlace(ui.sectionId); checkProgress(); toast('info', n ? `Placed ${n} pieces.` : 'Nothing to place, or no room.'); close(); }}>
-            Auto-place stored pieces
-          </button>
           <button className="btn big" onClick={() => {
             if (saveGame()) toast('good', 'Saved.'); else toast('bad', 'Could not save. Your browser storage may be full or blocked.');
             close();
@@ -785,12 +1083,13 @@ function HowTo() {
   if (!open) return <button className="link center-text" onClick={() => setOpen(true)}>How to play</button>;
   return (
     <div className="howto">
-      <p><b>Show pieces.</b> Paintings hang on walls, everything else stands on the floor.</p>
-      <p><b>Make rooms nice.</b> Decor, floors, paint and light raise room quality and word of mouth.</p>
+      <p><b>Show pieces.</b> Paintings hang on walls. Everything else needs a display stand first: buy one under Decorate, then place the piece in it.</p>
+      <p><b>Stars.</b> Art fills a room up to 3 stars. The fourth needs an Epic piece in the room, the fifth a Legend. Decoration and comfort add to what the art has earned.</p>
       <p><b>Theme a room.</b> Matching pieces earn +50%, others lose a quarter.</p>
-      <p><b>Pay the rent.</b> Due every 7th night. Bigger places cost more but bring bigger crowds.</p>
-      <p><b>Grow.</b> Auctions, donors and expeditions bring new pieces.</p>
-      <p className="muted small">Drag to pan · pinch or scroll to zoom · Space pause · 1 2 3 speed · Q E rotate</p>
+      <p><b>Staff are people.</b> Tap one to see them. Drag a janitor to a dirty room, or give each their usual rooms.</p>
+      <p><b>Levels.</b> Tap your museum's name (top left) to see what the next level needs.</p>
+      <p><b>Pay the rent.</b> Due every 7th night. Bigger places cost more but bring bigger crowds and room for facilities.</p>
+      <p className="muted small">Move: drag, or W A S D / arrows · Zoom: pinch, wheel, + − · Turn: Q E, right-drag, or twist two fingers · Space pause · 1 2 3 speed</p>
     </div>
   );
 }

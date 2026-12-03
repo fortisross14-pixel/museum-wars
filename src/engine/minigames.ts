@@ -155,7 +155,7 @@ export interface DigBoard {
   done: boolean;
 }
 
-export function makeDig(tier: number): DigBoard {
+export function makeDig(tier: number, extraDigs = 0): DigBoard {
   const t = DIG_TIERS[tier];
   const n = t.size * t.size;
   const cells: DigCell[] = Array.from({ length: n }, () => ({ kind: 'empty' as CellKind, dug: false, hint: 0 }));
@@ -165,7 +165,7 @@ export function makeDig(tier: number): DigBoard {
   cells[free()].kind = 'relic';
   for (let i = 0; i < t.caches; i++) cells[free()].kind = 'cache';
   for (let i = 0; i < t.rocks; i++) cells[free()].kind = 'rock';
-  const board: DigBoard = { size: t.size, cells, digsLeft: t.digs, relicFound: false, cachesFound: 0, done: false };
+  const board: DigBoard = { size: t.size, cells, digsLeft: t.digs + extraDigs, relicFound: false, cachesFound: 0, done: false };
   return board;
 }
 /** Manhattan distance from cell i to the nearest find still buried */

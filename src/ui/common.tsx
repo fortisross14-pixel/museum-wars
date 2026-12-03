@@ -36,12 +36,14 @@ export function StyleTag({ art }: { art: Artifact }) {
   return <span className="tag tag-style" style={{ borderColor: s.color }}><i style={{ color: s.color }}>{s.icon}</i> {s.name}</span>;
 }
 
-export function Stars({ value }: { value: number }) {
+/** `cap` dims the stars a room cannot reach until it shows a rarer piece */
+export function Stars({ value, cap }: { value: number; cap?: number }) {
   const out: ReactNode[] = [];
   for (let i = 1; i <= 5; i++) {
-    out.push(<span key={i} className={value >= i ? 'star on' : value >= i - 0.5 ? 'star half' : 'star'}>★</span>);
+    const shut = cap != null && cap > 0 && i - 0.5 > cap;
+    out.push(<span key={i} className={value >= i ? 'star on' : value >= i - 0.5 ? 'star half' : shut ? 'star shut' : 'star'}>★</span>);
   }
-  return <span className="stars">{out}</span>;
+  return <span className="stars" title={cap ? `Up to ${cap} stars with the pieces on show` : undefined}>{out}</span>;
 }
 
 export function Bar({ value, color }: { value: number; color?: string }) {

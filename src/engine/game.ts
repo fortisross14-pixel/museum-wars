@@ -3,25 +3,27 @@
    ============================================================ */
 import type {
   Artifact, GameState, OwnedPiece, Placement, PieceSource, RoomState, Side, StyleId, LedgerDay, DecorDef,
+  GameEventCard, Staffer, Role,
 } from '../data/types';
 import { ARTIFACTS } from '../data/artifacts';
 import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING } from '../data/decor';
 import { ARTIFACT_BY_ID } from '../data/artifacts';
-import { RARITY_BANDS, rarityIndex, placementKind, STYLES, wallSpan, floorSize } from '../data/styles';
+import { RARITY_BANDS, rarityIndex, rarityOf, placementKind, STYLES, STYLE_IDS, wallSpan, floorSize } from '../data/styles';
 import {
   HOUSES, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
-  LEVEL_UNLOCKS, UNLOCK, RIVALS, STORY, OPENING,
+  LEVEL_UNLOCKS, LEVEL_REQS, LEVELS, UNLOCK, RIVALS, STORY, OPENING, ROLES, STAFF_NAMES, STAFF_TRAITS, RESEARCH, SETTING_RESEARCH_COST,
 } from '../data/world';
+import type { ResearchDef } from '../data/world';
 import {
-  S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave, writeProgress,
+  S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave, writeProgress, cheer,
 } from './store';
 import type { Mode } from './store';
 import { SCENARIO_BY_ID } from '../data/scenarios';
-import { scenarioOf, judge, currentStar, rulesOf, makeRequest } from './scenario';
+import { scenarioOf, judge, currentStar, rulesOf, makeRequest, objectiveText } from './scenario';
 import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
-  playerRank, nice, STAFF_LEVEL, RESTORE_PER_DAY,
+  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess,
 } from './econ';
 import { roomGeo, allRooms, tkey, wkey, roomInfo, DX, DZ } from './layout';
 import { GOALS } from './goals';
@@ -29,7 +31,7 @@ import { GOALS } from './goals';
 export const DAY_SECONDS = 30;
 export const START_MONEY = 2500;
 /** bumped whenever room shapes or the placement model change, so old saves are re-housed */
-export const LAYOUT_REV = 2;
+export const LAYOUT_REV = 3;
 const rnd = Math.random;
 const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rnd() * arr.length)];
 const randInt = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
@@ -44,9 +46,17 @@ function freshRooms(buildingId: string): Record<string, RoomState> {
   const b = BUILDING_BY_ID[buildingId];
   const out: Record<string, RoomState> = {};
   allRooms(b).forEach((r, i) => {
-    out[r.id] = { id: r.id, rented: i === 0, theme: null, floor: 'concrete', wall: 'plaster', lighting: 0 };
+    out[r.id] = { id: r.id, rented: i === 0, theme: null, floor: 'concrete', wall: 'plaster', lighting: 0, dirt: 0 };
   });
   return out;
+}
+/** a tile by the front door of a building's first room, for the donation box */
+function doorSpot(buildingId: string): Placement {
+  const first = allRooms(BUILDING_BY_ID[buildingId])[0];
+  const geo = roomGeo(first.id);
+  const spot = geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)) && geo.walls.some(w => w.x === t.x && w.z === t.z && w.side === 'S'))
+    ?? geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)))!;
+  return { roomId: first.id, kind: 'floor', x: spot.x, z: spot.z, rot: 0 };
 }
 const emptyDay = (day: number): LedgerDay =>
   ({ day, visitors: 0, tickets: 0, donations: 0, shop: 0, loans: 0, rent: 0, wages: 0, other: 0 });
@@ -61,16 +71,17 @@ function blankState(name: string): GameState {
     buildingId: 'shop',
     rooms: freshRooms('shop'),
     pieces: [],
-    decor: [{ uid: 1, decorId: 'donation_box', placement: { roomId: 'shop-front', kind: 'floor', x: 5, z: 10, rot: 0 } }],
+    decor: [{ uid: 1, decorId: 'donation_box', placement: doorSpot('shop') }],
     nextUid: 2,
     ticket: 3,
-    autoTicket: true,
+    autoTicket: false,
     buzz: 30,
     marketingDays: 0,
     rentStrikes: 0,
     gameOver: false,
     sales: [], donations: [], loanRequests: [], expeditions: [],
     eventCard: null,
+    cardQueue: [],
     today: emptyDay(1),
     ledger: [],
     lifetimeVisitors: 0,
@@ -85,8 +96,9 @@ function blankState(name: string): GameState {
     sc: { star: 0, done: [], counters: {}, seen: true, starDays: [] },
     request: null,
     nextRequestDay: 5,
-    staff: { janitors: 0, guards: 0, restorers: 0 },
-    dirt: 0,
+    staffers: [],
+    candidates: [],
+    research: { points: 0, done: [], active: null },
     layoutRev: LAYOUT_REV,
   };
 }
@@ -109,11 +121,7 @@ export function newScenario(id: string) {
   s.rooms = freshRooms(sc.buildingId);
   if (sc.rules?.freeEntry) { s.ticket = 0; s.autoTicket = false; }
   // the donation box goes by the front door of whatever building this is
-  const first = allRooms(BUILDING_BY_ID[sc.buildingId])[0];
-  const geo = roomGeo(first.id);
-  const spot = geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)) && geo.walls.some(w => w.x === t.x && w.z === t.z && w.side === 'S'))
-    ?? geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)))!;
-  s.decor = [{ uid: 1, decorId: 'donation_box', placement: { roomId: first.id, kind: 'floor', x: spot.x, z: spot.z, rot: 0 } }];
+  s.decor = [{ uid: 1, decorId: 'donation_box', placement: doorSpot(sc.buildingId) }];
   setState(s);
   for (const grp of sc.pieces) {
     for (let i = 0; i < grp.count; i++) {
@@ -134,6 +142,7 @@ function beginPlay() {
     ? { id: s.nextUid++, icon: sc.icon, title: sc.name, text: sc.story }
     : { id: s.nextUid++, ...OPENING };
   rollMarket(true);
+  rollCandidates(s);
   backupSave(s.mode, s.scenarioId);     // keep the previous run's save, just in case
   saveGame();
 }
@@ -168,7 +177,7 @@ function sanitize(p: Partial<GameState>): GameState {
   s.day = Math.max(1, Math.floor(num(p.day, 1)));
   s.clock = Math.min(0.999, Math.max(0, num(p.clock, 0)));
   s.ticket = Math.max(0, Math.round(num(p.ticket, 3)));
-  s.autoTicket = p.autoTicket !== false;
+  s.autoTicket = p.autoTicket === true && num(p.layoutRev, 1) === LAYOUT_REV;   // older saves priced themselves: now it is the player's call
   s.buzz = Math.min(100, Math.max(0, num(p.buzz, 30)));
   s.marketingDays = Math.max(0, num(p.marketingDays, 0));
   s.rentStrikes = Math.max(0, num(p.rentStrikes, 0));
@@ -188,7 +197,7 @@ function sanitize(p: Partial<GameState>): GameState {
     seen: sc0.seen !== false,
     starDays: arr<number>(sc0.starDays).filter(n => Number.isFinite(n)),
   };
-  s.request = p.request && typeof p.request === 'object' && p.request.objective ? p.request : null;
+  s.request = p.request && typeof p.request === 'object' && p.request.objective ? { ...p.request, accepted: p.request.accepted !== false } : null;
   s.nextRequestDay = num(p.nextRequestDay, s.day + 4);
   if (s.mode === 'scenario' && SCENARIO_BY_ID[s.scenarioId!]?.rules?.freeEntry) { s.ticket = 0; s.autoTicket = false; }
   s.goalsDone = arr<string>(p.goalsDone).filter(g => typeof g === 'string');
@@ -210,15 +219,40 @@ function sanitize(p: Partial<GameState>): GameState {
       floor: r.floor && FLOOR_BY_ID[r.floor] ? r.floor : 'concrete',
       wall: r.wall && WALL_BY_ID[r.wall] ? r.wall : 'plaster',
       lighting: Math.min(LIGHTING.length - 1, Math.max(0, Math.floor(num(r.lighting, 0)))),
+      dirt: Math.min(1, Math.max(0, num(r.dirt, num((p as { dirt?: number }).dirt, 0)))),
     };
   }
   s.rooms = fresh;
 
-  // people and upkeep
-  const st0 = (p.staff && typeof p.staff === 'object' ? p.staff : {}) as Partial<GameState['staff']>;
-  const whole = (v: unknown) => Math.max(0, Math.floor(num(v, 0)));
-  s.staff = { janitors: whole(st0.janitors), guards: whole(st0.guards), restorers: whole(st0.restorers) };
-  s.dirt = Math.min(1, Math.max(0, num(p.dirt, 0)));
+  // people, research and upkeep
+  s.nextUid = Math.max(2, num(p.nextUid, 2));
+  const person = (m: Staffer): Staffer => ({
+    id: num(m.id, 0), role: m.role, name: typeof m.name === 'string' ? m.name : 'Sam',
+    skill: Math.min(3, Math.max(1, Math.round(num(m.skill, 1)))),
+    wage: Math.max(0, num(m.wage, ROLES[m.role].wages[0])),
+    rooms: arr<string>(m.rooms).filter(id => fresh[id]?.rented),
+    morale: Math.min(100, Math.max(0, num(m.morale, 70))),
+    trait: typeof m.trait === 'string' ? m.trait : '', hiredDay: num(m.hiredDay, 1),
+  });
+  const people = (v: unknown) => arr<Staffer>(v).filter(m => m && typeof m === 'object' && m.role in ROLES).map(person);
+  s.staffers = people(p.staffers);
+  s.candidates = people(p.candidates);
+  for (const m of [...s.staffers, ...s.candidates]) s.nextUid = Math.max(s.nextUid, m.id + 1);
+  // older saves counted their staff instead of naming them
+  const counted = (p as { staff?: Record<string, number> }).staff;
+  if (counted && typeof counted === 'object' && !Array.isArray(p.staffers)) {
+    for (const [k, role] of [['janitors', 'janitor'], ['guards', 'guard'], ['restorers', 'restorer']] as [string, Role][]) {
+      for (let i = 0; i < Math.min(12, Math.max(0, Math.floor(num(counted[k], 0)))); i++) s.staffers.push(makeStaffer(s, role, 1));
+    }
+  }
+  delete (s as unknown as Record<string, unknown>).staff;
+  delete (s as unknown as Record<string, unknown>).dirt;
+  const r0 = (p.research && typeof p.research === 'object' ? p.research : {}) as Partial<GameState['research']>;
+  s.research = {
+    points: Math.max(0, num(r0.points, 0)),
+    done: arr<string>(r0.done).filter(id => !!researchDef(id)),
+    active: typeof r0.active === 'string' && researchDef(r0.active) ? r0.active : null,
+  };
   s.today.wages = num(s.today.wages, 0);
   for (const d of s.ledger) d.wages = num(d.wages, 0);
 
@@ -231,6 +265,7 @@ function sanitize(p: Partial<GameState>): GameState {
   }).map(x => ({ ...x, cond: Math.min(100, Math.max(0, num(x.cond, 100))) }));
   let decor = arr<GameState['decor'][number]>(p.decor).filter(d => d && DECOR_BY_ID[d.decorId] && d.placement);
 
+  let rebuilt = false;
   if (num(p.layoutRev, 1) !== LAYOUT_REV) {
     // an older save: the rooms have been rebuilt bigger, so everything is re-housed.
     // Pieces go to storage and furniture is refunded in full.
@@ -242,9 +277,7 @@ function sanitize(p: Partial<GameState>): GameState {
     s.layoutRev = LAYOUT_REV;
     if (s.started) {
       s.news.push({ day: s.day, kind: 'info', text: `The museum was rebuilt with bigger rooms. Your pieces are in storage and your furniture was refunded (${fmt(refund)}).` });
-      s.eventCard = { id: Math.max(num(p.nextUid, 2), 2), icon: '🏗️', title: 'Bigger rooms',
-        text: 'The builders have been in: every room is larger, pieces now stand in display stands, and you can hire staff. Your collection is in storage and your old furniture was refunded.',
-        money: 0 };
+      rebuilt = true;
     }
   }
 
@@ -289,8 +322,7 @@ function sanitize(p: Partial<GameState>): GameState {
     }
     if (!ok) x.placement = null;
   }
-  s.nextUid = Math.max(num(p.nextUid, 2), ...s.decor.map(d => d.uid + 1), 2);
-  if (s.eventCard && s.eventCard.title === 'Bigger rooms') s.eventCard.id = s.nextUid++;
+  s.nextUid = Math.max(s.nextUid, ...s.decor.map(d => d.uid + 1), 2);
 
   // market
   s.sales = arr<GameState['sales'][number]>(p.sales).filter(x => x && HOUSES.some(h => h.id === x.houseId))
@@ -299,9 +331,19 @@ function sanitize(p: Partial<GameState>): GameState {
   s.donations = arr<GameState['donations'][number]>(p.donations).filter(x => x && ARTIFACT_BY_ID[x.artId] && !seen.has(x.artId));
   s.loanRequests = arr<GameState['loanRequests'][number]>(p.loanRequests).filter(x => x && seen.has(x.artId));
   s.expeditions = arr<GameState['expeditions'][number]>(p.expeditions).filter(x => x && SITE_BY_ID[x.siteId] && DIG_TIERS[x.tier]);
-  if (s.eventCard?.title !== 'Bigger rooms') {
-    s.eventCard = p.eventCard && (!p.eventCard.artId || ARTIFACT_BY_ID[p.eventCard.artId]) ? p.eventCard : null;
+  const cardOk = (c: GameEventCard | null | undefined): c is GameEventCard =>
+    !!c && typeof c === 'object' && typeof c.title === 'string' && (!c.artId || !!ARTIFACT_BY_ID[c.artId]) && (!c.show || !!ARTIFACT_BY_ID[c.show]);
+  s.eventCard = cardOk(p.eventCard) ? p.eventCard : null;
+  s.cardQueue = arr<GameEventCard>(p.cardQueue).filter(cardOk).slice(0, 8);
+  if (s.request && !s.request.accepted && s.eventCard?.key !== 'request' && !s.cardQueue.some(c => c.key === 'request')) s.request = null;
+  if (rebuilt) {
+    const card: GameEventCard = { id: s.nextUid++, icon: '🏗️', title: 'Bigger rooms, bigger plans', key: 'rebuilt',
+      text: 'The builders have been in again. Every room is larger, so there is space to walk between the stands and the benches. Your collection is in storage and your old furniture was refunded.',
+      list: ['Buy a display stand first, then put a piece in it', 'Staff are people now: hire them, pick them up, give them rooms', 'New: restrooms, staff room, research lab and more', 'The ticket price is yours to set'] };
+    if (s.eventCard) s.cardQueue.unshift(s.eventCard);
+    s.eventCard = card;
   }
+  if (!s.candidates.length && s.started) rollCandidates(s);
   return s;
 }
 
@@ -337,7 +379,11 @@ function taken(): Set<string> {
   const t = new Set(s.pieces.map(p => p.artId));
   for (const sale of s.sales) for (const l of sale.lots) t.add(l);
   for (const d of s.donations) t.add(d.artId);
-  if (s.eventCard?.artId) t.add(s.eventCard.artId);
+  for (const c of [s.eventCard, ...s.cardQueue]) {
+    if (c?.artId) t.add(c.artId);
+    if (c?.show) t.add(c.show);
+    if (typeof c?.data?.artId === 'string') t.add(c.data.artId);
+  }
   return t;
 }
 export function pickArt(
@@ -461,6 +507,11 @@ function endDay() {
   s.buzz += (st.buzzTarget - s.buzz) * 0.1;
   if (s.marketingDays > 0) s.marketingDays--;
 
+  if (s.day % 4 === 0) rollCandidates(s);
+  // the ticket is the player's to set: just say so when it has fallen well behind
+  if (!s.autoTicket && !rulesOf(s)?.freeEntry && s.day % 7 === 3 && st.displayed >= 3 && s.ticket < fairTicket() * 0.6) {
+    news('info', `Visitors say they would happily pay more. A fair ticket is now about ${fmt(fairTicket())}.`);
+  }
   rollMarket(false);
   maybeEvent();
   rollRequest();
@@ -469,25 +520,37 @@ function endDay() {
   notify();
 }
 
-/** the daily round: wages, dirt, wear on the collection, repairs and the odd incident */
+/** the daily round: wages, dirt, wear on the collection, repairs, research and the odd incident */
 function upkeep(finished: number) {
   const s = S();
   const st = stats();
   // wages
   if (st.wagesPerDay > 0) { s.money -= st.wagesPerDay; s.today.wages += st.wagesPerDay; }
-  // dirt builds when more people come through than can be cleaned up after
+  // each room gets its share of the crowd, and dirt builds where more come through than are cleaned up after
   const visitors = s.ledger[s.ledger.length - 1]?.visitors ?? 0;
-  const load = visitors / st.cleanCap;
-  s.dirt = load <= 1 ? Math.max(0, s.dirt - 0.2 * (1.2 - load)) : Math.min(1, s.dirt + Math.min(0.25, (load - 1) * 0.12));
-  if (finished % 3 === 0) {
-    if (s.dirt > 0.4) news('bad', s.level >= STAFF_LEVEL.janitors ? 'The museum is getting dirty. A janitor or a few bins would help.' : 'The museum is getting dirty. A few bins would help.');
-    else if (st.security < 0.6 && st.displayed >= 4 && s.level >= STAFF_LEVEL.guards) news('info', 'The galleries are thinly watched. Consider hiring a guard.');
+  let worst: string | null = null;
+  for (const id of Object.keys(st.rooms)) {
+    const rs = s.rooms[id];
+    const load = mess(visitors) * st.share[id] / Math.max(1, st.cleanCap[id]);
+    rs.dirt = load <= 1 ? Math.max(0, rs.dirt - 0.2 * (1.2 - load)) : Math.min(1, rs.dirt + Math.min(0.25, (load - 1) * 0.12));
+    if (rs.dirt > 0.4 && (!worst || rs.dirt > s.rooms[worst].dirt)) worst = id;
   }
-  // pieces on show wear slowly, faster in a dirty museum
-  const wear = 0.3 * (1 + s.dirt);
-  for (const p of s.pieces) if (p.placement && isHome(p, s.day)) p.cond = Math.max(15, (p.cond ?? 100) - wear);
+  if (finished % 3 === 0) {
+    if (worst) {
+      const name = roomInfo(worst).room.name;
+      news('bad', s.staffers.some(m => m.role === 'janitor') ? `The ${name} is getting dirty. Send a janitor there, or add bins.`
+        : s.level >= ROLES.janitor.level ? `The ${name} is getting dirty. A janitor or a few bins would help.`
+          : `The ${name} is getting dirty. A few bins would help.`);
+    } else if (st.security < 0.6 && st.displayed >= 4 && s.level >= ROLES.guard.level) news('info', 'The galleries are thinly watched. Consider hiring a guard.');
+  }
+  // pieces on show wear slowly, faster in a dirty room
+  const care = s.research.done.includes('conservation') ? 0.6 : 1;
+  for (const p of s.pieces) {
+    if (!p.placement || !isHome(p, s.day)) continue;
+    p.cond = Math.max(15, (p.cond ?? 100) - 0.3 * (1 + (s.rooms[p.placement.roomId]?.dirt ?? 0)) * care);
+  }
   // restorers work on the worst pieces first
-  let work = Math.min(s.staff.restorers, st.desks) * RESTORE_PER_DAY;
+  let work = st.restoreRate;
   if (work > 0) {
     for (const p of [...s.pieces].sort((a, b) => (a.cond ?? 100) - (b.cond ?? 100))) {
       const c = p.cond ?? 100;
@@ -496,47 +559,231 @@ function upkeep(finished: number) {
       p.cond = c + fix; work -= fix;
     }
   }
-  // an under-watched museum invites trouble
+  // researchers
+  if (st.researchRate > 0) { s.research.points += st.researchRate; advanceResearch(); }
+  staffDay(finished);
+
+  // an under-watched room invites trouble
   const shown = s.pieces.filter(p => p.placement && isHome(p, s.day) && !p.returnDay);
-  if (finished >= 8 && shown.length >= 4 && !s.eventCard && rnd() < 0.08 * (1 - st.security)) {
-    const p = pick(shown);
-    const a = art(p.artId);
-    if (rnd() < 0.65) {
-      p.cond = Math.max(15, (p.cond ?? 100) - 35);
-      s.eventCard = { id: s.nextUid++, icon: '🖍️', title: 'Vandalism',
-        text: `Someone took a crayon to ${a.name} while nobody was watching. It needs restoring. More guards would help.` };
-    } else {
-      const pay = nice(artValue(a) * 0.4);
-      s.pieces.splice(s.pieces.indexOf(p), 1);
-      s.loanRequests = s.loanRequests.filter(r => r.artId !== p.artId);
-      s.eventCard = { id: s.nextUid++, icon: '🕵️', title: 'A theft in the night',
-        text: `${a.name} is gone. The insurers pay out part of its value. More guards would help.`, money: pay };
-      bumpLayout();
+  if (finished >= 8 && shown.length >= 4 && !s.eventCard) {
+    const risk = (p: OwnedPiece) => 1 - (st.rooms[p.placement!.roomId]?.security ?? 1);
+    const total = shown.reduce((n, p) => n + risk(p), 0);
+    if (total > 0 && rnd() < 0.08 * total / shown.length) {
+      let r = rnd() * total;
+      const p = shown.find(x => (r -= risk(x)) <= 0) ?? shown[0];
+      const a = art(p.artId), where = roomInfo(p.placement!.roomId).room.name;
+      const vandal = rnd() < 0.65;
+      if (vandal) {
+        p.cond = Math.max(15, (p.cond ?? 100) - 35);
+        pushCard({ icon: '🖍️', title: 'Vandalism', show: a.id,
+          text: `Someone took a crayon to ${a.name} in the ${where} while nobody was watching. It needs restoring. A guard on that room would help.` });
+      } else {
+        const pay = nice(artValue(a) * 0.4);
+        s.pieces.splice(s.pieces.indexOf(p), 1);
+        s.loanRequests = s.loanRequests.filter(q => q.artId !== p.artId);
+        pushCard({ icon: '🕵️', title: 'A theft in the night', show: a.id,
+          text: `${a.name} is gone from the ${where}. The insurers pay out part of its value. A guard on that room would help.`, money: pay });
+        bumpLayout();
+      }
+      news('bad', `${vandal ? 'Vandalism' : 'A theft'} in the ${where}: ${a.name}.`, false);
     }
-    news('bad', s.eventCard.title + ': ' + a.name, false);
   }
+  // something bought at the back door comes to light
+  const shady = s.pieces.find(p => (p.hot || p.fake) && s.day - p.acquiredDay >= 4);
+  if (shady && !s.eventCard && rnd() < 0.1) {
+    const a = art(shady.artId);
+    const curator = working(s, 'curator')[0];
+    s.pieces.splice(s.pieces.indexOf(shady), 1);
+    s.loanRequests = s.loanRequests.filter(q => q.artId !== shady.artId);
+    if (shady.hot) {
+      pushCard({ icon: '🚔', title: 'A knock at the door', show: a.id, buzz: -15, money: -nice(artValue(a) * 0.1),
+        text: `Two detectives have come about ${a.name}. It was stolen years ago, and they are taking it with them. There is a fine, and the Courier has the story by lunchtime.` });
+    } else if (curator) {
+      pushCard({ icon: '🔍', title: 'A forgery', show: a.id,
+        text: `${curator.name} has been looking hard at ${a.name}. "The paint is younger than I am." It comes quietly off display before anyone else notices.` });
+    } else {
+      pushCard({ icon: '🔍', title: 'A forgery', show: a.id, buzz: -10,
+        text: `A visiting professor spent a long time in front of ${a.name}, then asked to see you. It is a forgery. It comes off display, and people are talking.` });
+    }
+    news('bad', `${a.name} was not what it seemed.`, false);
+    bumpLayout();
+  }
+  for (const m of s.staffers) m.at = undefined;
 }
 
 /* --- staff ------------------------------------------------------------ */
-export type StaffRole = 'janitors' | 'guards' | 'restorers';
-export function hire(role: StaffRole): boolean {
+export const ROLE_IDS = Object.keys(ROLES) as Role[];
+const pickSkill = () => { const r = rnd(); return r < 0.5 ? 1 : r < 0.85 ? 2 : 3; };
+function makeStaffer(s: GameState, role: Role, skill = pickSkill()): Staffer {
+  const used = new Set([...s.staffers, ...s.candidates].map(m => m.name));
+  const names = STAFF_NAMES.filter(n => !used.has(n));
+  return {
+    id: s.nextUid++, role, name: pick(names.length ? names : STAFF_NAMES), skill,
+    wage: Math.round(ROLES[role].wages[skill - 1] * (0.9 + rnd() * 0.2) / 5) * 5,
+    rooms: [], morale: 70, trait: pick(STAFF_TRAITS),
+  };
+}
+/** who is looking for work this week: two for each job the museum can offer */
+export function rollCandidates(s: GameState = S()) {
+  s.candidates = [];
+  for (const role of ROLE_IDS) {
+    if (s.level < ROLES[role].level) continue;
+    s.candidates.push(makeStaffer(s, role, rnd() < 0.7 ? 1 : 2));
+    s.candidates.push(makeStaffer(s, role));
+  }
+}
+export const staffer = (id: number) => S().staffers.find(m => m.id === id);
+/** what someone is looking after, in a few words */
+export function staffPlace(m: Staffer): string {
   const s = S();
-  if (s.level < STAFF_LEVEL[role]) { toast('info', `Unlocks at level ${STAFF_LEVEL[role]}.`); return false; }
-  if (role === 'restorers' && s.staff.restorers >= stats().desks) {
-    toast('info', 'Each restorer needs a Restoration Bench. Buy one under Decorate.');
+  if (m.at) return `Sent to the ${roomInfo(m.at).room.name} today`;
+  const def = ROLES[m.role];
+  if (m.role === 'restorer' || m.role === 'researcher') return def.desk && working(s, m.role).includes(m) ? `At the ${DECOR_BY_ID[def.desk].name}` : 'Nowhere to work';
+  const own = m.rooms.filter(id => s.rooms[id]?.rented);
+  if (own.length) return own.map(id => roomInfo(id).room.name).join(', ');
+  return m.role === 'curator' ? 'The best rooms' : 'The whole museum';
+}
+/** what is stopping someone from doing their job, if anything */
+export function staffTrouble(m: Staffer): string | null {
+  const s = S(), def = ROLES[m.role];
+  if (def.desk && !hasDesk(s, m)) return `Needs a ${DECOR_BY_ID[def.desk].name}`;
+  if (m.morale < 40) return 'Unhappy';
+  return null;
+}
+export function hireStaff(id: number): boolean {
+  const s = S();
+  const i = s.candidates.findIndex(m => m.id === id);
+  if (i < 0) return false;
+  const m = s.candidates[i], def = ROLES[m.role];
+  if (s.level < def.level) { toast('info', `${def.plural} can be hired from level ${def.level}.`); return false; }
+  s.candidates.splice(i, 1);
+  m.hiredDay = s.day; m.morale = 75;
+  s.staffers.push(m);
+  bump('hired');
+  if (def.desk && !hasDesk(s, m)) toast('info', `${m.name} needs a ${DECOR_BY_ID[def.desk].name} to work at. Buy one under Decorate.`);
+  else toast('good', `${m.name} joins the museum as a ${def.name.toLowerCase()}.`);
+  bumpLayout();
+  checkProgress();
+  return true;
+}
+export function fireStaff(id: number) {
+  const s = S();
+  const i = s.staffers.findIndex(m => m.id === id);
+  if (i < 0) return;
+  const [m] = s.staffers.splice(i, 1);
+  toast('info', `${m.name} has left the museum.`);
+  bumpLayout();
+}
+/** add a room to someone's rounds, or take it off. With no rooms listed they cover the whole museum. */
+export function toggleStaffRoom(id: number, roomId: string) {
+  const s = S();
+  const m = staffer(id);
+  if (!m || !s.rooms[roomId]?.rented) return;
+  const i = m.rooms.indexOf(roomId);
+  if (i >= 0) m.rooms.splice(i, 1); else m.rooms.push(roomId);
+  bumpLayout();
+}
+export function clearStaffRooms(id: number) {
+  const m = staffer(id);
+  if (!m) return;
+  m.rooms = [];
+  bumpLayout();
+}
+/** pick someone up and put them down in a room, for today */
+export function sendStaff(id: number, roomId: string): boolean {
+  const s = S();
+  const m = staffer(id);
+  if (!m || !s.rooms[roomId]?.rented) return false;
+  const room = roomInfo(roomId).room.name;
+  if (m.role === 'janitor') {
+    if (m.sentDay === s.day && m.at !== roomId) { toast('info', `${m.name} has already done an extra round today.`); return false; }
+    if (m.sentDay === s.day) return false;
+    const rs = s.rooms[roomId];
+    const was = rs.dirt;
+    rs.dirt = Math.max(0, rs.dirt - (0.3 + 0.12 * m.skill));
+    toast('good', was > 0.05 ? `${m.name} gives the ${room} a good clean.` : `${m.name} checks the ${room}: already spotless.`);
+  } else if (m.role === 'guard') {
+    toast('good', `${m.name} will keep an eye on the ${room} today.`);
+  } else if (m.role === 'curator') {
+    if (!m.rooms.includes(roomId)) m.rooms.push(roomId);
+    toast('good', `${m.name} will look after the ${room}.`);
+  } else {
+    toast('info', `${ROLES[m.role].plural} work at their bench, wherever you put it.`);
     return false;
   }
-  s.staff[role]++;
+  m.at = roomId; m.sentDay = s.day;
+  bumpLayout();
+  checkProgress();
+  return true;
+}
+/** morale drifts towards what working here is like; the miserable eventually walk out */
+function staffDay(finished: number) {
+  const s = S();
+  const st = stats();
+  const n = s.staffers.length;
+  if (!n) return;
+  const ids = rentedIds(s);
+  s.staffers.forEach((m, i) => {
+    let target = i < st.staffSeats ? 88 : n <= SMALL_TEAM ? 72 : 35;
+    if (ROLES[m.role].desk && !hasDesk(s, m)) target -= 25;
+    if (m.role === 'janitor' && Math.max(0, ...beat(s, m, ids).map(id => s.rooms[id].dirt)) > 0.5) target -= 10;
+    m.morale = Math.min(100, Math.max(0, m.morale + (target - m.morale) * 0.2));
+  });
+  if (n > SMALL_TEAM && st.staffSeats < n && finished % 4 === 0) {
+    news('info', s.level >= DECOR_BY_ID.staff_room.levelReq ? 'Your staff have nowhere to take a break. A staff room would lift their spirits.'
+      : 'Your staff are stretched. They will want a staff room before long.');
+  }
+  const leaver = s.staffers.find(m => m.morale < 40 && rnd() < 0.12);
+  if (leaver) {
+    s.staffers.splice(s.staffers.indexOf(leaver), 1);
+    pushCard({ icon: '🚪', title: `${leaver.name} has quit`,
+      text: `"I am sorry, but I cannot go on like this." ${leaver.name} the ${ROLES[leaver.role].name.toLowerCase()} hands in their notice. ${st.staffSeats < n ? 'A staff room keeps a bigger team happy.' : 'Everyone needs somewhere to work.'}` });
+    news('bad', `${leaver.name} has quit.`, false);
+    bumpLayout();
+  }
+}
+
+/* --- research ----------------------------------------------------------- */
+/** everything that can be researched: general projects, then a period setting for each tradition */
+export const RESEARCH_ALL: ResearchDef[] = [
+  ...RESEARCH,
+  ...STYLE_IDS.map(id => ({
+    id: 'set_' + id, name: DECOR_BY_ID['set_' + id].name, icon: STYLES[id].icon, cost: SETTING_RESEARCH_COST,
+    blurb: `A new decoration for ${STYLES[id].name} rooms, worth far more there than anything in the catalogue.`,
+  })),
+];
+function researchDef(id: string) { return RESEARCH_ALL.find(r => r.id === id); }
+export const researched = (id: string) => S().research.done.includes(id);
+function advanceResearch() {
+  const s = S(), r = s.research;
+  const def = r.active ? researchDef(r.active) : undefined;
+  if (!def) { r.active = null; r.points = Math.min(r.points, 150); return; }     // ideas keep, up to a point
+  if (r.points < def.cost) return;
+  r.points -= def.cost; r.done.push(def.id); r.active = null;
+  pushCard({ icon: def.icon, title: 'Research complete!', sub: def.name, fanfare: 'goal', text: def.blurb,
+    list: def.id.startsWith('set_') ? ['Find it under Decorate → Furniture'] : undefined });
+  news('good', `Research complete: ${def.name}.`, false);
+  bump('researched');
+  bumpLayout();
+}
+export function startResearch(id: string): boolean {
+  const s = S();
+  const def = researchDef(id);
+  if (!def || s.research.done.includes(id)) return false;
+  if (!working(s, 'researcher').length) { toast('info', 'Research needs a researcher with a lab to work in.'); return false; }
+  s.research.active = id;
+  advanceResearch();
   scheduleSave();
   notify();
   return true;
 }
-export function fire(role: StaffRole) {
+
+/* --- cards: one on screen at a time, the rest wait their turn -------------- */
+type Card = Omit<GameEventCard, 'id'>;
+function pushCard(c: Card) {
   const s = S();
-  if (s.staff[role] <= 0) return;
-  s.staff[role]--;
-  scheduleSave();
-  notify();
+  const card = { id: s.nextUid++, ...c };
+  if (s.eventCard) s.cardQueue.push(card); else s.eventCard = card;
 }
 
 /** level-ups, goals and rank changes — safe to call any time */
@@ -546,11 +793,26 @@ export function checkProgress() {
   checkRequest();                 // a request's reward can lift prestige, so settle it first
   const st = stats();
   if (st.level > s.level) {
+    const unlocks: string[] = [];
+    for (let l = s.level + 1; l <= st.level; l++) unlocks.push(...(LEVEL_UNLOCKS[l] ?? []));
     s.level = st.level;
-    news('good', `Level ${st.level}: ${LEVEL_NAMES[st.level - 1]}! ${LEVEL_UNLOCKS[st.level] ?? ''}`);
-    const beat = STORY[st.level];
-    if (beat && !s.eventCard && s.mode === 'sandbox') s.eventCard = { id: s.nextUid++, ...beat };
+    const name = LEVEL_NAMES[s.level - 1];
+    news('good', `Level ${s.level}: ${name}!`, false);
+    const story = s.mode === 'sandbox' ? STORY[s.level] : undefined;
+    const needs = (LEVEL_REQS[s.level + 1] ?? []).map(q => q.text.toLowerCase());
+    const next = s.level < LEVELS.length
+      ? `Next: level ${s.level + 1} at ${LEVELS[s.level].toLocaleString('en-US')} prestige${needs.length ? ', and the museum will need ' + needs.join(' and ') : ''}.`
+      : '';
+    pushCard({ key: 'level', fanfare: 'level', icon: story?.icon ?? '🏛️', title: `LEVEL ${s.level}!`, sub: name, list: unlocks,
+      text: (story ? story.text + '\n\n' : '') + 'Levels come from prestige: the pull of everything on show, lifted by word of mouth. ' + next });
+    rollCandidates(s);
     bumpLayout();
+  } else if (st.prestigeLevel > s.level && st.nextReqs.some(q => !q.met) && !s.counters['held' + (s.level + 1)]) {
+    // the reputation is there, the building is not
+    s.counters['held' + (s.level + 1)] = 1;
+    pushCard({ key: 'held', icon: '🚧', title: `Almost level ${s.level + 1}`,
+      text: `Your reputation has outgrown the museum. Before it can be called a ${LEVEL_NAMES[s.level]}, it needs:`,
+      list: st.nextReqs.map(q => (q.met ? '✓ ' : '○ ') + q.text) });
   }
   const rank = playerRank(s, st.prestige);
   if (rank < s.bestRank) {
@@ -566,7 +828,8 @@ export function checkProgress() {
       const j = judge(o, s, st);
       if (!j.met) return;
       s.sc.done.push(i);
-      news('good', `Objective complete: ${j.text}`);
+      news('good', `Objective complete: ${j.text}`, false);
+      if (s.sc.done.length < star.objectives.length) cheer({ icon: '✅', title: 'Objective complete!', text: j.text });
     });
     if (s.sc.done.length >= star.objectives.length) {
       // a star is earned: pay the reward, close the chapter, open the next
@@ -592,45 +855,110 @@ export function checkProgress() {
     s.goalsDone.push(g.id);
     s.money += g.reward;
     s.today.other += g.reward;
-    news('good', `Goal complete: ${g.text} +${fmt(g.reward)}`);
+    news('good', `Goal complete: ${g.text} +${fmt(g.reward)}`, false);
+    cheer({ icon: '🎯', title: 'Goal complete!', text: g.text, reward: '+' + fmt(g.reward) });
   }
 }
 /** the player has read the star card: the next chapter begins */
 export function ackWin() { S().sc.seen = true; saveGame(); checkProgress(); notify(); }
 
-/* --- side requests ------------------------------------------------- */
+/* --- side requests: a timed challenge from someone in town ------------- */
+const rewardText = (r: { money?: number; buzz?: number }) =>
+  [r.money ? fmt(r.money) : '', r.buzz ? `+${r.buzz} word of mouth` : ''].filter(Boolean).join(' and ');
 function checkRequest() {
   const s = S();
   const r = s.request;
-  if (!r) return;
+  if (!r?.accepted) return;
   if (!judge(r.objective, s, stats()).met) return;
   if (r.reward.money) { s.money += r.reward.money; s.today.other += r.reward.money; }
   if (r.reward.buzz) s.buzz = Math.min(100, s.buzz + r.reward.buzz);
   s.request = null;
   s.nextRequestDay = s.day + randInt(5, 9);
-  news('good', `${r.who} is impressed.${r.reward.money ? ' +' + fmt(r.reward.money) : ''}${r.reward.buzz ? ` +${r.reward.buzz} buzz` : ''}`);
+  news('good', `Challenge met for ${r.who}: ${objectiveText(r.objective)}. Reward: ${rewardText(r.reward)}.`, false);
+  cheer({ icon: r.icon, title: 'Challenge met!', text: `${r.who}: ${objectiveText(r.objective)}`, reward: rewardText(r.reward) });
 }
 /** at day's end: let an old request lapse, or have someone new come calling */
 function rollRequest() {
   const s = S();
   if (s.request) {
-    if (s.day > s.request.deadline) {
-      news('info', `${s.request.who} gave up waiting.`);
+    if (s.request.accepted && s.day > s.request.deadline) {
+      news('info', `Time ran out on the challenge from ${s.request.who} (${objectiveText(s.request.objective)}).`);
       s.buzz = Math.max(0, s.buzz - 2);
       s.request = null;
       s.nextRequestDay = s.day + randInt(4, 8);
     }
     return;
   }
-  if (s.day < s.nextRequestDay) return;
+  if (s.day < s.nextRequestDay || s.eventCard) return;
   const r = makeRequest(s, stats());
   if (!r) { s.nextRequestDay = s.day + 3; return; }
   s.request = r;
-  news('info', `${r.who} has a request for you.`);
+  pushCard({ key: 'request', icon: r.icon, title: 'A challenge', sub: r.who, text: r.text,
+    list: [`Goal: ${objectiveText(r.objective)}`, `Time: ${r.deadline - s.day + 1} days`, `Reward: ${rewardText(r.reward)}`],
+    choices: [{ id: 'accept', label: 'Take it on' }, { id: 'decline', label: 'No, thank you' }] });
 }
 export function currentGoal() {
   const s = S();
   return GOALS.find(g => !s.goalsDone.includes(g.id)) ?? null;
+}
+
+/* --- the coach: one plain next step, when there is an obvious one -------- */
+export interface Tip {
+  icon: string; text: string;
+  /** where tapping it should take the player */
+  go: 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk';
+  roomId?: string; staffId?: number;
+}
+let tipKey = '', tipNow: Tip | null = null;
+export function coachTip(): Tip | null {
+  const s = S();
+  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}`;
+  if (key === tipKey) return tipNow;
+  tipKey = key;
+  return (tipNow = findTip());
+}
+function findTip(): Tip | null {
+  const s = S();
+  const st = stats();
+  const stored = s.pieces.filter(p => !p.placement && isHome(p, s.day));
+  const stuck = stored.find(p => needsStand(p.artId));
+  if (stuck) {
+    const a = art(stuck.artId);
+    return { icon: '🧱', go: 'stands', text: `${a.name} needs a ${standFor(a).name.toLowerCase()} to stand on. Buy one first, then place the piece in it.` };
+  }
+  if (stored.length) {
+    return { icon: '📦', go: 'collection', text: stored.length === 1 ? `${art(stored[0].artId).name} is still in storage. Put it on show.` : `${stored.length} pieces are still in storage. Put them on show.` };
+  }
+  const idle = s.staffers.find(m => ROLES[m.role].desk && !hasDesk(s, m));
+  if (idle) {
+    const desk = DECOR_BY_ID[ROLES[idle.role].desk!];
+    return { icon: ROLES[idle.role].icon, go: 'desk', text: `${idle.name} the ${ROLES[idle.role].name.toLowerCase()} has nowhere to work. Buy a ${desk.name} under Decorate.` };
+  }
+  if (st.prestigeLevel > st.level) {
+    const miss = st.nextReqs.filter(q => !q.met).map(q => q.text.toLowerCase());
+    if (miss.length) return { icon: '🚧', go: 'level', text: `Level ${st.level + 1} is waiting on: ${miss.join(', ')}.` };
+  }
+  if (s.level >= UNLOCK.themes) {
+    for (const id of rentedIds(s)) {
+      const rs = st.rooms[id];
+      if (rs && rs.oneStyle && !s.rooms[id].theme && rs.units >= 3) {
+        return { icon: STYLES[rs.oneStyle].icon, go: 'room', roomId: id,
+          text: `Everything in the ${roomInfo(id).room.name} is ${STYLES[rs.oneStyle].name}. Give the room that theme for +50%.` };
+      }
+    }
+  }
+  const dirty = rentedIds(s).filter(id => s.rooms[id].dirt > 0.5).sort((a, b) => s.rooms[b].dirt - s.rooms[a].dirt)[0];
+  if (dirty) {
+    const j = s.staffers.find(m => m.role === 'janitor' && m.sentDay !== s.day);
+    if (j) return { icon: '🧹', go: 'staff', staffId: j.id, roomId: dirty, text: `The ${roomInfo(dirty).room.name} is dirty. Pick up ${j.name} and drop them there.` };
+    if (!s.staffers.some(m => m.role === 'janitor') && s.level >= ROLES.janitor.level) {
+      return { icon: '🧹', go: 'staff', text: `The ${roomInfo(dirty).room.name} is dirty. Hire a janitor.` };
+    }
+  }
+  if (s.day > 3 && st.displayed > 0 && !rulesOf(s)?.freeEntry && s.ticket < fairTicket() * 0.6) {
+    return { icon: '🎟', go: 'money', text: `Tickets are ${fmt(s.ticket)}, but visitors would happily pay about ${fmt(fairTicket())}. You set the price.` };
+  }
+  return null;
 }
 
 /* ============================================================
@@ -658,7 +986,7 @@ function rollMarket(first: boolean) {
   }
   // donors
   s.donations = s.donations.filter(d => d.expiresDay >= s.day);
-  if (!first && s.day >= 3 && s.donations.length < 2 && rnd() < 0.2 * (rules?.donorRate ?? 1)) {
+  if (!first && s.day >= 3 && s.donations.length < 2 && rnd() < 0.2 * (rules?.donorRate ?? 1) * (s.research.done.includes('provenance') ? 1.5 : 1)) {
     const lv = Math.min(level, 9);
     // donors offer pieces around your level
     const w = [Math.max(0, 70 - lv * 14), 30, Math.max(0, lv * 9 - 10), Math.max(0, lv * 5 - 14), Math.max(0, lv * 2 - 10), 0];
@@ -685,54 +1013,378 @@ function rollMarket(first: boolean) {
   }
 }
 
-/* --- random events (rare) ---------------------------------------- */
+/* --- events: things that happen, most of them with a decision to make ---- */
+const dayIncome = () => { const st = stats(); return Math.max(80, st.visitors * st.fair); };
+const shownPieces = () => { const s = S(); return s.pieces.filter(p => p.placement && isHome(p, s.day)); };
+const cashOk = (n: number) => (S().money >= n ? undefined : 'Not enough money');
+function dirtyAll(amount: number) {
+  const s = S();
+  for (const id of rentedIds(s)) s.rooms[id].dirt = Math.min(1, s.rooms[id].dirt + amount);
+}
+/** knock a piece on show about a bit; returns it, or null when nothing is up */
+function damageOne(amount: number, roomId?: string): OwnedPiece | null {
+  const pool = shownPieces().filter(p => !roomId || p.placement!.roomId === roomId);
+  if (!pool.length) return null;
+  const p = pick(pool);
+  p.cond = Math.max(15, (p.cond ?? 100) - amount);
+  return p;
+}
+
+interface EventDef {
+  w: number;
+  make: () => Card | null;
+  /** what a choice leads to: another card, or nothing */
+  choose?: (choice: string, e: GameEventCard) => Card | null;
+}
+
+function dealerOffer(a: Artifact, truth: number, text: string, checked: boolean): Card {
+  const price = nice(artValue(a) * 0.3);
+  const curator = working(S(), 'curator')[0];
+  const choices: NonNullable<Card['choices']> = [];
+  if (!(checked && truth === 2)) {
+    choices.push({ id: 'buy', label: `Buy it for ${fmt(price)}`, disabled: cashOk(price),
+      note: checked ? (truth === 1 ? 'You know it is stolen' : 'A bargain') : 'No questions asked' });
+  }
+  if (!checked) choices.push({ id: 'check', label: 'Have your curator look at it first', disabled: curator ? undefined : 'You have no curator at a desk' });
+  if (checked && truth > 0) choices.push({ id: 'police', label: 'Call the police' });
+  choices.push({ id: 'pass', label: checked && truth === 2 ? 'Send him away' : 'Not today' });
+  return { key: 'dealer', icon: '🕴️', title: a.name, sub: `${rarityOf(a).name} · worth about ${fmt(artValue(a))}`, show: a.id,
+    data: { artId: a.id, truth, stage: checked ? 2 : 1 }, text, choices };
+}
+
+const EVENTS: Record<string, EventDef> = {
+  dealer: {
+    w: 3,
+    make() {
+      const lv = Math.min(S().level, 9);
+      const a = pickArt([0, Math.max(0, 40 - lv * 8), 40, 10 + lv * 6, Math.max(0, lv * 3 - 6), 0]);
+      if (!a) return null;
+      const r = rnd();
+      return { key: 'dealer', icon: '🕴️', title: 'A man at the back door', data: { artId: a.id, truth: r < 0.35 ? 0 : r < 0.75 ? 1 : 2, stage: 0 },
+        text: 'A thin man in a borrowed coat asks for a word in private. "I will be straight with you," he says. "I got out of prison on Tuesday. But I have something you will want to see."',
+        choices: [{ id: 'hear', label: 'Hear him out' }, { id: 'refuse', label: 'Show him the door' }] };
+    },
+    choose(choice, e) {
+      const s = S();
+      const a = art(String(e.data?.artId)), truth = Number(e.data?.truth), stage = Number(e.data?.stage);
+      const price = nice(artValue(a) * 0.3);
+      if (choice === 'hear') {
+        return dealerOffer(a, truth, `From under the coat he unwraps ${a.name}. "Worth ${fmt(artValue(a))} in any saleroom. Yours for ${fmt(price)}. Cash, and no questions."`, false);
+      }
+      if (choice === 'check') {
+        const who = working(s, 'curator')[0]?.name ?? 'Your curator';
+        const said = truth === 0 ? `${who} goes over it with a lens, then reads his papers twice. "It is right, and it is his to sell: an aunt left it to him. At that price it is a gift."`
+          : truth === 1 ? `${who} goes over it with a lens. "It is genuine," comes the whisper, "and it was stolen from a private house years ago. It is on every register going."`
+            : `${who} goes over it with a lens and sighs. "The paint is younger than I am. A good forgery, but a forgery."`;
+        return dealerOffer(a, truth, said, true);
+      }
+      if (choice === 'buy') {
+        if (!spend(price)) return null;
+        bump('shady');
+        acquire(a.id, 'event', truth === 1 ? { hot: true } : truth === 2 ? { fake: true } : {});
+        return { icon: '🤝', title: 'A quiet deal', show: a.id,
+          text: stage === 2 && truth === 0 ? 'He counts the notes twice, shakes your hand and leaves by the front door, for once.'
+            : 'He counts the notes twice and is gone through the back gate. The piece is in your storage.' };
+      }
+      if (choice === 'police') {
+        return truth === 1
+          ? { icon: '🚔', title: 'The right thing', buzz: 8, money: nice(artValue(a) * 0.05),
+            text: 'The police collect the man and the piece. The owners send a reward, and the Courier runs a kind paragraph about honest museums.' }
+          : { icon: '🚔', title: 'The right thing', buzz: 5, text: 'The police have wanted a word with him about forgeries for some time. The Courier runs a kind paragraph.' };
+      }
+      return null;
+    },
+  },
+  buyer: {
+    w: 3,
+    make() {
+      const s = S();
+      const mine = s.pieces.filter(p => !p.returnDay && isHome(p, s.day));
+      if (mine.length < 4) return null;
+      const a = art(pick(mine).artId);
+      const offer = nice(artValue(a) * (1.1 + rnd() * 0.25));
+      return { key: 'buyer', icon: '🎩', title: 'An offer', show: a.id, data: { artId: a.id, offer, stage: 0 },
+        text: `${pick(DONOR_NAMES)} has stood in front of ${a.name} for an hour. "It is the image of one my grandmother had. I will give you ${fmt(offer)} for it." It is worth about ${fmt(artValue(a))}.`,
+        choices: [{ id: 'sell', label: `Sell for ${fmt(offer)}` }, { id: 'haggle', label: 'Ask for more', note: 'They may walk away' }, { id: 'keep', label: 'It is not for sale' }] };
+    },
+    choose(choice, e) {
+      const s = S();
+      const id = String(e.data?.artId), offer = Number(e.data?.offer);
+      const a = art(id), p = owned(id);
+      if (!p) return null;
+      if (choice === 'sell') {
+        s.pieces.splice(s.pieces.indexOf(p), 1);
+        s.loanRequests = s.loanRequests.filter(q => q.artId !== id);
+        bumpLayout();
+        return { icon: '💰', title: 'Sold', money: offer, text: `${a.name} leaves in the back of a very long car.` };
+      }
+      if (choice === 'haggle') {
+        if (rnd() < 0.55) {
+          const more = nice(offer * 1.3);
+          return { key: 'buyer', icon: '🎩', title: 'A better offer', show: id, data: { artId: id, offer: more, stage: 1 },
+            text: `A long silence. "Very well. ${fmt(more)}, and not a penny more."`,
+            choices: [{ id: 'sell', label: `Sell for ${fmt(more)}` }, { id: 'keep', label: 'Keep it after all' }] };
+        }
+        return { icon: '🎩', title: 'No sale', text: 'The purse snaps shut. "Then I shall bid you good day."' };
+      }
+      return null;
+    },
+  },
+  walkin: {
+    w: 3,
+    make() {
+      const lv = Math.min(S().level, 9);
+      const a = pickArt([60, 35, lv * 3, 0, 0, 0]);
+      if (!a) return null;
+      const half = nice(artValue(a) * 0.5);
+      return { key: 'walkin', icon: '👵', title: 'A carrier bag', show: a.id, data: { artId: a.id, half },
+        text: `An old lady puts a carrier bag on the front desk. "It was my late husband's. The children do not want it. Would the museum have it?" Inside is ${a.name}.`,
+        choices: [{ id: 'accept', label: 'Accept with thanks' },
+          { id: 'pay', label: `Insist on paying her ${fmt(half)}`, note: 'The town will hear of it', disabled: cashOk(half) },
+          { id: 'decline', label: 'Decline politely' }] };
+    },
+    choose(choice, e) {
+      const id = String(e.data?.artId);
+      if (choice === 'accept') return { icon: '👵', title: 'A gift', artId: id, text: 'She pats your hand and goes home lighter by one carrier bag.' };
+      if (choice === 'pay') {
+        if (!spend(Number(e.data?.half))) return null;
+        return { icon: '👵', title: 'A fair price', artId: id, buzz: 6, text: 'She tells everyone at the bus stop, and they tell everyone else.' };
+      }
+      return null;
+    },
+  },
+  film: {
+    w: 2,
+    make() {
+      if (shownPieces().length < 3) return null;
+      const m = nice(dayIncome() * 2.5);
+      return { key: 'film', icon: '🎬', title: 'Film crew', data: { m },
+        text: `A film crew wants the museum for a night shoot: a chase through the galleries. They will pay ${fmt(m)}.`,
+        choices: [{ id: 'yes', label: `Let them film (${fmt(m)})`, note: 'Crews are clumsy' }, { id: 'no', label: 'Not in my museum' }] };
+    },
+    choose(choice, e) {
+      if (choice !== 'yes') return null;
+      const m = Number(e.data?.m);
+      dirtyAll(0.2);
+      const hit = rnd() < 0.3 ? damageOne(30) : null;
+      return hit
+        ? { icon: '🎬', title: 'Cut!', money: m, show: hit.artId, text: `The cheque is good, but a camera dolly caught ${art(hit.artId).name}. It will need restoring, and the floors need a clean.` }
+        : { icon: '🎬', title: 'That is a wrap', money: m, text: 'They were gone by dawn, leaving a cheque, some gaffer tape and floors in need of a clean.' };
+    },
+  },
+  pipe: {
+    w: 2,
+    make() {
+      const s = S();
+      const rooms = rentedIds(s);
+      const roomId = pick(rooms);
+      const cost = nice(dayIncome() * 1.5);
+      return { key: 'pipe', icon: '🚿', title: 'Burst pipe', data: { roomId, cost },
+        text: `A pipe has burst above the ${roomInfo(roomId).room.name}, and water is coming through the ceiling.`,
+        choices: [{ id: 'plumber', label: `Emergency plumber (${fmt(cost)})`, disabled: cashOk(cost) },
+          { id: 'bucket', label: 'A bucket and a mop', note: 'Free, but risky' }] };
+    },
+    choose(choice, e) {
+      const s = S();
+      const roomId = String(e.data?.roomId);
+      if (choice === 'plumber') return { icon: '🔧', title: 'Fixed', money: -Number(e.data?.cost), text: 'The plumber was not cheap, but nothing was harmed.' };
+      if (rnd() < 0.5) return { icon: '🪣', title: 'It held', text: 'Three buckets, one mop and a long night. By morning it had stopped.' };
+      if (s.rooms[roomId]) s.rooms[roomId].dirt = Math.min(1, s.rooms[roomId].dirt + 0.4);
+      const hit = damageOne(35, roomId);
+      bumpLayout();
+      return hit
+        ? { icon: '💧', title: 'Water damage', show: hit.artId, text: `The ceiling gave way in the night. ${art(hit.artId).name} was soaked and needs restoring, and the room is a mess.` }
+        : { icon: '💧', title: 'A flood', text: 'The ceiling gave way in the night. Nothing on show was hurt, but the room is a mess.' };
+    },
+  },
+  school: {
+    w: 2,
+    make() {
+      if (shownPieces().length < 3) return null;
+      const m = nice(dayIncome() * 1.2);
+      return { key: 'school', icon: '🚌', title: 'School trip', data: { m },
+        text: 'Three coachloads of children are at the door, with one very tired teacher. Loud, sticky, and keen.',
+        choices: [{ id: 'paid', label: `Welcome them (${fmt(m)})` }, { id: 'free', label: 'Let them in free', note: 'Parents will talk' }, { id: 'no', label: 'Not today' }] };
+    },
+    choose(choice, e) {
+      if (choice === 'no') return null;
+      dirtyAll(0.15);
+      return choice === 'paid'
+        ? { icon: '🚌', title: 'Sticky fingers', money: Number(e.data?.m), text: 'Paid in advance, gone by three, and the floors will need a going-over.' }
+        : { icon: '🚌', title: 'The best day ever', buzz: 10, text: '"The best day ever," said forty children to forty families. The floors will need a going-over.' };
+    },
+  },
+  influencer: {
+    w: 2,
+    make() {
+      if (shownPieces().length < 4) return null;
+      const m = nice(dayIncome() * 0.6);
+      return { key: 'influencer', icon: '🤳', title: 'A private tour', data: { m },
+        text: 'Someone with two phones and a ring light would like the galleries to themselves for an hour before opening.',
+        choices: [{ id: 'yes', label: 'Of course', note: 'Good publicity, with luck' }, { id: 'charge', label: `Charge them ${fmt(m)}` }, { id: 'no', label: 'We open at ten' }] };
+    },
+    choose(choice, e) {
+      if (choice === 'charge') return { icon: '🤳', title: 'Paid in full', money: Number(e.data?.m), buzz: 4, text: 'A short video, a small fee, a few new faces at the door.' };
+      if (choice !== 'yes') return null;
+      const hit = rnd() < 0.2 ? damageOne(25) : null;
+      return hit
+        ? { icon: '🤳', title: 'Viral, for the wrong reason', buzz: 12, show: hit.artId, text: `Walking backwards while filming, they met ${art(hit.artId).name}. The clip has a million views. The piece needs restoring.` }
+        : { icon: '📱', title: 'Gone viral', buzz: 14, text: 'The video is everywhere, and so, suddenly, is your museum.' };
+    },
+  },
+  wedding: {
+    w: 2,
+    make() {
+      if (S().level < 2) return null;
+      const m = nice(dayIncome() * 3);
+      return { key: 'wedding', icon: '💒', title: 'A wedding', data: { m },
+        text: `A couple who met in front of one of your pieces want to hold their reception here on Saturday night. They offer ${fmt(m)}.`,
+        choices: [{ id: 'yes', label: `Host it (${fmt(m)})`, note: 'Confetti gets everywhere' }, { id: 'no', label: 'Send your best wishes' }] };
+    },
+    choose(choice, e) {
+      if (choice !== 'yes') return null;
+      dirtyAll(0.3);
+      return { icon: '💒', title: 'A lovely evening', money: Number(e.data?.m), buzz: 3, text: 'Speeches, dancing and one aunt asleep on a bench. Every room needs a thorough clean.' };
+    },
+  },
+  raise: {
+    w: 2,
+    make() {
+      const s = S();
+      const pool = s.staffers.filter(m => s.day - (m.hiredDay ?? 0) >= 6);
+      if (!pool.length) return null;
+      const m = pick(pool);
+      const wage = Math.round(m.wage * 1.15 / 5) * 5;
+      return { key: 'raise', icon: ROLES[m.role].icon, title: `${m.name} asks for a raise`, data: { id: m.id, wage },
+        text: `"I have been here a while now, and I think I have earned it." ${m.name} the ${ROLES[m.role].name.toLowerCase()} would like ${fmt(wage)} a day instead of ${fmt(m.wage)}.`,
+        choices: [{ id: 'yes', label: `Agree to ${fmt(wage)} a day` }, { id: 'no', label: 'Not this year', note: 'They will not be pleased' }] };
+    },
+    choose(choice, e) {
+      const m = staffer(Number(e.data?.id));
+      if (!m) return null;
+      if (choice === 'yes') { m.wage = Number(e.data?.wage); m.morale = Math.min(100, m.morale + 25); toast('good', `${m.name} is delighted.`); }
+      else { m.morale = Math.max(0, m.morale - 20); toast('info', `${m.name} takes it badly.`); }
+      return null;
+    },
+  },
+  cat: {
+    w: 1,
+    make() {
+      const s = S();
+      if (s.counters.cat) return null;
+      return { key: 'cat', icon: '🐈', title: 'A visitor who will not leave',
+        text: 'A grey cat has moved into the gallery and sleeps on the warmest bench. The visitors have named it Chairman.',
+        choices: [{ id: 'keep', label: 'Chairman stays' }, { id: 'shoo', label: 'Shoo it out' }] };
+    },
+    choose(choice) {
+      const s = S();
+      s.counters.cat = 1;
+      if (choice !== 'keep') return null;
+      for (const m of s.staffers) m.morale = Math.min(100, m.morale + 8);
+      return { icon: '🐈', title: 'Chairman', buzz: 5, text: 'The museum has a cat. Children ask for it by name, and the staff are fonder of the place.' };
+    },
+  },
+  critic: {
+    w: 2,
+    make() {
+      return stats().satisfaction >= 0.45
+        ? { icon: '📰', title: 'Glowing review', text: 'The critic loved your rooms. Word is spreading.', buzz: 15 }
+        : { icon: '📰', title: 'Sniffy review', text: '"Too little to see, and nowhere to sit while not seeing it," wrote the critic.', buzz: -12 };
+    },
+  },
+  inspector: {
+    w: 1.5,
+    make() {
+      const st = stats();
+      if (st.dirt > 0.35) return { icon: '📋', title: 'The council inspector', money: -nice(dayIncome() * 1.2), buzz: -6,
+        text: 'The inspector ran a finger along a display case, looked at it, and wrote for a long time. There is a fine.' };
+      if (st.dirt < 0.1 && S().day > 12) return { icon: '📋', title: 'The council inspector', buzz: 6,
+        text: '"Spotless," said the inspector, and seemed almost disappointed. A certificate arrives for the wall.' };
+      return null;
+    },
+  },
+  bequest: {
+    w: 1.5,
+    make() {
+      const lv = Math.min(S().level, 9);
+      const a = pickArt([Math.max(0, 60 - lv * 12), 40, lv * 8, Math.max(0, lv * 4 - 8), Math.max(0, lv * 2 - 10), 0]);
+      return a ? { icon: '🎁', title: 'A surprise bequest', text: `A late admirer left ${a.name} to the museum in their will.`, artId: a.id } : null;
+    },
+  },
+  gift: {
+    w: 1,
+    make() {
+      return { icon: '💌', title: 'Anonymous gift', text: 'An envelope of cash arrived with a note: "Keep going."', money: nice(dayIncome() * 1.8) };
+    },
+  },
+  request: {
+    w: 0,
+    make: () => null,
+    choose(choice) {
+      const s = S();
+      if (!s.request) return null;
+      if (choice === 'accept') { s.request.accepted = true; toast('info', `Challenge accepted. ${s.request.who} will be watching.`); }
+      else { s.request = null; s.nextRequestDay = s.day + randInt(4, 8); }
+      return null;
+    },
+  },
+};
+
 function maybeEvent() {
   const s = S();
-  if (s.day < 6 || s.day - s.lastEventDay < 6 || rnd() > 0.12) return;
-  s.lastEventDay = s.day;
-  const st = stats();
-  const dayIncome = Math.max(80, st.visitors * st.fair);
-  const id = s.nextUid++;
-  const roll = rnd();
-  if (roll < 0.2) {
-    const lv = Math.min(s.level, 9);
-    const a = pickArt([Math.max(0, 60 - lv * 12), 40, lv * 8, Math.max(0, lv * 4 - 8), Math.max(0, lv * 2 - 10), 0]);
-    if (a) {
-      s.eventCard = { id, icon: '🎁', title: 'A surprise bequest',
-        text: `A late admirer left ${a.name} to the museum in their will.`, artId: a.id };
-      return;
-    }
+  if (s.day < 5 || s.day - s.lastEventDay < 4 || s.eventCard || rnd() > 0.25) return;
+  const keys = Object.keys(EVENTS).filter(k => EVENTS[k].w > 0 && s.counters.lastEvent !== hashKey(k));
+  for (let tries = 0; tries < 6; tries++) {
+    const total = keys.reduce((n, k) => n + EVENTS[k].w, 0);
+    let r = rnd() * total;
+    const k = keys.find(x => (r -= EVENTS[x].w) <= 0) ?? keys[0];
+    const card = EVENTS[k].make();
+    if (!card) { keys.splice(keys.indexOf(k), 1); continue; }
+    s.lastEventDay = s.day;
+    s.counters.lastEvent = hashKey(k);
+    pushCard(card);
+    news('info', card.title, false);
+    return;
   }
-  if (roll < 0.35) {
-    const m = nice(dayIncome * 2.5);
-    s.eventCard = { id, icon: '🎬', title: 'Film crew', text: 'A film crew rents the museum for a night shoot.', money: m };
-  } else if (roll < 0.5) {
-    const m = -nice(dayIncome * 1.5);
-    s.eventCard = { id, icon: '🚿', title: 'Burst pipe', text: 'A pipe burst in the night. The plumber was not cheap.', money: m };
-  } else if (roll < 0.65) {
-    s.eventCard = { id, icon: '📱', title: 'Gone viral', text: 'A visitor’s photo of your museum is everywhere.', buzz: 20 };
-  } else if (roll < 0.8) {
-    const good = st.satisfaction >= 0.45;
-    s.eventCard = good
-      ? { id, icon: '📰', title: 'Glowing review', text: 'The critic loved your rooms. Word is spreading.', buzz: 15 }
-      : { id, icon: '📰', title: 'Sniffy review', text: '"Bare walls and nowhere to sit," wrote the critic.', buzz: -12 };
-  } else if (roll < 0.9) {
-    const m = nice(dayIncome * 1.8);
-    s.eventCard = { id, icon: '💌', title: 'Anonymous gift', text: 'An envelope of cash arrived with a note: "Keep going."', money: m };
-  } else {
-    const m = nice(dayIncome * 1.2);
-    s.eventCard = { id, icon: '🚌', title: 'School trip', text: 'Three coachloads of children. Loud, sticky, and paid in advance.', money: m };
-  }
+}
+const hashKey = (k: string) => Object.keys(EVENTS).indexOf(k) + 1;
+/** development and tests: raise a named event now */
+export function forceEvent(key: string): boolean {
+  const card = EVENTS[key]?.make();
+  if (!card) return false;
+  pushCard(card);
+  notify();
+  return true;
+}
+
+/** answer the card on screen */
+export function chooseEvent(choice: string) {
+  const s = S();
+  const e = s.eventCard;
+  const c = e?.choices?.find(x => x.id === choice);
+  if (!e || !c || c.disabled) return;
+  s.eventCard = null;
+  const next = EVENTS[e.key ?? '']?.choose?.(choice, e) ?? null;
+  if (next) {
+    // the outcome takes the stage before anything else that is waiting
+    const card = { id: s.nextUid++, ...next };
+    if (s.eventCard) s.cardQueue.unshift(s.eventCard);
+    s.eventCard = card;
+  } else if (!s.eventCard) s.eventCard = s.cardQueue.shift() ?? null;
+  checkProgress();
+  scheduleSave();
+  notify();
 }
 export function dismissEvent() {
   const s = S();
   const e = s.eventCard;
-  if (!e) return;
+  if (!e || e.choices?.length) return;
   if (e.money) { s.money += e.money; s.today.other += e.money; }
   if (e.buzz) s.buzz = Math.max(0, Math.min(100, s.buzz + e.buzz));
-  s.eventCard = null;
+  s.eventCard = s.cardQueue.shift() ?? null;
   if (e.artId) { acquire(e.artId, 'event'); return; }
   checkProgress();
+  scheduleSave();
   notify();
 }
 
@@ -902,20 +1554,22 @@ export function slotSpots(sectionId: string, size: 'small' | 'large'): Spot[] {
   }
   return out;
 }
-/** the plain stand a piece gets when it is put straight on the floor */
+/** the plain stand a piece of this size stands in */
 export const standFor = (a: Artifact): DecorDef => DECOR_BY_ID[floorSize(a) === 'large' ? 'plinth' : 'pedestal'];
 
-/** everywhere a piece could go in a section: wall runs, free slots, or floor for a new stand */
-export function spotsForArt(sectionId: string, artId: string, rot = 0): Spot[] {
+/** everywhere a piece could go in a section: wall runs for paintings, free slots in display stands for the rest */
+export function spotsForArt(sectionId: string, artId: string): Spot[] {
   const a = art(artId);
-  if (placementKind(a) === 'wall') return wallSpots(sectionId, wallSpan(a));
-  const stand = standFor(a);
-  const out = slotSpots(sectionId, floorSize(a));
-  if (S().money >= stand.cost) out.push(...floorSpots(sectionId, stand, rot));
-  return out;
+  return placementKind(a) === 'wall' ? wallSpots(sectionId, wallSpan(a)) : slotSpots(sectionId, floorSize(a));
+}
+/** does this piece need a display stand that the museum does not have free anywhere? */
+export function needsStand(artId: string): boolean {
+  const a = art(artId);
+  if (placementKind(a) === 'wall') return false;
+  return !building().sections.some(sec => slotSpots(sec.id, floorSize(a)).length > 0);
 }
 
-/** put a piece on a spot. A floor spot buys the matching stand first. */
+/** put a piece on a spot: a run of wall, or a free place in a display stand */
 export function placePiece(artId: string, spot: Spot): boolean {
   const s = S();
   const p = owned(artId);
@@ -937,14 +1591,6 @@ export function placePiece(artId: string, spot: Spot): boolean {
       p.placement = { roomId: d.placement.roomId, kind: 'slot', x: d.placement.x, z: d.placement.z, uid: d.uid, slot: spot.slot };
       ok = true;
     }
-  } else if (spot.type === 'floor' && placementKind(a) === 'slot') {
-    const stand = standFor(a);
-    if (floorFits(spot.roomId, stand, spot.x, spot.z, spot.rot) && spend(stand.cost)) {
-      const uid = s.nextUid++;
-      s.decor.push({ uid, decorId: stand.id, placement: { roomId: spot.roomId, kind: 'floor', x: spot.x, z: spot.z, rot: spot.rot } });
-      p.placement = { roomId: spot.roomId, kind: 'slot', x: spot.x, z: spot.z, uid, slot: 0 };
-      ok = true;
-    }
   }
   if (!ok) { p.placement = prev; dropOcc(); return false; }
   dropOcc();
@@ -959,28 +1605,25 @@ export function storePiece(artId: string) {
   bumpLayout();
 }
 
-/** put stored pieces up wherever they fit; buys plain stands when `buy` is set */
-export function autoPlace(sectionId: string, buy = true): number {
+/** put stored pieces up wherever they fit. With `buy`, plain stands are bought as needed (for tests and bots). */
+export function autoPlace(sectionId: string, buy = false): number {
   const s = S();
   let n = 0;
   const stored = s.pieces.filter(p => !p.placement && isHome(p, s.day))
     .sort((a, b) => art(b.artId).score - art(a.artId).score);
   for (const p of stored) {
     const a = art(p.artId);
-    let spots: Spot[];
-    if (placementKind(a) === 'wall') spots = wallSpots(sectionId, wallSpan(a));
-    else {
-      spots = slotSpots(sectionId, floorSize(a));
-      const stand = standFor(a);
-      if (!spots.length && buy && s.money >= stand.cost * 2) {
-        // keep rooms walkable: stands go against a wall, and never past a third of the floor
-        spots = floorSpots(sectionId, stand, 0).filter(sp => {
-          if (sp.type !== 'floor') return false;
-          const g = roomGeo(sp.roomId);
-          return occupancy(sp.roomId).floor.size + sp.w * sp.d <= g.tiles.length * 0.34
-            && g.walls.some(w => !w.door && w.x >= sp.x && w.x < sp.x + sp.w && w.z >= sp.z && w.z < sp.z + sp.d);
-        });
-      }
+    let spots = spotsForArt(sectionId, p.artId);
+    const stand = standFor(a);
+    if (!spots.length && buy && placementKind(a) === 'slot' && s.money >= stand.cost * 2) {
+      // keep rooms walkable: stands go against a wall, and never past a quarter of the floor
+      const where = floorSpots(sectionId, stand, 0).filter(sp => {
+        if (sp.type !== 'floor') return false;
+        const g = roomGeo(sp.roomId);
+        return occupancy(sp.roomId).floor.size + sp.w * sp.d <= g.tiles.length * 0.25
+          && g.walls.some(w => !w.door && w.x >= sp.x && w.x < sp.x + sp.w && w.z >= sp.z && w.z < sp.z + sp.d);
+      });
+      if (where.length && buyDecor(stand.id, where[Math.floor(rnd() * Math.min(where.length, 8))])) spots = spotsForArt(sectionId, p.artId);
     }
     if (!spots.length) continue;
     if (placePiece(p.artId, spots[Math.floor(rnd() * Math.min(spots.length, 8))])) n++;
@@ -993,6 +1636,7 @@ export function buyDecor(decorId: string, spot: Spot): boolean {
   const s = S();
   const def = DECOR_BY_ID[decorId];
   if (!def || s.level < def.levelReq) return false;
+  if (def.research && !s.research.done.includes(def.research)) return false;
   let pl: Placement;
   if (spot.type === 'floor' && def.kind === 'floor' && floorFits(spot.roomId, def, spot.x, spot.z, spot.rot)) {
     pl = { roomId: spot.roomId, kind: 'floor', x: spot.x, z: spot.z, rot: spot.rot };
@@ -1109,7 +1753,8 @@ export function closeRoom(roomId: string) {
   const why = canClose(roomId);
   if (why) { toast('bad', why); return; }
   const rs = S().rooms[roomId];
-  rs.rented = false; rs.theme = null;
+  rs.rented = false; rs.theme = null; rs.dirt = 0;
+  for (const m of S().staffers) m.rooms = m.rooms.filter(id => id !== roomId);
   toast('info', `You gave up the ${roomInfo(roomId).room.name}.`);
   bumpLayout();
 }
@@ -1170,6 +1815,7 @@ export function moveBuilding(buildingId: string): boolean {
   for (const p of s.pieces) p.placement = null;
   s.buildingId = buildingId;
   s.rooms = freshRooms(buildingId);
+  for (const m of s.staffers) { m.rooms = []; m.at = undefined; }
   bump('moves');
   news('good', `Welcome to ${b.name}! Your pieces are in storage, ready to hang.`);
   bumpLayout();
@@ -1189,6 +1835,7 @@ export function setTicket(v: number) {
   if (rulesOf(s)?.freeEntry) { toast('info', 'Entry here is free by agreement with the council.'); return; }
   s.ticket = Math.max(0, Math.round(v));
   s.autoTicket = false;
+  scheduleSave();
   notify();
 }
 export function setAutoTicket(on: boolean) {

@@ -16,7 +16,7 @@ type RoomSeed = Omit<RoomDef, 'doors'> & { entry?: [number, number, Side] };
 
 /** Layouts below are drawn on a coarse grid and enlarged here, so rooms have
  *  space for furniture that covers several tiles. Shared walls stay shared. */
-const GROW = 1.5;
+const GROW = 2;
 const g = (v: number) => Math.round(v * GROW);
 /** the enlarged tile that sits in the middle of a coarse tile */
 const mid = (v: number) => Math.floor((v + 0.5) * GROW);

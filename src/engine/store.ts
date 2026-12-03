@@ -39,8 +39,21 @@ export const fx = {
   /** set by the UI while a modal / minigame is open: time stands still */
   hold: false,
   /** optional sound hook, installed by the UI */
-  sound: null as null | ((name: 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig') => void),
+  sound: null as null | ((name: 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig' | 'cheer') => void),
+  /** big moments waiting to be celebrated on screen, oldest first */
+  cheers: [] as Cheer[],
 };
+export interface Cheer { id: number; icon: string; title: string; text: string; reward?: string; }
+/** celebrate something: a banner, confetti and a fanfare */
+export function cheer(c: Omit<Cheer, 'id'>) {
+  fx.cheers.push({ id: fx.nextToast++, ...c });
+  if (fx.cheers.length > 5) fx.cheers.shift();
+  notify();
+}
+export function endCheer(id: number) {
+  const i = fx.cheers.findIndex(c => c.id === id);
+  if (i >= 0) { fx.cheers.splice(i, 1); notify(); }
+}
 export function toast(kind: Toast['kind'], text: string) {
   fx.toasts.push({ id: fx.nextToast++, kind, text, at: Date.now() });
   if (fx.toasts.length > 4) {
@@ -106,10 +119,12 @@ export function writeProgress(id: string, r: ScenarioResult) {
 }
 
 /* --- UI state shared by React and the 3D view (never saved) ---- */
-export type Selection = { type: 'art'; artId: string } | { type: 'decor'; uid: number } | null;
+export type Selection = { type: 'art'; artId: string } | { type: 'decor'; uid: number } | { type: 'staff'; id: number } | null;
 export interface Placing {
-  what: 'art' | 'decor-new' | 'decor-move';
-  kind: 'floor' | 'wall';
+  /** 'staff': choosing a room to send someone to */
+  what: 'art' | 'decor-new' | 'decor-move' | 'staff';
+  kind: 'floor' | 'wall' | 'room';
+  staffId?: number;
   artId?: string;
   decorId?: string;
   uid?: number;
@@ -122,10 +137,14 @@ export type Modal =
   | { type: 'charm'; offerId: number }
   | { type: 'dig'; expId: number }
   | { type: 'settings' }
+  | { type: 'level' }
+  | { type: 'needStand'; artId: string }
   | { type: 'move'; buildingId: string };
 
 export const ui = {
   panel: null as string | null,       // 'collection' | 'decor' | 'acquire' | 'museum' | 'rank' | 'room'
+  /** which tab a panel should open on, when something sends the player there */
+  tab: null as string | null,
   sectionId: '',
   focusRoom: '',
   placing: null as Placing | null,

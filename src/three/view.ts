@@ -5,17 +5,18 @@
    the engine; this file only draws and reports taps.
    ============================================================ */
 import * as THREE from 'three';
-import type { Side, SectionDef, Placement, DecorDef } from '../data/types';
+import type { Side, SectionDef, Placement, DecorDef, Staffer } from '../data/types';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, slotOffsets } from '../data/decor';
 import { STYLES, placementKind, wallSpan } from '../data/styles';
 import { S, hasState, ui, setUi, getLayoutVersion, fx, toast } from '../engine/store';
 import type { Placing, Selection } from '../engine/store';
 import {
   building, occupancy, placePiece, buyDecor, moveDecor, stats, fmt, canRent, spotsForArt, floorSpots, wallSpots,
-  footCenter, dims, roomRent,
+  footCenter, dims, roomRent, sendStaff,
 } from '../engine/game';
 import type { Spot } from '../engine/game';
-import { art, isHome } from '../engine/econ';
+import { art, isHome, beat, rentedIds, working } from '../engine/econ';
+import { ROLES } from '../data/world';
 import { roomGeo, roomAt, sectionBounds, sectionEntry, tkey, DX, DZ, OPP } from '../engine/layout';
 import { buildWallArt, buildArtObject, buildVisitor, buildDoor } from './models';
 import { buildFurniture, buildStaff, STAND_TOP, STAND_FIT } from './furniture';
@@ -45,7 +46,8 @@ interface Agent {
   phase: number;
   arriveFace: number | null;
   arriveEmote: string | null;
-  staff?: 'guards' | 'janitors';
+  /** a member of staff rather than a visitor */
+  staffId?: number;
 }
 interface Pop { sprite: THREE.Sprite; life: number; }
 
@@ -112,6 +114,11 @@ function wallBox(w: number, h: number, d: number): THREE.BoxGeometry {
   }
   return g;
 }
+/** an unseen handle around each member of staff, so they are easy to tap */
+const GRAB_GEO = new THREE.CylinderGeometry(0.3, 0.3, 0.95, 8);
+const GRAB_MAT = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, transparent: true, opacity: 0 });
+const RING_GEO = new THREE.RingGeometry(0.26, 0.36, 20);
+const RING_MAT = new THREE.MeshBasicMaterial({ color: 0xffc233, transparent: true, opacity: 0.95, depthTest: false, side: THREE.DoubleSide });
 const BLOB_GEO = new THREE.CircleGeometry(0.17, 10);
 const BLOB_MAT = new THREE.MeshBasicMaterial({ color: 0x1c1a26, transparent: true, opacity: 0.2, depthWrite: false });
 
@@ -168,7 +175,9 @@ export class MuseumView {
   /** the object drawn for each piece ('a'+id) and each bit of furniture ('d'+uid) */
   private selIndex = new Map<string, THREE.Object3D>();
   private litterG = new THREE.Group();
-  private builtDirt = -1;
+  private builtDirt = '';
+  private staffSyncIn = 0;
+  private ring: THREE.Mesh | null = null;
   private pickables: THREE.Object3D[] = [];
   private agents: Agent[] = [];
   private pops: Pop[] = [];
@@ -203,6 +212,13 @@ export class MuseumView {
   private downAt: { x: number; y: number; t: number } | null = null;
   private dragging = false;
   private pinchDist = 0;
+  private pinchAngle = 0;
+  private twist = 0;
+  /** right-button drag turns the view */
+  private turnDrag: { id: number; acc: number; x: number } | null = null;
+  /** someone picked up and being carried to another room */
+  private carry: { agent: Agent; id: number; from: THREE.Vector3; moved: boolean } | null = null;
+  private keys = new Set<string>();
   private raycaster = new THREE.Raycaster();
   private raf = 0;
   private last = 0;
@@ -233,6 +249,9 @@ export class MuseumView {
     canvas.addEventListener('contextmenu', this.onContext);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('resize', this.resize);
+    window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', this.onKey);
+    window.addEventListener('blur', this.onBlur);
     canvas.addEventListener('webglcontextrestored', this.onRestored);
     this.resize();
     this.last = performance.now();
@@ -243,6 +262,9 @@ export class MuseumView {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.resize);
+    window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('keyup', this.onKey);
+    window.removeEventListener('blur', this.onBlur);
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
     this.canvas.removeEventListener('pointerdown', this.onDown);
     this.canvas.removeEventListener('pointermove', this.onMove);
@@ -365,7 +387,7 @@ export class MuseumView {
       this.focus(ui.focusRoom, this.camRoom === '' || sectionChanged);
       this.camRoom = ui.focusRoom;
     }
-    if (this.builtDirt !== Math.round(s.dirt * 8)) this.buildLitter(section);
+    if (this.builtDirt !== this.dirtKey(section)) this.buildLitter(section);
     if (this.markersDirty || this.builtPlacing !== ui.placing) {
       this.builtPlacing = ui.placing; this.markersDirty = false; this.refreshMarkers();
     }
@@ -664,29 +686,39 @@ export class MuseumView {
     this.pickables.push(obj);
   }
 
-  /** scraps on the floor when the museum is dirty */
+  private dirtKey(section: SectionDef): string {
+    const s = S();
+    return section.rooms.map(r => (s.rooms[r.id]?.rented ? Math.round(s.rooms[r.id].dirt * 8) : 0)).join(',');
+  }
+  /** scraps on the floor of each room, as many as it is dirty */
   private buildLitter(section: SectionDef) {
     const s = S();
     this.disposeGroup(this.litterG);
-    this.builtDirt = Math.round(s.dirt * 8);
-    if (s.dirt < 0.08) return;
-    const tiles: { x: number; z: number }[] = [];
-    for (const r of section.rooms) if (s.rooms[r.id]?.rented) tiles.push(...roomGeo(r.id).tiles);
-    const n = Math.min(400, Math.floor(tiles.length * s.dirt * 0.45));
-    if (!n) return;
-    const mesh = new THREE.InstancedMesh(box(0.13, 0.012, 0.09), new THREE.MeshLambertMaterial({ color: 0xffffff }), n);
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-    const col = new THREE.Color();
+    this.builtDirt = this.dirtKey(section);
     let seed = 99;
     const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const at: { x: number; z: number }[] = [];
+    for (const r of section.rooms) {
+      const rs = s.rooms[r.id];
+      if (!rs?.rented || rs.dirt < 0.08) continue;
+      const tiles = roomGeo(r.id).tiles;
+      const n = Math.min(160, Math.floor(tiles.length * rs.dirt * 0.4));
+      for (let i = 0; i < n; i++) {
+        const t = tiles[Math.floor(rand() * tiles.length)];
+        at.push({ x: t.x + 0.12 + rand() * 0.76, z: t.z + 0.12 + rand() * 0.76 });
+      }
+    }
+    if (!at.length) return;
+    const mesh = new THREE.InstancedMesh(box(0.13, 0.012, 0.09), new THREE.MeshLambertMaterial({ color: 0xffffff }), at.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+    const col = new THREE.Color();
     const colours = ['#e8e2d0', '#cfc7b0', '#b9a98a', '#d9b98a', '#9aa7b0'];
-    for (let i = 0; i < n; i++) {
-      const t = tiles[Math.floor(rand() * tiles.length)];
+    at.forEach((p, i) => {
       q.setFromAxisAngle(up, rand() * Math.PI);
-      m4.compose(new THREE.Vector3(t.x + 0.12 + rand() * 0.76, 0.008, t.z + 0.12 + rand() * 0.76), q, one);
+      m4.compose(new THREE.Vector3(p.x, 0.008, p.z), q, one);
       mesh.setMatrixAt(i, m4);
       mesh.setColorAt(i, col.set(colours[Math.floor(rand() * colours.length)]));
-    }
+    });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     this.litterG.add(mesh);
@@ -753,8 +785,24 @@ export class MuseumView {
     const rot = pl.rot ?? 0;
     const moving = pl.what === 'decor-move' ? s.decor.find(d => d.uid === pl.uid) : undefined;
     const def = pl.what === 'art' ? null : DECOR_BY_ID[pl.decorId ?? moving?.decorId ?? ''] ?? null;
+    if (pl.what === 'staff') {
+      // sending someone somewhere: every room you rent is a place to put them down
+      const m = new THREE.MeshBasicMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.5, depthWrite: false });
+      this.markerMat?.dispose();
+      this.markerMat = m;
+      const section = building().sections.find(x => x.id === ui.sectionId);
+      for (const r of section?.rooms ?? []) {
+        if (!s.rooms[r.id]?.rented) continue;
+        const g = roomGeo(r.id);
+        const mesh = new THREE.Mesh(box(1.5, 0.03, 1.5), m);
+        mesh.position.set(g.cx, 0.04, g.cz);
+        mesh.userData.room = r.id;
+        this.markers.add(mesh);
+      }
+      return;
+    }
     let spots: Spot[] = [];
-    if (pl.what === 'art' && pl.artId) spots = spotsForArt(ui.sectionId, pl.artId, rot);
+    if (pl.what === 'art' && pl.artId) spots = spotsForArt(ui.sectionId, pl.artId);
     else if (def) spots = def.kind === 'wall' ? wallSpots(ui.sectionId, 1) : floorSpots(ui.sectionId, def, rot, pl.uid);
     this.markerMat?.dispose();
     const m = new THREE.MeshBasicMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.5, depthWrite: false });
@@ -800,8 +848,17 @@ export class MuseumView {
 
   private refreshSelection() {
     if (this.selBox) { this.scene.remove(this.selBox); this.selBox.dispose(); this.selBox = null; }
+    if (this.ring) { this.ring.parent?.remove(this.ring); this.ring = null; }
     const sel = ui.selected;
     if (!sel) return;
+    if (sel.type === 'staff') {
+      const a = this.agents.find(x => x.staffId === sel.id);
+      if (!a) return;
+      this.ring = new THREE.Mesh(RING_GEO, RING_MAT);
+      this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.03; this.ring.renderOrder = 9;
+      a.group.add(this.ring);
+      return;
+    }
     const obj = this.selIndex.get(sel.type === 'art' ? 'a' + sel.artId : 'd' + sel.uid);
     if (!obj) return;
     this.scene.updateMatrixWorld(true);
@@ -834,6 +891,9 @@ export class MuseumView {
     this.sun.intensity = 2.05 - warm * 0.4;
 
     const scale = fx.hold || s.gameOver ? 0 : s.speed === 0 ? 0 : Math.min(2.2, 0.8 + s.speed * 0.35);
+    this.staffSyncIn -= dt;
+    if (this.staffSyncIn <= 0) { this.staffSyncIn = 0.4; this.syncStaff(); }
+    if (this.ring) this.ring.scale.setScalar(1 + Math.sin(this.markerPulse * 5) * 0.08);
     this.stepAgents(dt * scale);
     for (let i = this.pops.length - 1; i >= 0; i--) {
       const p = this.pops[i];
@@ -991,41 +1051,94 @@ export class MuseumView {
     if (s.ticket > 0) this.pop('+' + fmt(s.ticket), door.x + 0.5, door.z + 0.5);
   }
 
-  /** guards and janitors on their rounds: keep as many on the floor as are employed (a few at most) */
+  /** the rooms of this section where someone is to be found today */
+  private staffRooms(m: Staffer, inSection: Set<string>): string[] {
+    const s = S();
+    if (m.at && inSection.has(m.at)) return [m.at];
+    const desk = this.deskOf(m);
+    if (desk && !(m.role === 'curator' && m.rooms.length)) return inSection.has(desk.placement.roomId) ? [desk.placement.roomId] : [];
+    return beat(s, m, rentedIds(s)).filter(id => inSection.has(id));
+  }
+  /** the workplace someone sits at, if their job has one and it has been built */
+  private deskOf(m: Staffer) {
+    const s = S(), def = ROLES[m.role];
+    if (!def.desk) return null;
+    const i = working(s, m.role).indexOf(m);
+    if (i < 0) return null;
+    return s.decor.filter(d => d.decorId === def.desk)[Math.floor(i / (def.perDesk ?? 1))] ?? null;
+  }
+  /** one walker for each member of staff who works on this floor */
   private syncStaff() {
     const s = S();
-    for (const role of ['guards', 'janitors'] as const) {
-      const want = Math.min(s.staff[role], 4);
-      const have = this.agents.filter(a => a.staff === role);
-      for (let i = want; i < have.length; i++) {
-        this.agentsG.remove(have[i].group);
-        this.agents.splice(this.agents.indexOf(have[i]), 1);
-      }
-      if (have.length >= want) continue;
+    const section = building().sections.find(x => x.id === ui.sectionId);
+    if (!section) return;
+    const inSection = new Set(section.rooms.filter(r => s.rooms[r.id]?.rented).map(r => r.id));
+    const want = new Map<number, Staffer>();
+    for (const m of s.staffers) if (want.size < 16 && this.staffRooms(m, inSection).length) want.set(m.id, m);
+    let changed = false;
+    for (let i = this.agents.length - 1; i >= 0; i--) {
+      const a = this.agents[i];
+      if (a.staffId == null || want.has(a.staffId) || this.carry?.agent === a) continue;
+      this.agentsG.remove(a.group);
+      this.agents.splice(i, 1);
+      changed = true;
+    }
+    const missing = [...want.values()].filter(m => !this.agents.some(a => a.staffId === m.id));
+    if (missing.length) {
       const g = this.walkGraph();
-      const keys = [...g.tiles.keys()];
-      if (!keys.length) return;
-      for (let i = have.length; i < want; i++) {
-        const t = g.tiles.get(keys[Math.floor(Math.random() * keys.length)])!;
-        const v = buildStaff(role);
+      for (const m of missing) {
+        const rooms = new Set(this.staffRooms(m, inSection));
+        const tiles = [...g.tiles.values()].filter(t => rooms.has(t.room));
+        if (!tiles.length) continue;
+        const t = tiles[Math.floor(Math.random() * tiles.length)];
+        const v = buildStaff(m.role, m.id);
         v.group.position.set(t.x + 0.5, 0, t.z + 0.5);
         v.group.traverse((o: THREE.Object3D) => { o.castShadow = false; });
         const blob = new THREE.Mesh(BLOB_GEO, BLOB_MAT);
         blob.rotation.x = -Math.PI / 2; blob.position.y = 0.012;
-        v.group.add(blob);
+        const grab = new THREE.Mesh(GRAB_GEO, GRAB_MAT);
+        grab.position.y = 0.48; grab.userData.staffId = m.id;
+        v.group.add(blob, grab);
         this.agentsG.add(v.group);
-        this.agents.push({ ...v, path: [], plan: [], wait: Math.random() * 2, face: 0, leaving: false, phase: 0, arriveFace: null, arriveEmote: null, staff: role });
+        this.agents.push({ ...v, path: [], plan: [], wait: Math.random() * 2, face: 0, leaving: false, phase: 0, arriveFace: null, arriveEmote: null, staffId: m.id });
+        changed = true;
       }
     }
+    if (changed) this.selDirty = true;
+  }
+  /** where a member of staff heads next: round their rooms, or back to their desk */
+  private staffStep(a: Agent, graph: ReturnType<MuseumView['walkGraph']>): Agent['plan'][number] | null {
+    const s = S();
+    const m = s.staffers.find(x => x.id === a.staffId);
+    if (!m) return null;
+    const inSection = new Set(graph.section.rooms.map(r => r.id));
+    const rooms = new Set(this.staffRooms(m, inSection));
+    const desk = this.deskOf(m);
+    if (desk && !m.at && rooms.has(desk.placement.roomId) && Math.random() < 0.8) {
+      const def = DECOR_BY_ID[desk.decorId], pl = desk.placement;
+      const [w, dd] = dims(def, pl.rot);
+      const c = footCenter(def, pl);
+      const ring: string[] = [];
+      for (let i = 0; i < w; i++) ring.push(tkey(pl.x + i, pl.z - 1), tkey(pl.x + i, pl.z + dd));
+      for (let j = 0; j < dd; j++) ring.push(tkey(pl.x - 1, pl.z + j), tkey(pl.x + w, pl.z + j));
+      const free = ring.filter(k => graph.tiles.has(k));
+      if (free.length) {
+        const k = free[Math.floor(Math.random() * free.length)], t = graph.tiles.get(k)!;
+        return { tile: k, face: Math.atan2(c.x - (t.x + 0.5), c.z - (t.z + 0.5)), wait: 4 + Math.random() * 6 };
+      }
+    }
+    const tiles = [...graph.tiles.entries()].filter(([, t]) => rooms.has(t.room));
+    if (!tiles.length) return null;
+    const [k] = tiles[Math.floor(Math.random() * tiles.length)];
+    return { tile: k, face: Math.random() * 6, wait: (m.role === 'guard' ? 2 : 1) + Math.random() * 3 };
   }
 
   private stepAgents(dt: number) {
     if (dt <= 0) return;
     const st = stats();
-    this.syncStaff();
     const want = st.visitors <= 0 ? 0 : Math.min(26, Math.round(0.6 + Math.sqrt(st.visitors) * 0.5));
     this.spawnIn -= dt;
-    if (this.spawnIn <= 0 && this.agents.filter(a => !a.staff).length < want) {
+    if (this.spawnIn <= 0 && this.agents.filter(a => a.staffId == null).length < want) {
       this.spawnAgent();
       this.spawnIn = 13 / Math.max(1, want) * (0.6 + Math.random() * 0.8);
     }
@@ -1033,6 +1146,7 @@ export class MuseumView {
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
       const pos = a.group.position;
+      if (this.carry?.agent === a) continue;
       if (a.path.length) {
         const wp = a.path[0];
         const dx = wp.x - pos.x, dz = wp.z - pos.z;
@@ -1054,10 +1168,10 @@ export class MuseumView {
       } else {
         graph ??= this.walkGraph();
         const here = tkey(Math.floor(pos.x), Math.floor(pos.z));
-        if (a.staff && !a.plan.length) {
-          // staff never leave: pick somewhere else to walk to
-          const keys = [...graph.tiles.keys()];
-          if (keys.length) a.plan.push({ tile: keys[Math.floor(Math.random() * keys.length)], face: Math.random() * 6, wait: 1 + Math.random() * 3 });
+        if (a.staffId != null && !a.plan.length) {
+          // staff never leave: they do their rounds
+          const next = this.staffStep(a, graph);
+          if (next) a.plan.push(next);
           else { a.wait = 2; continue; }
         }
         const step = a.plan.shift();
@@ -1106,7 +1220,29 @@ export class MuseumView {
   }
 
   /* ---------------- camera ---------------- */
+  private onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) { this.keys.clear(); return; }
+    if (e.type === 'keydown') this.keys.add(e.code); else this.keys.delete(e.code);
+  };
+  private onBlur = () => { this.keys.clear(); };
+  /** W A S D or the arrow keys slide the view; + and - zoom */
+  private keyMove(dt: number) {
+    if (!this.keys.size || ui.modal) return;
+    const k = this.keys;
+    const x = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const y = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0);
+    if (x || y) {
+      const px = Math.max(500, this.canvas.clientHeight * 0.9) * dt * (k.has('ShiftLeft') || k.has('ShiftRight') ? 2 : 1);
+      this.panBy(-x * px, -y * px * 0.7);
+    }
+    const z = (k.has('Minus') || k.has('NumpadSubtract') ? 1 : 0) - (k.has('Equal') || k.has('NumpadAdd') ? 1 : 0);
+    if (z) this.zoomBy(Math.exp(z * dt * 1.4));
+  }
+
   private updateCamera(dt: number) {
+    this.keyMove(dt);
     const k = Math.min(1, dt * 7);
     this.target.lerp(this.targetGoal, k);
     this.zoom += (this.zoomGoal - this.zoom) * k;
@@ -1140,18 +1276,79 @@ export class MuseumView {
   }
   private onContext = (e: Event) => { e.preventDefault(); };
   private onDown = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      // right-button drag turns the view a quarter at a time
+      try { this.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+      this.turnDrag = { id: e.pointerId, acc: 0, x: e.clientX };
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.pointers.size === 1) {
       this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
       this.dragging = false;
+      // a finger on a member of staff picks them up
+      const a = hasState() && !ui.placing ? this.staffUnder(e) : null;
+      this.carry = a ? { agent: a, id: a.staffId!, from: a.group.position.clone(), moved: false } : null;
     } else if (this.pointers.size === 2) {
       const [a, b] = [...this.pointers.values()];
       this.pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      this.pinchAngle = Math.atan2(b.y - a.y, b.x - a.x);
+      this.twist = 0;
       this.dragging = true;
+      this.dropCarry(false);
     }
   };
+  /** the member of staff under (or very near) the pointer */
+  private staffUnder(e: PointerEvent): Agent | null {
+    const staff = this.agents.filter(a => a.staffId != null);
+    if (!staff.length) return null;
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const hit = this.raycaster.intersectObjects(staff.map(a => a.group), true)[0];
+    if (hit) {
+      let o: THREE.Object3D | null = hit.object;
+      while (o) { const a = staff.find(x => x.group === o); if (a) return a; o = o.parent; }
+    }
+    if (e.pointerType === 'mouse') return null;
+    // fingers are blunt: the nearest one within a thumb's width
+    const r = this.canvas.getBoundingClientRect();
+    const v = new THREE.Vector3();
+    let best: Agent | null = null, bestD = 26;
+    for (const a of staff) {
+      v.copy(a.group.position); v.y += 0.4; v.project(this.camera);
+      const d = Math.hypot(r.left + (v.x + 1) / 2 * r.width - e.clientX, r.top + (1 - v.y) / 2 * r.height - e.clientY);
+      if (d < bestD) { bestD = d; best = a; }
+    }
+    return best;
+  }
+  /** where the pointer's ray meets the floor */
+  private groundAt(e: { clientX: number; clientY: number }): THREE.Vector3 | null {
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    const ray = this.raycaster.ray;
+    if (ray.direction.y >= 0) return null;
+    return ray.origin.clone().addScaledVector(ray.direction, -ray.origin.y / ray.direction.y);
+  }
+  /** put a carried member of staff down: in the room under them, or back where they were */
+  private dropCarry(place: boolean) {
+    const c = this.carry;
+    if (!c) return;
+    this.carry = null;
+    const g = c.agent.group;
+    g.position.y = 0;
+    c.agent.path.length = 0; c.agent.plan.length = 0; c.agent.wait = 0.6;
+    if (!c.moved) return;
+    const room = place ? this.roomUnder() : null;
+    const tile = tkey(Math.floor(g.position.x), Math.floor(g.position.z));
+    const ok = !!room && S().rooms[room]?.rented && sendStaff(c.id, room);
+    if (ok) {
+      fx.sound?.('place');
+      this.pop('\u2728', g.position.x, g.position.z, '#bfe8ff', 0.9);
+      // stand on a free tile of that room, not inside a display case
+      if (!this.walkGraph().tiles.has(tile)) { const geo = roomGeo(room!); g.position.set(geo.cx, 0, geo.cz); }
+    } else g.position.copy(c.from);
+    setUi({ selected: { type: 'staff', id: c.id }, panel: null });
+  }
   /** move the camera target by a screen-space drag, keeping the building within reach */
   private panBy(dx: number, dy: number) {
     const perPx = this.zoom / Math.max(1, this.canvas.clientHeight);
@@ -1169,6 +1366,12 @@ export class MuseumView {
     this.userMoved = true;
   }
   private onMove = (e: PointerEvent) => {
+    if (this.turnDrag && this.turnDrag.id === e.pointerId) {
+      const t = this.turnDrag;
+      t.acc += e.clientX - t.x; t.x = e.clientX;
+      if (Math.abs(t.acc) > 140) { this.rotate(t.acc > 0 ? -1 : 1); t.acc = 0; }
+      return;
+    }
     const p = this.pointers.get(e.pointerId);
     if (!p) { if (e.pointerType === 'mouse') this.hover(e); return; }
     // a mouse drag whose button-up was swallowed (context menu, lost focus): let go
@@ -1186,17 +1389,38 @@ export class MuseumView {
       if (d > 0) this.pinchDist = d;
       this.zoom = this.zoomGoal;
       this.panBy(dx / 2, dy / 2);          // two fingers also drag the view
+      // and twisting them turns it, a quarter at a time
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      let da = ang - this.pinchAngle;
+      while (da > Math.PI) da -= Math.PI * 2;
+      while (da < -Math.PI) da += Math.PI * 2;
+      this.pinchAngle = ang;
+      this.twist += da;
+      if (Math.abs(this.twist) > 0.5) { this.rotate(this.twist > 0 ? -1 : 1); this.twist = 0; }
       return;
     }
     const slop = e.pointerType === 'mouse' ? 6 : 12;
     if (this.downAt && !this.dragging && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > slop) this.dragging = true;
+    if (this.dragging && this.carry) {
+      // carrying someone: they follow the pointer, a little off the ground
+      const at = this.groundAt(e);
+      if (at) { this.carry.agent.group.position.set(at.x, 0.45, at.z); this.carry.moved = true; }
+      return;
+    }
     if (this.dragging) this.panBy(dx, dy);
   };
   private onUp = (e: PointerEvent) => {
+    if (this.turnDrag && this.turnDrag.id === e.pointerId) { this.turnDrag = null; return; }
     const had = this.pointers.delete(e.pointerId);
     if (!had) return;
     if (this.pointers.size === 0) {
-      if (!this.dragging && this.downAt && e.type === 'pointerup' && e.button === 0) this.tap(e);
+      if (this.carry?.moved) {
+        this.raycaster.setFromCamera(this.ndc(e), this.camera);
+        this.dropCarry(e.type === 'pointerup');
+      } else {
+        this.carry = null;
+        if (!this.dragging && this.downAt && e.type === 'pointerup' && e.button === 0) this.tap(e);
+      }
       this.downAt = null; this.dragging = false; this.pinchDist = 0;
     }
   };
@@ -1215,15 +1439,30 @@ export class MuseumView {
     if (!hit) { this.ghost.visible = false; return; }
     const sp = hit.object.userData.spot as Spot;
     this.ghost.visible = true;
-    // a piece bound for a new stand is shown at stand height
-    const lift = sp.type === 'floor' && ui.placing.what === 'art' ? 0.9 : 0;
-    this.spotPose(sp, this.ghost, lift);
+    this.spotPose(sp, this.ghost);
   }
 
   private tap(e: PointerEvent) {
     if (!hasState()) return;
     const s = S();
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    // 0. sending someone to a room: any rented room will do
+    if (ui.placing?.what === 'staff') {
+      const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
+      const room = (hit?.object.userData.room as string | undefined) ?? this.roomUnder();
+      const id = ui.placing.staffId!;
+      if (room && s.rooms[room]?.rented) {
+        if (sendStaff(id, room)) {
+          fx.sound?.('place');
+          const g = roomGeo(room);
+          this.pop('\u2728', g.cx, g.cz, '#bfe8ff', 0.9);
+          const a = this.agents.find(x => x.staffId === id);
+          if (a) { a.path.length = 0; a.plan.length = 0; a.wait = 0; }
+        }
+        setUi({ placing: null, selected: { type: 'staff', id } });
+      }
+      return;
+    }
     // 1. placing something: a glowing marker places it; a tap on another room looks there instead
     if (ui.placing) {
       const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
@@ -1246,7 +1485,11 @@ export class MuseumView {
     const signs = this.sec.children.filter(o => o.userData.rentRoom);
     const signHit = this.raycaster.intersectObjects(signs, false)[0];
     if (signHit) { setUi({ modal: { type: 'rent', roomId: signHit.object.userData.rentRoom as string } }); return; }
-    // 3. a piece or decoration
+    // 3. a member of staff
+    const who = this.staffUnder(e);
+    if (who) { setUi({ selected: { type: 'staff', id: who.staffId! }, panel: null }); return; }
+    this.raycaster.setFromCamera(this.ndc(e), this.camera);
+    // 4. a piece or decoration
     const hits = this.raycaster.intersectObjects(this.pickables, true);
     for (const h of hits) {
       let o: THREE.Object3D | null = h.object;
@@ -1258,7 +1501,7 @@ export class MuseumView {
       }
       if (visible && sel) { setUi({ selected: sel, panel: null }); return; }
     }
-    // 4. the floor: focus (or offer to rent) the room under the pointer
+    // 5. the floor: focus (or offer to rent) the room under the pointer
     const roomId = this.roomUnder();
     if (roomId) {
       if (!s.rooms[roomId].rented) { setUi({ modal: { type: 'rent', roomId }, selected: null }); return; }
@@ -1281,10 +1524,8 @@ export class MuseumView {
     const pl = ui.placing;
     if (!pl) return;
     if (pl.what === 'art' && pl.artId) {
-      const before = S().money;
       if (placePiece(pl.artId, sp)) {
         fx.sound?.('place');
-        if (S().money < before) { this.spotPose(sp, _probe); this.pop('-' + fmt(before - S().money), _probe.position.x, _probe.position.z, '#ff9a8a'); }
         setUi({ placing: null, selected: { type: 'art', artId: pl.artId } });
       }
     } else if (pl.what === 'decor-move' && pl.uid != null) {

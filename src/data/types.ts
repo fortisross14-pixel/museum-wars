@@ -80,7 +80,7 @@ export interface BuildingDef {
 /* --- furniture: display stands, amenities, decoration ------------ */
 export type DecorKind = 'floor' | 'wall';
 /** display = holds pieces; comfort & hygiene = amenities; decor = looks; service = earns; staff = workplace */
-export type DecorCat = 'display' | 'decor' | 'comfort' | 'hygiene' | 'service' | 'staff';
+export type DecorCat = 'display' | 'decor' | 'comfort' | 'hygiene' | 'service' | 'staff' | 'facility';
 export interface DecorDef {
   id: string;
   name: string;
@@ -93,7 +93,11 @@ export interface DecorDef {
   scale?: [number, number, number];
   slots?: number;                 // display stands: how many pieces it holds
   holds?: 'small' | 'large';
-  perk?: 'donations' | 'gifts' | 'cafe';
+  perk?: 'donations' | 'gifts' | 'cafe' | 'food';
+  /** a period setting: worth its full points only in a room with this theme */
+  themed?: StyleId;
+  /** needs this research project before it can be bought */
+  research?: string;
   blurb: string;
 }
 
@@ -134,6 +138,9 @@ export interface OwnedPiece {
   /** on loan TO us: the day it must go back to its lender */
   returnDay?: number;
   lender?: string;
+  /** bought on the quiet, and not what it seemed: stolen goods, or a forgery. Hidden until it comes out. */
+  hot?: boolean;
+  fake?: boolean;
   /** rented OUT by us: away until this day */
   awayUntil?: number;
   awayTo?: string;
@@ -152,6 +159,7 @@ export interface RoomState {
   floor: string;          // FinishDef id
   wall: string;           // FinishDef id
   lighting: number;       // 0..2
+  dirt: number;           // 0 spotless .. 1 filthy
 }
 
 /* --- market ----------------------------------------------------- */
@@ -209,8 +217,35 @@ export interface GameEventCard {
   text: string;
   icon: string;
   artId?: string;         // a piece gained
+  show?: string;          // a piece pictured, but not (yet) gained
+  sub?: string;           // a line under the title
   money?: number;         // cash gained (or lost if negative)
   buzz?: number;
+  /** a decision to make: the card stays until one is chosen */
+  choices?: { id: string; label: string; note?: string; disabled?: string }[];
+  /** which event and stage this is, for the engine */
+  key?: string;
+  data?: Record<string, string | number>;
+  /** a big moment: drawn with fanfare */
+  fanfare?: 'level' | 'goal';
+  list?: string[];        // bullet points, e.g. what a level unlocks
+}
+
+export type Role = 'janitor' | 'guard' | 'restorer' | 'curator' | 'researcher';
+export interface Staffer {
+  id: number;
+  role: Role;
+  name: string;
+  skill: number;          // 1..3
+  wage: number;           // per day
+  rooms: string[];        // rooms they keep to; empty = the whole museum
+  morale: number;         // 0..100
+  trait: string;
+  hiredDay?: number;
+  /** a room they were sent to today, on top of their usual rounds */
+  at?: string;
+  /** the day they last answered a call-out */
+  sentDay?: number;
 }
 
 export interface SideRequest {
@@ -220,6 +255,8 @@ export interface SideRequest {
   objective: Objective;
   deadline: number;               // last day it can be met
   reward: { money?: number; buzz?: number };
+  /** the player took the challenge on */
+  accepted?: boolean;
 }
 
 export interface GameState {
@@ -236,7 +273,7 @@ export interface GameState {
   decor: PlacedDecor[];
   nextUid: number;
   ticket: number;
-  autoTicket: boolean;            // keep the ticket at a fair price automatically
+  autoTicket: boolean;            // off unless the player asks: keep the ticket at a fair price
   buzz: number;                   // 0..100 word of mouth
   marketingDays: number;          // days of ad campaign left
   rentStrikes: number;            // consecutive weeks rent went unpaid
@@ -247,16 +284,19 @@ export interface GameState {
   loanRequests: LoanRequest[];
   expeditions: Expedition[];
   eventCard: GameEventCard | null;
+  /** cards waiting their turn behind the one on screen */
+  cardQueue: GameEventCard[];
   // stats
   today: LedgerDay;
   ledger: LedgerDay[];            // finished days, newest last (capped)
   lifetimeVisitors: number;
   bestRank: number;
   news: NewsItem[];
-  /** people on the payroll */
-  staff: { janitors: number; guards: number; restorers: number };
-  /** how dirty the museum is, 0 (spotless) to 1 */
-  dirt: number;
+  /** the people who work here, and those available to hire */
+  staffers: Staffer[];
+  candidates: Staffer[];
+  /** research points banked, finished projects and the one in hand */
+  research: { points: number; done: string[]; active: string | null };
   /** which generation of building layouts this save was made with */
   layoutRev: number;
   /** sandbox (free play) or a campaign scenario */
