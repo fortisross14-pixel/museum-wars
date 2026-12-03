@@ -1,0 +1,19 @@
+{
+  "name": "Museum Wars",
+  "short_name": "Museum Wars",
+  "description": "A low-poly museum tycoon. Start in a corner shop, end in a palace.",
+  "id": "/museum-wars/",
+  "start_url": "/museum-wars/",
+  "scope": "/museum-wars/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#cfe6ee",
+  "theme_color": "#cfe6ee",
+  "categories": ["games", "simulation"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -139,7 +139,7 @@ function Decorate() {
   const st = stats();
   const rs = st.rooms[ui.focusRoom];
   const theme = s.rooms[ui.focusRoom]?.theme;
-  const big = (d: typeof DECOR[number]) => d.cat === 'facility' || d.cat === 'service' || d.cat === 'staff';
+  const big = (d: typeof DECOR[number]) => d.cat === 'facility' || d.cat === 'service' || d.cat === 'staff' || d.cat === 'security';
   const list = DECOR.filter(d => tab === 'display' ? d.cat === 'display' : tab === 'wall' ? d.kind === 'wall'
     : tab === 'facility' ? big(d) : d.kind === 'floor' && d.cat !== 'display' && !big(d))
     // period settings appear once researched, the room's own tradition first
@@ -161,6 +161,7 @@ function Decorate() {
             const locked = s.level < d.levelReq;
             const size = d.kind === 'floor' ? `${d.size?.[0] ?? 1}×${d.size?.[1] ?? 1}` : '';
             const gives = d.cat === 'display' ? `holds ${d.slots} ${d.holds}` : d.perk ? 'earns 💵'
+              : d.watch ? `🛡 +${Math.round(d.watch * 100)}% watching here` : d.id === 'security_desk' ? '🛡 guards cover +30%'
               : d.themed ? (d.themed === theme ? `+${PERIOD_POINTS} here` : `+${PERIOD_POINTS} in a ${STYLES[d.themed].name} room`)
                 : d.id === 'restroom' ? `+${d.points} hygiene` : big(d) ? d.blurb : d.points ? `+${d.points} ${CAT_NOTE[d.cat]}` : d.blurb;
             return (
@@ -311,9 +312,16 @@ function RoomSettings() {
       <div className="breakdown">
         <div><span>🧹 Cleanliness</span><b className={q.dirt > 0.4 ? 'bad-text' : ''}>{q.dirt < 0.15 ? 'Spotless' : q.dirt < 0.4 ? 'A bit grubby' : 'Dirty'}</b></div>
         <div><span>🛡 Security</span><b className={q.security < 0.6 ? 'bad-text' : ''}>{q.security >= 1 ? 'Well watched' : q.security >= 0.6 ? 'Thinly watched' : 'Unwatched'}</b></div>
+        {q.pieces > 0 && <div><span>💰 On show here</span><b>{fmt(q.value)}</b></div>}
         {q.curated && <div><span>🎓 Curated</span><b className="good-text">+{Math.round((CURATOR_BONUS - 1) * 100)}% appeal</b></div>}
         {here.length > 0 && <div><span>Assigned here</span><b>{here.map(m => m.name).join(', ')}</b></div>}
       </div>
+      {q.watchNeed > 1.05 && (
+        <div className={'note' + (q.security >= 1 ? ' good' : '')}>
+          {q.security >= 1 ? 'Valuable pieces, and well enough guarded for them.'
+            : `Art worth this much draws thieves: this room needs ${q.watchNeed.toFixed(1)}× the usual watching. Assign a guard to it, or add cameras and an alarm (Decorate → Walls).`}
+        </div>
+      )}
       <button className="link" onClick={() => setMore(!more)}>{more ? 'Hide the sums' : 'How does this earn?'}</button>
       {more && (
         <div className="breakdown">

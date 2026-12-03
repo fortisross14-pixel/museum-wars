@@ -488,3 +488,8 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .confetti { display: none; }
 }
+
+/* --- install as an app --- */
+.install { display: flex; flex-direction: column; align-items: stretch; }
+.install .link { margin-top: 10px; }
+.install-how { margin: 6px 2px 0; text-align: center; line-height: 1.4; }

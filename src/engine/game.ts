@@ -23,7 +23,7 @@ import { SCENARIO_BY_ID } from '../data/scenarios';
 import { scenarioOf, judge, currentStar, rulesOf, makeRequest, objectiveText } from './scenario';
 import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
-  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess,
+  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell,
 } from './econ';
 import { roomGeo, allRooms, tkey, wkey, roomInfo, DX, DZ } from './layout';
 import { GOALS } from './goals';
@@ -568,24 +568,21 @@ function upkeep(finished: number) {
   if (finished >= 8 && shown.length >= 4 && !s.eventCard) {
     const risk = (p: OwnedPiece) => 1 - (st.rooms[p.placement!.roomId]?.security ?? 1);
     const total = shown.reduce((n, p) => n + risk(p), 0);
-    if (total > 0 && rnd() < 0.08 * total / shown.length) {
+    const top = Math.max(...shown.map(p => artValue(art(p.artId))));
+    // word gets round about a valuable collection, watched or not
+    const lure = Math.min(1, Math.max(0, Math.log10(top / 20_000) / 3.5));
+    if (rnd() < 0.008 + 0.03 * lure + 0.03 * total / shown.length) {
+      const target = robberyTarget(shown, st);
+      const card = target && attemptRobbery(target, st);
+      if (card) pushCard(card);
+    } else if (total > 0 && rnd() < 0.05 * total / shown.length) {
       let r = rnd() * total;
       const p = shown.find(x => (r -= risk(x)) <= 0) ?? shown[0];
       const a = art(p.artId), where = roomInfo(p.placement!.roomId).room.name;
-      const vandal = rnd() < 0.65;
-      if (vandal) {
-        p.cond = Math.max(15, (p.cond ?? 100) - 35);
-        pushCard({ icon: '🖍️', title: 'Vandalism', show: a.id,
-          text: `Someone took a crayon to ${a.name} in the ${where} while nobody was watching. It needs restoring. A guard on that room would help.` });
-      } else {
-        const pay = nice(artValue(a) * 0.4);
-        s.pieces.splice(s.pieces.indexOf(p), 1);
-        s.loanRequests = s.loanRequests.filter(q => q.artId !== p.artId);
-        pushCard({ icon: '🕵️', title: 'A theft in the night', show: a.id,
-          text: `${a.name} is gone from the ${where}. The insurers pay out part of its value. A guard on that room would help.`, money: pay });
-        bumpLayout();
-      }
-      news('bad', `${vandal ? 'Vandalism' : 'A theft'} in the ${where}: ${a.name}.`, false);
+      p.cond = Math.max(15, (p.cond ?? 100) - 35);
+      pushCard({ icon: '🖍️', title: 'Vandalism', show: a.id,
+        text: `Someone took a crayon to ${a.name} in the ${where} while nobody was watching. It needs restoring. A guard on that room would help.` });
+      news('bad', `Vandalism in the ${where}: ${a.name}.`, false);
     }
   }
   // something bought at the back door comes to light
@@ -947,6 +944,12 @@ function findTip(): Tip | null {
       }
     }
   }
+  const exposed = rentedIds(s).filter(id => st.rooms[id] && st.rooms[id].security < 0.6 && st.rooms[id].value >= 100_000)
+    .sort((a, b) => st.rooms[b].value - st.rooms[a].value)[0];
+  if (exposed) {
+    return { icon: '🛡', go: 'room', roomId: exposed,
+      text: `The ${roomInfo(exposed).room.name} holds ${fmt(st.rooms[exposed].value)} of art and is thinly watched. Give it a guard, cameras or an alarm.` };
+  }
   const dirty = rentedIds(s).filter(id => s.rooms[id].dirt > 0.5).sort((a, b) => s.rooms[b].dirt - s.rooms[a].dirt)[0];
   if (dirty) {
     const j = s.staffers.find(m => m.role === 'janitor' && m.sentDay !== s.day);
@@ -1030,6 +1033,69 @@ function damageOne(amount: number, roomId?: string): OwnedPiece | null {
   return p;
 }
 
+/* --- robbery ------------------------------------------------------------ */
+/** thieves go for what is worth most and watched least */
+function robberyTarget(shown: OwnedPiece[], st = stats()): OwnedPiece | null {
+  if (!shown.length) return null;
+  const w = (p: OwnedPiece) => Math.pow(artValue(art(p.artId)), 0.35) * (0.15 + 1 - (st.rooms[p.placement!.roomId]?.security ?? 1));
+  const total = shown.reduce((n, p) => n + w(p), 0);
+  let r = rnd() * total;
+  return shown.find(x => (r -= w(x)) <= 0) ?? shown[0];
+}
+const camerasIn = (roomId: string) => S().decor.filter(d => d.decorId === 'camera' && d.placement.roomId === roomId).length;
+const alarmIn = (roomId: string) => S().decor.some(d => d.decorId === 'alarm' && d.placement.roomId === roomId);
+const guardFor = (roomId: string) => { const s = S(); return s.staffers.find(m => m.role === 'guard' && beat(s, m, rentedIds(s)).includes(roomId)); };
+/** someone tries for a piece tonight: the room's security decides whether they get away with it */
+function attemptRobbery(p: OwnedPiece, st = stats(), edge = 0): Card {
+  const a = art(p.artId), roomId = p.placement!.roomId, where = roomInfo(roomId).room.name;
+  const sec = st.rooms[roomId]?.security ?? 1;
+  if (rnd() >= Math.min(0.95, 1 - sec + edge)) {
+    // foiled, and the card says by whom, so the player sees what their security bought
+    const g = guardFor(roomId);
+    const how = alarmIn(roomId) ? 'The alarm went off the moment a hand touched the frame, and they ran.'
+      : g ? `${g.name} heard glass break and was there before they reached it.`
+        : camerasIn(roomId) ? 'They saw the cameras, thought better of it, and left a crowbar behind.'
+          : 'A passer-by saw torchlight and shouted. They ran.';
+    news('good', `A break-in was foiled in the ${where}.`, false);
+    return { icon: '🚨', title: 'Break-in foiled', show: a.id, buzz: 4,
+      text: `Someone came for ${a.name} in the ${where} last night. ${how} Nothing is missing, and the Courier is calling you "the museum they could not rob".` };
+  }
+  return stealPiece(p);
+}
+/** take a piece off the wall and into the night, and ask what to do about it */
+function stealPiece(p: OwnedPiece): Card {
+  const s = S();
+  const a = art(p.artId), roomId = p.placement?.roomId ?? '', where = roomId ? roomInfo(roomId).room.name : 'museum';
+  const value = artValue(a), ransom = nice(value * 0.12), reward = Math.max(200, nice(value * 0.03));
+  s.pieces.splice(s.pieces.indexOf(p), 1);
+  s.loanRequests = s.loanRequests.filter(q => q.artId !== p.artId);
+  bump('robbed');
+  news('bad', `${a.name} was stolen from the ${where}.`, false);
+  bumpLayout();
+  const cams = roomId ? camerasIn(roomId) : 0;
+  const odds = Math.round(Math.min(0.85, 0.25 + 0.15 * Math.min(cams, 3) + (s.staffers.some(m => m.role === 'guard') ? 0.1 : 0)) * 100);
+  const choices: NonNullable<Card['choices']> = [
+    { id: 'police', label: 'Call the police', note: cams ? `Your cameras caught them: about ${odds}% they get it back` : `No cameras in that room: about ${odds}% they get it back` },
+    { id: 'reward', label: `Police, and a reward: ${fmt(reward)}`, note: `Tongues loosen: about ${Math.min(92, odds + 25)}% it comes back`, disabled: cashOk(reward) },
+    { id: 'ransom', label: `Pay the ransom: ${fmt(ransom)}`, note: 'Quiet and quick, but thieves are thieves, and insurers will not pay after', disabled: cashOk(ransom) },
+  ];
+  return { key: 'robbery', icon: '🕵️', title: 'Stolen in the night', sub: `${a.name} · worth ${fmt(value)}`, show: a.id,
+    data: { artId: a.id, source: p.source, cond: Math.round(p.cond ?? 100), acquired: p.acquiredDay, odds, ransom, reward, bought: canSell(p) ? 1 : 0 },
+    text: `A cut pane, an empty space in the ${where}, and ${a.name} is gone. By breakfast a note has come under the door: "${fmt(ransom)}, and you will have it back."`
+      + (s.staffers.some(m => m.role === 'guard') ? '' : ' There was no guard in the building.')
+      + (canSell(p) ? ' You bought it, so it is insured for about a third of its worth if it never comes back.' : ' It was a gift, held in trust, so nobody insured it.'),
+    choices };
+}
+/** a stolen piece comes home, to storage, a little the worse for wear */
+function returnStolen(e: GameEventCard) {
+  const s = S();
+  const id = String(e.data?.artId);
+  if (owned(id)) return;
+  s.pieces.push({ artId: id, source: String(e.data?.source ?? 'event') as PieceSource, acquiredDay: Number(e.data?.acquired ?? s.day),
+    placement: null, cond: Math.max(15, Number(e.data?.cond ?? 100) - 10) });
+  bumpLayout();
+}
+
 interface EventDef {
   w: number;
   make: () => Card | null;
@@ -1053,6 +1119,104 @@ function dealerOffer(a: Artifact, truth: number, text: string, checked: boolean)
 }
 
 const EVENTS: Record<string, EventDef> = {
+  /** the outcome of a theft: never rolled at random (weight 0), only reached from a break-in */
+  robbery: {
+    w: 0,
+    make() {
+      const s = S();
+      const p = robberyTarget(s.pieces.filter(x => x.placement && isHome(x, s.day) && !x.returnDay));
+      return p ? stealPiece(p) : null;
+    },
+    choose(choice, e) {
+      const s = S();
+      const a = art(String(e.data?.artId));
+      const bought = Number(e.data?.bought) === 1;
+      const payout = nice(artValue(a) * 0.35);
+      if (choice === 'police' || choice === 'reward') {
+        let odds = Number(e.data?.odds ?? 25);
+        if (choice === 'reward') {
+          const reward = Number(e.data?.reward ?? 0);
+          if (s.money < reward) return null;
+          s.money -= reward; s.today.other -= reward;
+          odds = Math.min(92, odds + 25);
+        }
+        if (rnd() * 100 < odds) {
+          returnStolen(e);
+          return { icon: '🚔', title: 'Recovered!', show: a.id, buzz: 5, fanfare: 'goal',
+            text: `Eleven days later the police find ${a.name} in a lock-up across town, wrapped in a blanket. It is back in your storage, a little scuffed, waiting to be hung again.` };
+        }
+        return bought
+          ? { icon: '🚔', title: 'The trail goes cold', show: a.id, buzz: -4, money: payout,
+            text: `The police are sorry. ${a.name} has left the country, they think. You bought it, so it was insured: a cheque for ${fmt(payout)} arrives, about a third of its worth. The space on the wall stays empty.` }
+          : { icon: '🚔', title: 'The trail goes cold', show: a.id, buzz: -4,
+            text: `The police are sorry. ${a.name} has left the country, they think. It was a gift, held in trust, so there is no insurance to claim.` };
+      }
+      if (choice === 'ransom') {
+        const ransom = Number(e.data?.ransom ?? 0);
+        if (s.money < ransom) return null;
+        s.money -= ransom; s.today.other -= ransom;
+        if (rnd() < 0.85) {
+          returnStolen(e);
+          return { icon: '📦', title: 'Left on the step', show: a.id,
+            text: `You leave the money where the note said. Next morning a parcel is on the back step: ${a.name}, a little scuffed. It is in your storage. Nobody need ever know.` };
+        }
+        return { icon: '💸', title: 'Double-crossed', show: a.id, buzz: -3,
+          text: `You leave the money where the note said. Nothing comes back. ${a.name} is gone, and so is ${fmt(ransom)}.` };
+      }
+      return null;
+    },
+  },
+  /** a warning: someone is planning something */
+  casing: {
+    w: 3,
+    make() {
+      const s = S();
+      const st = stats();
+      const shown = s.pieces.filter(p => p.placement && isHome(p, s.day) && !p.returnDay && artValue(art(p.artId)) >= 4000);
+      const p = robberyTarget(shown, st);
+      if (!p || s.level < 2) return null;
+      const a = art(p.artId), roomId = p.placement!.roomId, where = roomInfo(roomId).room.name;
+      const g = s.staffers.find(m => m.role === 'guard');
+      const night = Math.max(250, nice(artValue(a) * 0.004));
+      return { key: 'casing', icon: '🧥', title: 'Somebody is watching', show: a.id, data: { artId: a.id, night },
+        text: `${g ? g.name : 'The woman from the café opposite'} has noticed the same man three days running in the ${where}. He does not look at the art. He looks at the windows, the door, and ${a.name}.`,
+        choices: [
+          { id: 'guard', label: g ? `Have ${g.name} stay the night` : 'Post a guard overnight', disabled: g ? undefined : 'You have no guard' },
+          { id: 'hire', label: `Hire night security for a week: ${fmt(night)}`, disabled: cashOk(night) },
+          { id: 'store', label: 'Take it off display for now', note: 'Visitors will miss it' },
+          { id: 'ignore', label: 'It is probably nothing' },
+        ] };
+    },
+    choose(choice, e) {
+      const s = S();
+      const id = String(e.data?.artId), a = art(id), p = owned(id);
+      if (!p) return null;
+      const where = p.placement ? roomInfo(p.placement.roomId).room.name : 'museum';
+      if (choice === 'guard') {
+        const g = s.staffers.find(m => m.role === 'guard');
+        if (g && p.placement) g.at = p.placement.roomId;
+        bumpLayout();
+        return { icon: '🚨', title: 'Caught in the act', show: id, buzz: 6,
+          text: `At two in the morning a window lifts in the ${where}. ${g?.name ?? 'Your guard'} is sitting in the dark with a torch and a flask of tea. "Evening," ${g ? 'they say' : 'says the guard'}. The police take it from there, and the Courier loves it.` };
+      }
+      if (choice === 'hire') {
+        const night = Number(e.data?.night ?? 0);
+        if (s.money < night) return null;
+        s.money -= night; s.today.other -= night;
+        return { icon: '🔦', title: 'A quiet week', show: id,
+          text: `Two large men in a van sit outside all week. Nothing happens, which is what you paid for. The man in the ${where} does not come back.` };
+      }
+      if (choice === 'store') {
+        storePiece(id);
+        s.buzz = Math.max(0, s.buzz - 2);
+        return { icon: '📦', title: 'Safe in the back', show: id,
+          text: `${a.name} goes into storage, and a few visitors ask where it went. Put it back when you are ready: a guard or a camera on the ${where} would make that safer.` };
+      }
+      // looked the other way: whether it ends badly is down to how well the room is watched
+      if (!p.placement || rnd() < 0.3) return { icon: '🧥', title: 'Nothing happened', text: 'The man never came back. Perhaps he just liked the windows.' };
+      return attemptRobbery(p, stats(), 0.25);
+    },
+  },
   dealer: {
     w: 3,
     make() {
@@ -1099,8 +1263,8 @@ const EVENTS: Record<string, EventDef> = {
     w: 3,
     make() {
       const s = S();
-      const mine = s.pieces.filter(p => !p.returnDay && isHome(p, s.day));
-      if (mine.length < 4) return null;
+      const mine = s.pieces.filter(p => !p.returnDay && isHome(p, s.day) && canSell(p));
+      if (mine.length < 2) return null;
       const a = art(pick(mine).artId);
       const offer = nice(artValue(a) * (1.1 + rnd() * 0.25));
       return { key: 'buyer', icon: '🎩', title: 'An offer', show: a.id, data: { artId: a.id, offer, stage: 0 },
@@ -1421,12 +1585,18 @@ export function sellPiece(artId: string) {
   const s = S();
   const p = owned(artId);
   if (!p || p.returnDay || !isHome(p, s.day)) return;
-  const v = nice(artValue(art(artId)) * SELL_RATE);
   s.pieces.splice(s.pieces.indexOf(p), 1);
   s.loanRequests = s.loanRequests.filter(r => r.artId !== artId);
-  earn(v);
-  fx.sound?.('coin');
-  toast('info', `Sold ${art(artId).name} for ${fmt(v)}.`);
+  if (canSell(p)) {
+    const v = nice(artValue(art(artId)) * SELL_RATE);
+    earn(v);
+    fx.sound?.('coin');
+    toast('info', `Sold ${art(artId).name} for ${fmt(v)}.`);
+  } else {
+    // a gift or a find is held in trust: it can go to a good home, but not to the saleroom
+    s.buzz = Math.min(100, s.buzz + 1);
+    toast('info', `${art(artId).name} goes to a school that will treasure it.`);
+  }
   bumpLayout();
 }
 

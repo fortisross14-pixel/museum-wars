@@ -25,12 +25,27 @@ const nice = (n: number) => {
   return Math.round(n / 5000) * 5000;
 };
 
+/** what fame does to a price: nothing for everyday pieces, a steady climb through the Epics,
+ *  and then the art market proper, where a Legendary canvas runs to tens of millions
+ *  and a World Icon to a hundred million or more */
+function fame(s: number): number {
+  if (s <= 50) return 1;
+  if (s <= 100) return Math.pow(3, (s - 50) / 50);
+  if (s <= 200) return 3 * Math.pow(25, (s - 100) / 100);
+  return 75 * Math.pow(95 / 75, (s - 200) / 50);
+}
 /** market value of a piece */
 export function artValue(a: Artifact): number {
   const s = a.score;
-  const base = 12 * Math.pow(s + 5, 1.75) * (1 + Math.pow(s / 120, 3));
+  const base = 12 * Math.pow(s + 5, 1.75) * (1 + Math.pow(s / 120, 3)) * fame(s);
   return Math.max(60, nice(base * (0.85 + hash(a.id) * 0.35)));
 }
+/** only what was bought in the saleroom is the museum's to sell; gifts and finds are held in trust */
+export const canSell = (p: OwnedPiece) => p.source === 'auction';
+/** how much watching a room needs: a room of everyday pieces looks after itself,
+ *  but every ten-fold rise in what hangs there asks for half as much watching again */
+export const WATCH_VALUE = 250_000;
+export const watchNeed = (value: number) => 1 + 0.5 * Math.max(0, Math.log10(Math.max(1, value) / WATCH_VALUE));
 /** how much a piece draws visitors, before room bonuses */
 export function pieceAppeal(a: Artifact): number {
   return 3 + 0.9 * Math.pow(a.score, 1.12);
@@ -72,7 +87,12 @@ export interface RoomStats {
   quality: number;          // 0..1 how good the room is overall
   stars: number;            // 0..5 in halves
   dirt: number;             // 0..1
-  security: number;         // 0..1 how well it is watched
+  security: number;         // 0..1 how well it is watched, for what is in it
+  /** what the pieces on show here are worth, and how much watching that calls for (1 = an ordinary room) */
+  value: number;
+  watchNeed: number;
+  /** cameras, alarms and the like in this room */
+  devices: number;
 }
 
 /** visitors per day = VISITOR_K x appeal^0.7 x footfall x buzz x price */
@@ -101,7 +121,7 @@ export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
   const tiles = geo.tiles.length;
   const root = Math.sqrt(tiles);
   let base = 0, pieces = 0, matching = 0, units = 0, best = -1;
-  let oneStyle: StyleId | null = null, mixed = false;
+  let oneStyle: StyleId | null = null, mixed = false, value = 0;
   for (const p of s.pieces) {
     if (!p.placement || p.placement.roomId !== roomId || !isHome(p, s.day)) continue;
     const a = art(p.artId);
@@ -111,17 +131,25 @@ export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
     }
     base += pieceAppeal(a) * f * condFactor(p.cond);
     pieces++;
+    value += artValue(a);
     best = Math.max(best, rarityIndex(a));
     if (oneStyle === null) oneStyle = a.style; else if (oneStyle !== a.style) mixed = true;
     units += p.placement.kind === 'wall' ? (p.placement.span ?? 1) : floorSize(a) === 'large' ? 2 : 1;
   }
-  let decorPts = 0, comfortPts = 0, hygienePts = 0, floorUsed = 0;
+  let decorPts = 0, comfortPts = 0, hygienePts = 0, floorUsed = 0, devices = 0;
   const seen: Record<string, number> = {};
   for (const d of s.decor) {
     if (d.placement.roomId !== roomId) continue;
     const def = DECOR_BY_ID[d.decorId];
     if (!def) continue;
     if (def.kind === 'floor') { const [w, dd] = def.size ?? [1, 1]; floorUsed += w * dd; }
+    if (def.watch) {
+      // a second alarm adds nothing, and cameras past the fourth see nothing new
+      const n = seen[d.decorId] ?? 0;
+      seen[d.decorId] = n + 1;
+      if (n < (def.id === 'camera' ? 4 : 1)) devices += def.watch;
+      continue;
+    }
     // a period setting comes into its own in a room of its tradition
     const pts = def.themed && def.themed === rs.theme ? PERIOD_POINTS : def.points;
     if (def.cat === 'comfort' || def.perk === 'food') comfortPts += pts;
@@ -155,6 +183,7 @@ export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
     curated: false, appeal, units, unitsWanted: wanted, artStars, bonusStars, cap, best,
     oneStyle: pieces > 0 && !mixed ? oneStyle : null,
     quality: total / 5, stars: Math.floor(total * 2 + 1e-9) / 2, dirt, security: 1,
+    value, watchNeed: watchNeed(value), devices,
   };
 }
 
@@ -172,6 +201,8 @@ export const BIN_CLEAN = 40;
 /** floor tiles one guard watches; a small museum watches itself */
 export const TILES_PER_GUARD = 300;
 export const BASE_WATCH = 0.6;
+/** how much more ground each guard covers once there is a security office */
+export const OFFICE_BOOST = 1.3;
 /** condition points a restorer brings back each day */
 export const RESTORE_PER_DAY = 14;
 /** research points a researcher earns each day */
@@ -309,8 +340,11 @@ export function computeStats(s: GameState): MuseumStats {
   for (const id of ids) {
     share[id] = tiles ? rooms[id].tiles / tiles : 0;
     cleanCap[id] = BASE_CLEAN * share[id];
-    watch[id] = tiles ? BASE_WATCH * TILES_PER_GUARD / tiles : 1;
+    // your own eyes are enough for an ordinary small room, never for a fortune
+    watch[id] = Math.min(1, tiles ? BASE_WATCH * TILES_PER_GUARD / tiles : 1) + rooms[id].devices;
   }
+  // a security office ties the guards together
+  const office = s.decor.some(d => d.decorId === 'security_desk') ? OFFICE_BOOST : 1;
   for (const d of s.decor) if (d.decorId === 'bin' && cleanCap[d.placement.roomId] != null) cleanCap[d.placement.roomId] += BIN_CLEAN;
   for (const m of s.staffers) {
     if (m.role !== 'janitor' && m.role !== 'guard') continue;
@@ -321,12 +355,12 @@ export function computeStats(s: GameState): MuseumStats {
     const power = staffPower(m);
     for (const id of list) {
       if (m.role === 'janitor') cleanCap[id] += JANITOR_CAP * power * rooms[id].tiles / covered;
-      else watch[id] += TILES_PER_GUARD * power / covered;
+      else watch[id] += TILES_PER_GUARD * power * office / covered;
     }
   }
   let security = 0, dirt = 0;
   for (const id of ids) {
-    rooms[id].security = Math.min(1, watch[id]);
+    rooms[id].security = Math.min(1, watch[id] / rooms[id].watchNeed);
     security += rooms[id].security * share[id];
     dirt += rooms[id].dirt * share[id];
   }
@@ -435,7 +469,10 @@ export function playerRank(s: GameState, prestige: number): number {
 export const SELL_RATE = 0.55;
 export const LOAN_RATE = 0.007;          // of value, per day
 export const themeCost = (roomId: string) => roomGeo(roomId).tiles.length * 20;
-export const loanFee = (a: Artifact, days: number) => nice(artValue(a) * LOAN_RATE * days);
+/** what a borrower will pay on: the full value of ordinary pieces, but only a slice of a masterpiece's */
+const LOAN_CEILING = 200_000;
+const loanBase = (v: number) => v <= LOAN_CEILING ? v : LOAN_CEILING * Math.pow(v / LOAN_CEILING, 0.45);
+export const loanFee = (a: Artifact, days: number) => nice(loanBase(artValue(a)) * LOAN_RATE * days);
 export const marketingCost = (st: MuseumStats) => Math.max(200, nice(st.visitors * st.fair * 1.2));
 export const canWingTheme = (level: number) => level >= UNLOCK.wingThemes;
 export const totalTiles = (s: GameState) =>

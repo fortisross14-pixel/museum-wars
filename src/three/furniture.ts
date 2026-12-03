@@ -191,7 +191,7 @@ const C = {
 
 /** approximate overall height of the larger pieces (`set` is shared by every period setting) */
 export const FURNITURE_HEIGHT: Record<string, number> = {
-  restroom: 1.7, food_stand: 1.7, learning_center: 1.25, kids_playground: 1.35, staff_room: 1.6, curator_desk: 1.0, research_desk: 1.5, set: 1.75,
+  restroom: 1.7, food_stand: 1.7, learning_center: 1.25, kids_playground: 1.35, staff_room: 1.6, curator_desk: 1.0, research_desk: 1.5, security_desk: 1.5, set: 1.75,
 };
 
 function restroom(g: THREE.Group): THREE.Group {
@@ -396,6 +396,39 @@ function staffRoom(g: THREE.Group): THREE.Group {
   box(g, 0.4, 0.24, 0.9, 0x6f8fb5, -1.06, FL, 0.34);
   box(g, 0.12, 0.5, 0.9, 0x5b7fa6, -1.24, FL, 0.34);
   for (const k of [-1, 1]) box(g, 0.4, 0.36, 0.1, 0x5b7fa6, -1.06, FL, 0.34 + k * 0.48);
+  return g;
+}
+
+/** a guard post with a wall of monitors: 2x2 tiles, open to the front */
+function securityOffice(g: THREE.Group): THREE.Group {
+  const dark = 0x2c3a52, top = 0.72;
+  box(g, 1.7, 0.7, 0.4, dark, 0, 0, -0.6);
+  box(g, 1.74, 0.04, 0.46, C.ink, 0, 0.7, -0.6);
+  for (const sx of [-1, 1]) {
+    box(g, 0.4, 0.7, 0.95, dark, sx * 0.65, 0, 0.05);
+    box(g, 0.44, 0.04, 0.99, C.ink, sx * 0.65, 0.7, 0.05);
+    box(g, 0.3, 0.4, 0.012, C.teal, sx * 0.65, 0.14, 0.531);
+  }
+  // six screens, each showing a different room
+  const screens = [0x7fd4ff, 0x9be7a8, 0xffe08a];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+    const x = (i - 1) * 0.54, y = top + 0.08 + j * 0.35;
+    box(g, 0.48, 0.31, 0.05, C.ink, x, y, -0.72);
+    lit(box(g, 0.42, 0.25, 0.012, screens[(i + j) % 3], x, y + 0.03, -0.69), screens[(i + j) % 3]);
+  }
+  box(g, 0.08, 0.1, 0.08, C.steel, 0, top, -0.72);
+  // keyboard, logbook, a mug, and the big red button
+  box(g, 0.34, 0.02, 0.13, C.steel, 0, top + 0.02, -0.5);
+  box(g, 0.24, 0.03, 0.3, C.cream, -0.65, top + 0.02, 0.05).rotation.y = 0.2;
+  cyl(g, 0.04, 0.035, 0.08, C.white, -0.62, top + 0.02, -0.25, 8);
+  cyl(g, 0.07, 0.08, 0.03, C.ink, 0.65, top + 0.02, 0.15, 8);
+  lit(cyl(g, 0.05, 0.05, 0.04, 0xff3b30, 0.65, top + 0.05, 0.15, 8), 0xff3b30);
+  box(g, 0.2, 0.16, 0.02, C.ink, 0.65, top + 0.02, -0.2).rotation.x = -0.4;
+  // the swivel chair, facing the screens
+  cyl(g, 0.2, 0.22, 0.03, C.ink, 0, 0, 0.12, 5);
+  cyl(g, 0.03, 0.03, 0.34, C.steel, 0, 0.03, 0.12, 6);
+  box(g, 0.36, 0.07, 0.34, C.navy, 0, 0.37, 0.12);
+  box(g, 0.36, 0.44, 0.06, C.navy, 0, 0.44, 0.29);
   return g;
 }
 
@@ -770,6 +803,32 @@ function stand(id: string): THREE.Group | null {
     case 'staff_room': return staffRoom(g);
     case 'curator_desk': return curatorDesk(g);
     case 'research_desk': return researchDesk(g);
+    case 'security_desk': return securityOffice(g);
+    case 'camera': {
+      // wall pieces are centred on their hanging point, back on z = 0: this one sits high and looks down
+      const y = 0.5;
+      box(g, 0.14, 0.18, 0.03, C.steel, 0, y - 0.09, 0.015);
+      box(g, 0.04, 0.04, 0.2, C.ink, 0, y - 0.02, 0.12);
+      const head = new THREE.Group();
+      head.position.set(0, y - 0.03, 0.24); head.rotation.set(0.5, 0.4, 0);
+      box(head, 0.14, 0.12, 0.28, C.white, 0, -0.06, 0.02);
+      box(head, 0.17, 0.02, 0.34, C.steel, 0, 0.06, 0.04);
+      cyl(head, 0.045, 0.045, 0.05, C.ink, 0, -0.025, 0.17, 10).rotation.x = Math.PI / 2;
+      lit(box(head, 0.022, 0.022, 0.01, 0xff3b30, 0.045, 0.025, 0.162), 0xff3b30);
+      g.add(head);
+      return g;
+    }
+    case 'alarm': {
+      box(g, 0.32, 0.42, 0.05, C.white, 0, -0.26, 0.025);
+      box(g, 0.24, 0.12, 0.012, 0x1c2a24, 0, 0, 0.056);
+      lit(box(g, 0.18, 0.03, 0.006, 0x4ade80, 0, 0.045, 0.064), 0x4ade80);
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) box(g, 0.045, 0.032, 0.012, C.steel, (i - 1) * 0.07, -0.21 + j * 0.055, 0.056);
+      // the siren above it
+      box(g, 0.24, 0.06, 0.14, C.ink, 0, 0.24, 0.07);
+      cyl(g, 0.06, 0.085, 0.1, C.red, 0, 0.3, 0.07, 8);
+      lit(ball(g, 0.055, 0xff5a4f, 0, 0.42, 0.07), 0xff5a4f);
+      return g;
+    }
     case 'pedestal':
       box(g, 0.56, 0.06, 0.56, trim);
       box(g, 0.46, 0.8, 0.46, stone, 0, 0.06);

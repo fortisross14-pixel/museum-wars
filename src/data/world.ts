@@ -18,10 +18,10 @@ export function levelFor(prestige: number): number {
 /** what each level unlocks, shown on level-up */
 export const LEVEL_UNLOCKS: Record<number, string[]> = {
   2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'Restrooms'],
-  3: ['Expeditions', 'The County Saleroom', 'Gift stand, staff room and island cases'],
+  3: ['Expeditions', 'The County Saleroom', 'Gift stand, staff room and island cases', 'Security cameras'],
   4: ['The Artists\u2019 Loft', 'Curators and restorers', 'Whole-floor themes'],
-  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Research lab and food stand'],
-  6: ['Dockside Warehouse', 'Learning corner', 'Grand expeditions'],
+  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Research lab and food stand', 'Alarm systems'],
+  6: ['Dockside Warehouse', 'Learning corner', 'Grand expeditions', 'Security office'],
   7: ['The Civic Museum', 'The Belvedere Rooms', 'Children\u2019s corner'],
   8: ['Legendary expeditions'],
   9: ['The Grand Palace'],
@@ -160,9 +160,9 @@ export const DIG_TIERS: DigTierDef[] = [
     weights: [55, 45, 0, 0, 0, 0] },
   { name: 'Field Season', cost: 3200, days: 3, levelReq: 4, size: 6, digs: 9, caches: 3, rocks: 4,
     weights: [0, 55, 42, 3, 0, 0] },
-  { name: 'Grand Expedition', cost: 22000, days: 4, levelReq: 6, size: 6, digs: 9, caches: 3, rocks: 5,
+  { name: 'Grand Expedition', cost: 45000, days: 4, levelReq: 6, size: 6, digs: 9, caches: 3, rocks: 5,
     weights: [0, 0, 55, 42, 3, 0] },
-  { name: 'Legendary Quest', cost: 130000, days: 5, levelReq: 8, size: 7, digs: 10, caches: 4, rocks: 7,
+  { name: 'Legendary Quest', cost: 350000, days: 5, levelReq: 8, size: 7, digs: 10, caches: 4, rocks: 7,
     weights: [0, 0, 0, 60, 37, 3] },
 ];
 

@@ -1,7 +1,7 @@
 /* ============================================================
    APP SHELL — canvas, HUD, dock, selection card, modals.
    ============================================================ */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast, readProgress, endCheer,
 } from '../engine/store';
@@ -12,7 +12,7 @@ import {
   staffer, staffTrouble, staffPlace, toggleStaffRoom, clearStaffRooms, fireStaff,
 } from '../engine/game';
 import type { Tip } from '../engine/game';
-import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor, rentedIds } from '../engine/econ';
+import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor, rentedIds, canSell } from '../engine/econ';
 import * as Game from '../engine/game';
 import { ARTIFACTS } from '../data/artifacts';
 import { roomGeo, roomInfo } from '../engine/layout';
@@ -30,6 +30,7 @@ import { useGame } from './useGame';
 import { Panel, SkillDots } from './panels';
 import { AuctionGame, CharmGame, DigGame } from './minigames';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
+import { installState, onInstallChange, promptInstall } from './install';
 
 export default function App() {
   useGame();
@@ -164,6 +165,7 @@ function Title() {
           <span className="mode-ico">🧱</span>
           <span><b>Sandbox</b><small>Free play, from the corner shop to the palace.</small></span>
         </button>
+        <InstallButton quiet />
       </div>
     </div>
   );
@@ -620,7 +622,8 @@ function SelectionCard() {
     if (!d || !def) return null;
     const held = def.slots ? standContents(d.uid) : [];
     const what = def.cat === 'display' ? `Holds ${def.slots} ${def.holds} piece${def.slots === 1 ? '' : 's'}`
-      : def.cat === 'comfort' ? `+${def.points} seating` : def.cat === 'hygiene' ? `+${def.points} hygiene`
+      : def.watch ? `+${Math.round(def.watch * 100)}% watching in this room` : def.id === 'security_desk' ? 'Every guard covers 30% more'
+        : def.cat === 'comfort' ? `+${def.points} seating` : def.cat === 'hygiene' ? `+${def.points} hygiene`
         : def.points ? `+${def.points} decoration` : '';
     return (
       <div className="sel-card">
@@ -696,7 +699,7 @@ function SelectionCard() {
             if (s.level < UNLOCK.loans) toast('info', `Renting out pieces unlocks at level ${UNLOCK.loans}.`);
             else setMode('loan');
           }}>Rent out</button>}
-          {!p.returnDay && <button className="btn" onClick={() => setMode('sell')}>Sell</button>}
+          {!p.returnDay && <button className="btn" onClick={() => setMode('sell')}>{canSell(p) ? 'Sell' : 'Give away'}</button>}
         </div>
       )}
       {mode === 'loan' && (
@@ -714,8 +717,8 @@ function SelectionCard() {
       )}
       {mode === 'sell' && (
         <div className="row gap6 wrap center">
-          <span className="small">Sell for good?</span>
-          <button className="btn danger" onClick={() => { sellPiece(a.id); close(); }}>Sell {fmt(nice(value * SELL_RATE))}</button>
+          <span className="small">{canSell(p) ? 'Sell for good?' : 'A gift or a find is held in trust: it cannot be sold, only given to a good home.'}</span>
+          <button className="btn danger" onClick={() => { sellPiece(a.id); close(); }}>{canSell(p) ? `Sell ${fmt(nice(value * SELL_RATE))}` : 'Give it to a school'}</button>
           <button className="btn ghost" onClick={() => setMode('main')}>Keep</button>
         </div>
       )}
@@ -1065,6 +1068,7 @@ function Modals() {
             close();
           }}>Save now</button>
           <MuteButton />
+          <InstallButton />
           <ResetButton />
           <button className="btn big primary" onClick={close}>Back to the museum</button>
         </div>
@@ -1087,9 +1091,30 @@ function HowTo() {
       <p><b>Stars.</b> Art fills a room up to 3 stars. The fourth needs an Epic piece in the room, the fifth a Legend. Decoration and comfort add to what the art has earned.</p>
       <p><b>Theme a room.</b> Matching pieces earn +50%, others lose a quarter.</p>
       <p><b>Staff are people.</b> Tap one to see them. Drag a janitor to a dirty room, or give each their usual rooms.</p>
+      <p><b>Security.</b> The more a room's art is worth, the more watching it needs: guards, cameras, an alarm. Thieves try the valuable and the unwatched.</p>
+      <p><b>Selling.</b> Only pieces bought at auction can be sold. Gifts and finds are held in trust.</p>
       <p><b>Levels.</b> Tap your museum's name (top left) to see what the next level needs.</p>
       <p><b>Pay the rent.</b> Due every 7th night. Bigger places cost more but bring bigger crowds and room for facilities.</p>
       <p className="muted small">Move: drag, or W A S D / arrows · Zoom: pinch, wheel, + − · Turn: Q E, right-drag, or twist two fingers · Space pause · 1 2 3 speed</p>
+    </div>
+  );
+}
+
+/** put the game on the home screen: one tap where the browser offers it, a short how-to where it does not */
+function InstallButton({ quiet }: { quiet?: boolean }) {
+  const state = useSyncExternalStore(onInstallChange, installState);
+  const [help, setHelp] = useState(false);
+  if (state === 'installed') return null;
+  const how = state === 'ios'
+    ? <>In Safari, tap <b>Share</b> (the square with an arrow), then <b>Add to Home Screen</b>.</>
+    : <>Open your browser's menu (<b>⋮</b>) and choose <b>Install app</b> or <b>Add to Home screen</b>. On a computer, look for the install icon in the address bar.</>;
+  return (
+    <div className="install">
+      <button className={quiet ? 'link center-text' : 'btn big'} onClick={async () => {
+        if (state !== 'ready') { setHelp(h => !h); return; }
+        if (await promptInstall()) toast('good', 'Installed. Look for Museum Wars on your home screen.');
+      }}>📲 Install as an app</button>
+      {help && <p className="muted small install-how">{how} It then opens full screen and works offline.</p>}
     </div>
   );
 }

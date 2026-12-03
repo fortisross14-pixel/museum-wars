@@ -80,7 +80,7 @@ export interface BuildingDef {
 /* --- furniture: display stands, amenities, decoration ------------ */
 export type DecorKind = 'floor' | 'wall';
 /** display = holds pieces; comfort & hygiene = amenities; decor = looks; service = earns; staff = workplace */
-export type DecorCat = 'display' | 'decor' | 'comfort' | 'hygiene' | 'service' | 'staff' | 'facility';
+export type DecorCat = 'display' | 'decor' | 'comfort' | 'hygiene' | 'service' | 'staff' | 'facility' | 'security';
 export interface DecorDef {
   id: string;
   name: string;
@@ -94,6 +94,8 @@ export interface DecorDef {
   slots?: number;                 // display stands: how many pieces it holds
   holds?: 'small' | 'large';
   perk?: 'donations' | 'gifts' | 'cafe' | 'food';
+  /** security kit: how much watching it adds to its room (a guard on a small room is about 1) */
+  watch?: number;
   /** a period setting: worth its full points only in a room with this theme */
   themed?: StyleId;
   /** needs this research project before it can be bought */

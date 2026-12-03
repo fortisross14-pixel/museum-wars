@@ -63,6 +63,8 @@ export const DECOR: DecorDef[] = [
   { id: 'kids_playground', name: 'Children\u2019s Corner', kind: 'floor', cat: 'facility', cost: 6500, points: 4, levelReq: 7,
     size: [3, 3], blurb: 'Families come, and stay, when the children have somewhere to play.' },
   /* --- workplaces ------------------------------------------------- */
+  { id: 'security_desk', name: 'Security Office', kind: 'floor', cat: 'security', cost: 24000, points: 0, levelReq: 6, size: [2, 2],
+    blurb: 'A bank of monitors. Every guard covers 30% more ground.' },
   { id: 'staff_room', name: 'Staff Room', kind: 'floor', cat: 'staff', cost: 1500, points: 0, levelReq: 3,
     size: [3, 2], blurb: 'Lockers, a table and a kettle. Keeps six staff happy.' },
   { id: 'curator_desk', name: 'Curator\u2019s Desk', kind: 'floor', cat: 'staff', cost: 1400, points: 1, levelReq: 4,
@@ -72,7 +74,11 @@ export const DECOR: DecorDef[] = [
   { id: 'restore_desk', name: 'Restoration Bench', kind: 'floor', cat: 'staff', cost: 1800, points: 0, levelReq: 4,
     size: [2, 1], blurb: 'A workplace for one restorer.' },
   /* --- wall ------------------------------------------------------ */
-  { id: 'plaque', name: 'Brass Plaque', kind: 'wall', cat: 'decor', cost: 70, points: 1, levelReq: 1,
+  { id: 'camera', name: 'Security Camera', kind: 'wall', cat: 'security', cost: 1500, points: 0, levelReq: 3, watch: 0.2,
+    blurb: 'Watches its room and helps the police. Up to four in a room count.' },
+  { id: 'alarm', name: 'Alarm System', kind: 'wall', cat: 'security', cost: 9000, points: 0, levelReq: 5, watch: 0.6,
+    blurb: 'Sensors on every frame and case in its room. One to a room.' },
+    { id: 'plaque', name: 'Brass Plaque', kind: 'wall', cat: 'decor', cost: 70, points: 1, levelReq: 1,
     blurb: 'A small, serious label.' },
   { id: 'sconce', name: 'Wall Sconce', kind: 'wall', cat: 'decor', cost: 110, points: 2, levelReq: 1,
     blurb: 'A soft pool of light.' },

@@ -13,7 +13,9 @@ objects; end with a palace that out-ranks the Louvre.
 - **Research** period settings for themed rooms, and better ways to run the museum.
 - **Decide**: visitors, donors, buyers and shadier callers turn up with offers that branch on your answer.
 - **Acquire** pieces at auctions, from donors, on expeditions (each a minigame), and now and then from an event.
+- **Guard** it: late-game masterpieces cost tens of millions, and the more a room's art is worth the more watching it needs (guards, cameras, alarms, a security office). Thieves case the place, break in, and leave ransom notes.
 - **Climb** the city, national and world rankings.
+- **Install** it: the game is a PWA, so it can be added to a phone or desktop home screen and played offline.
 
 ## Run locally
 
@@ -34,4 +36,7 @@ and publishes it to GitHub Pages at `https://<user>.github.io/museum-wars/`.
 - `src/three/`  — the 3D view (three.js): scene, procedural low-poly models, procedural paintings, thumbnails.
 - `src/ui/`     — React interface: HUD, panels, minigame screens.
 
-Everything on screen is generated in code; there are no image or model files.
+Everything on screen is generated in code; the only image files are the app icons in `public/icons/`.
+
+`public/sw.js` is the service worker. The build (see `vite.config.ts`) fills in its list of files to keep
+for offline play and a version stamp, so a new deploy replaces the old offline copy by itself.
