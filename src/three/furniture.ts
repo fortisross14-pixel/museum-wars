@@ -8,41 +8,47 @@ import type { DecorDef } from '../data/types';
 import { buildDecor, NECK_Y } from './models';
 import type { Walker } from './models';
 import { buildKit } from './roomkit';
+import { GLASS, bake, chamferBox, colourMat, drum, pillow, pipe, plate, turned, unbake } from './surface';
+import type { Slab, Surf } from './surface';
 
-const mats = new Map<number, THREE.MeshLambertMaterial>();
-function mat(color: number): THREE.MeshLambertMaterial {
-  let m = mats.get(color);
-  if (!m) { m = new THREE.MeshLambertMaterial({ color, flatShading: true }); mats.set(color, m); }
-  return m;
-}
-const GLASS = new THREE.MeshLambertMaterial({ color: 0xcfe8f0, transparent: true, opacity: 0.2, depthWrite: false });
 const geos = new Map<string, THREE.BufferGeometry>();
-function boxGeo(w: number, h: number, d: number) {
-  const k = `b${w}|${h}|${d}`;
+function geo(k: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
   let g = geos.get(k);
-  if (!g) { g = new THREE.BoxGeometry(w, h, d); geos.set(k, g); }
+  if (!g) { g = make(); geos.set(k, g); }
   return g;
 }
-function cylGeo(rt: number, rb: number, h: number, seg = 8) {
-  const k = `c${rt}|${rb}|${h}|${seg}`;
-  let g = geos.get(k);
-  if (!g) { g = new THREE.CylinderGeometry(rt, rb, h, seg); geos.set(k, g); }
-  return g;
-}
-/** a box sitting on y, centred on x,z */
-export function box(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
-  const m = new THREE.Mesh(boxGeo(w, h, d), mat(color));
-  m.position.set(x, y + h / 2, z);
+const boxGeo = (w: number, h: number, d: number) => geo(`b${w}|${h}|${d}`, () => chamferBox(w, h, d));
+const cylGeo = (rt: number, rb: number, h: number, seg = 8) => geo(`c${rt}|${rb}|${h}|${seg <= 5 ? seg : 'r'}`, () => drum(rt, rb, h, seg));
+function put(g: THREE.Object3D, shape: THREE.BufferGeometry, color: number, surf: Surf | undefined, x: number, y: number, z: number): THREE.Mesh {
+  const m = new THREE.Mesh(shape, colourMat(color, surf));
+  m.position.set(x, y, z);
   m.castShadow = true; m.receiveShadow = true;
   g.add(m);
   return m;
 }
-export function cyl(g: THREE.Object3D, rt: number, rb: number, h: number, color: number, x = 0, y = 0, z = 0, seg = 8): THREE.Mesh {
-  const m = new THREE.Mesh(cylGeo(rt, rb, h, seg), mat(color));
-  m.position.set(x, y + h / 2, z);
-  m.castShadow = true;
-  g.add(m);
+/** say what something is made of, where its colour would guess wrong */
+export function of<T extends THREE.Mesh>(m: T, surf: Surf): T {
+  m.material = colourMat((m.material as THREE.MeshStandardMaterial).color.getHex(), surf);
   return m;
+}
+/** a soft cushion sitting on y */
+export const cushion = (g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, r = 0.06) =>
+  put(g, geo(`p${w}|${h}|${d}|${r}`, () => pillow(w, h, d, r)), color, 'cloth', x, y + h / 2, z);
+/** a round-cornered slab lying on y */
+export const slab = (g: THREE.Object3D, w: number, h: number, d: number, r: number, color: number, x = 0, y = 0, z = 0, surf?: Surf) =>
+  put(g, geo(`l${w}|${h}|${d}|${r}`, () => plate(w, h, d, r)), color, surf, x, y + h / 2, z);
+/** turned on a lathe: [radius, height] from the bottom up */
+export const lathe = (g: THREE.Object3D, profile: [number, number][], color: number, x = 0, y = 0, z = 0, surf?: Surf, sides = 24) =>
+  put(g, geo(`t${sides}|${profile.join('/')}`, () => turned(profile, sides)), color, surf, x, y, z);
+/** a bent pipe through these points */
+export const tube = (g: THREE.Object3D, pts: [number, number, number][], r: number, color: number, surf?: Surf, closed = false) =>
+  put(g, geo(`u${r}|${closed}|${pts.join('/')}`, () => pipe(pts, r, closed)), color, surf, 0, 0, 0);
+/** a box sitting on y, centred on x,z */
+export function box(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  return put(g, boxGeo(w, h, d), color, undefined, x, y + h / 2, z);
+}
+export function cyl(g: THREE.Object3D, rt: number, rb: number, h: number, color: number, x = 0, y = 0, z = 0, seg = 8): THREE.Mesh {
+  return put(g, cylGeo(rt, rb, h, seg), color, undefined, x, y + h / 2, z);
 }
 export function glass(g: THREE.Object3D, w: number, h: number, d: number, y: number) {
   const m = new THREE.Mesh(boxGeo(w, h, d), GLASS);
@@ -69,17 +75,12 @@ export function lit<T extends THREE.Mesh>(m: T, color: number): T {
   return m;
 }
 function ballGeo(r: number) {
-  const k = `i${r}`;
-  let g = geos.get(k);
-  if (!g) { g = new THREE.IcosahedronGeometry(r, 1); geos.set(k, g); }
-  return g;
+  return geo(`i${r}`, () => new THREE.IcosahedronGeometry(r, r < 0.045 ? 1 : r < 0.13 ? 2 : 3));
 }
-/** a faceted ball centred on x,y,z (sy squashes it) */
+/** a ball centred on x,y,z (sy squashes it) */
 export function ball(g: THREE.Object3D, r: number, color: number, x = 0, y = 0, z = 0, sy = 1): THREE.Mesh {
-  const m = new THREE.Mesh(ballGeo(r), mat(color));
-  m.position.set(x, y, z); m.scale.y = sy;
-  m.castShadow = true;
-  g.add(m);
+  const m = put(g, ballGeo(r), color, undefined, x, y, z);
+  m.scale.y = sy;
   return m;
 }
 /** a beam in the XY plane from one point to another: arches, swags, braces */
@@ -91,12 +92,10 @@ export function bar(g: THREE.Object3D, x1: number, y1: number, x2: number, y2: n
 }
 /** a triangular prism sitting on y: w wide, h to the apex, d deep (point down when flipped) */
 export function prism(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, flip = false): THREE.Mesh {
-  const m = new THREE.Mesh(cylGeo(1, 1, 1, 3), mat(color));
+  const m = put(g, cylGeo(1, 1, 1, 3), color, undefined, 0, 0, 0);
   m.scale.set(w / 1.7320508, d, h / 1.5);
   m.rotation.x = flip ? Math.PI / 2 : -Math.PI / 2;
   m.position.set(x, y + (flip ? h * 2 / 3 : h / 3), z);
-  m.castShadow = true;
-  g.add(m);
   return m;
 }
 /** a flat disc facing +Z (plaques, roundels, dots) */
@@ -107,55 +106,53 @@ export function disc(g: THREE.Object3D, r: number, t: number, color: number, x: 
 }
 /** flat floor tiles as one mesh: cells are [x, z, w, d] */
 export function tiles(g: THREE.Object3D, key: string, color: number, y: number, cells: [number, number, number, number][]): THREE.Mesh {
-  let geo = geos.get(key);
-  if (!geo) {
-    const p: number[] = [], n: number[] = [];
+  const flat = geo(key, () => {
+    const p: number[] = [], n: number[] = [], uv: number[] = [];
     for (const [x, z, w, d] of cells) {
       const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2;
-      p.push(x0, 0, z0, x0, 0, z1, x1, 0, z1, x0, 0, z0, x1, 0, z1, x1, 0, z0);
-      for (let i = 0; i < 6; i++) n.push(0, 1, 0);
+      for (const [a, b] of [[x0, z0], [x0, z1], [x1, z1], [x0, z0], [x1, z1], [x1, z0]]) { p.push(a, 0, b); n.push(0, 1, 0); uv.push(a, b); }
     }
-    geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
-    geos.set(key, geo);
-  }
-  const m = new THREE.Mesh(geo, mat(color));
+    const f = new THREE.BufferGeometry();
+    f.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    f.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
+    f.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return f;
+  });
+  const m = new THREE.Mesh(flat, colourMat(color, 'gloss'));
   m.position.y = y; m.receiveShadow = true;
   g.add(m);
   return m;
 }
 /** an n-pointed star facing +Z, r across, centred on x,y */
 export function star(g: THREE.Object3D, points: number, r: number, inner: number, t: number, color: number, x: number, y: number, z: number): THREE.Mesh {
-  const k = `s${points}|${inner}`;
-  let geo = geos.get(k);
-  if (!geo) {
+  const shape = geo(`s${points}|${inner}`, () => {
     const sh = new THREE.Shape();
     for (let i = 0; i < points * 2; i++) {
       const a = i * Math.PI / points, rr = i % 2 ? inner : 1;
       if (i === 0) sh.moveTo(Math.sin(a) * rr, Math.cos(a) * rr); else sh.lineTo(Math.sin(a) * rr, Math.cos(a) * rr);
     }
     sh.closePath();
-    geo = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false });
-    geos.set(k, geo);
-  }
-  const m = new THREE.Mesh(geo, mat(color));
+    return new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false });
+  });
+  const m = new THREE.Mesh(shape, colourMat(color));
   m.scale.set(r, r, t); m.position.set(x, y, z);
   g.add(m);
   return m;
 }
-/** a chunky chair facing +Z (before turning) */
+/** a chair facing +Z (before turning): turned legs, a cushion and a curved back */
 export function chair(g: THREE.Object3D, x: number, y: number, z: number, turn: number, seat: number, frame: number, h = 0.3) {
   const c = new THREE.Group();
   c.position.set(x, y, z); c.rotation.y = turn;
-  box(c, 0.2, h - 0.05, 0.2, frame);
-  box(c, 0.26, 0.05, 0.26, seat, 0, h - 0.05);
-  box(c, 0.26, 0.28, 0.05, seat, 0, h, -0.105);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const l = cyl(c, 0.018, 0.013, h - 0.03, frame, sx * 0.105, 0, sz * 0.1, 8); l.rotation.set(sz * 0.07, 0, -sx * 0.07); }
+  slab(c, 0.28, 0.03, 0.27, 0.05, frame, 0, h - 0.045);
+  cushion(c, 0.27, 0.055, 0.26, seat, 0, h - 0.02, 0, 0.026);
+  for (const sx of [-1, 1]) { const p = cyl(c, 0.012, 0.014, 0.3, frame, sx * 0.105, h - 0.02, -0.125, 8); p.rotation.x = -0.1; }
+  const back = cushion(c, 0.27, 0.15, 0.045, seat, 0, h + 0.15, -0.14, 0.022); back.rotation.x = -0.1;
   g.add(c);
 }
 export function stool(g: THREE.Object3D, x: number, y: number, z: number, color: number, h = 0.26, post = 0x8d949c) {
-  cyl(g, 0.03, 0.05, h - 0.05, post, x, y, z, 6);
-  cyl(g, 0.12, 0.11, 0.06, color, x, y + h - 0.06, z, 10);
+  lathe(g, [[0, 0], [0.1, 0], [0.1, 0.012], [0.024, 0.04], [0.02, h - 0.06], [0.07, h - 0.045], [0, h - 0.045]], post, x, y, z);
+  cushion(g, 0.25, 0.065, 0.25, color, x, y + h - 0.055, z, 0.032);
 }
 const BOOKS = [0xc8453b, 0xf0b23c, 0x3f8fd0, 0x5fa35a, 0x2f8f83, 0xe07b39, 0x8a63c9, 0xf2eee6, 0x3d4f6e];
 /** an open-fronted bookcase against -Z: `rows` shelves of `per` blocks of books */
@@ -175,11 +172,11 @@ export function bookcase(g: THREE.Object3D, x: number, y: number, z: number, w: 
 
 /** the height of the surface pieces stand on */
 export const STAND_TOP: Record<string, number> = {
-  pedestal: 0.9, table_case: 0.74, vitrine: 0.72, island_case: 0.66, plinth: 0.3,
+  pedestal: 0.9, dome_case: 0.86, lit_plinth: 0.36, table_case: 0.74, vitrine: 0.72, island_case: 0.66, plinth: 0.3,
 };
 /** how big a piece may be in each stand: [footprint, height] */
 export const STAND_FIT: Record<string, [number, number]> = {
-  pedestal: [0.6, 0.85], table_case: [0.62, 0.36], vitrine: [0.66, 0.74], island_case: [0.6, 0.7], plinth: [1.45, 1.95],
+  pedestal: [0.6, 0.85], dome_case: [0.5, 0.62], lit_plinth: [1.45, 1.95], table_case: [0.62, 0.36], vitrine: [0.66, 0.74], island_case: [0.6, 0.7], plinth: [1.45, 1.95],
 };
 
 /* ============================================================
@@ -345,10 +342,7 @@ export function kidsPlayground(g: THREE.Group): THREE.Group {
   box(g, 0.24, 0.24, 0.24, C.yellow, 0.76, FL + 0.26, 0.74).rotation.y = 0.5;
   prism(g, 0.26, 0.18, 0.22, C.green, 0.76, FL + 0.5, 0.74);
   for (const [r, len, c] of [[0.3, 0.64, C.green], [0.22, 0.65, 0x2f5645]] as [number, number, number][]) {
-    const k = `h${r}|${len}`;
-    let geo = geos.get(k);
-    if (!geo) { geo = new THREE.CylinderGeometry(r, r, len, 8, 1, false, 0, Math.PI); geos.set(k, geo); }
-    const m = new THREE.Mesh(geo, mat(c));
+    const m = new THREE.Mesh(geo(`h${r}|${len}`, () => new THREE.CylinderGeometry(r, r, len, 24, 1, false, 0, Math.PI)), colourMat(c, 'paint'));
     m.rotation.z = Math.PI / 2; m.position.set(-0.05, FL, 0.98); m.castShadow = true;
     g.add(m);
   }
@@ -720,10 +714,7 @@ function periodSet(g: THREE.Group, kind: string): THREE.Group | null {
       const tube = (x1: number, y1: number, x2: number, y2: number, c: number) => lit(bar(g, x1, y1, x2, y2, t, t, c, z), c);
       tube(-0.72, 0.56, -0.22, 0.56, mag); tube(-0.22, 0.56, -0.47, 1.06, mag); tube(-0.47, 1.06, -0.72, 0.56, mag);
       tube(0.52, 1.5, 0.34, 1.04, yel); tube(0.34, 1.04, 0.64, 1.04, yel); tube(0.64, 1.04, 0.46, 0.5, yel);
-      const k = 'torus';
-      let ring = geos.get(k);
-      if (!ring) { ring = new THREE.TorusGeometry(0.24, 0.024, 6, 20); geos.set(k, ring); }
-      const r = new THREE.Mesh(ring, glow(cyan));
+      const r = new THREE.Mesh(geo('ring', () => new THREE.TorusGeometry(0.24, 0.024, 10, 40)), glow(cyan));
       r.position.set(-0.08, 1.2, z);
       g.add(r);
       lit(box(g, 0.62, t, t, cyan, -0.3, 0.31, 0.14), cyan).rotation.y = 0.25;
@@ -891,10 +882,15 @@ function stand(id: string): THREE.Group | null {
   return null;
 }
 
+const shelf = new Map<string, Slab[]>();
 /** any piece of furniture: display stands and the newer items are built here, the rest by the model library */
 export function buildFurniture(def: DecorDef): THREE.Group {
-  const own = stand(def.id) ?? buildKit(def.id);
-  if (own) return own;
+  let ready = shelf.get(def.id);
+  if (!ready) {
+    const own = stand(def.id) ?? buildKit(def.id);
+    if (own) { ready = bake(own); shelf.set(def.id, ready); }
+  }
+  if (ready) return unbake(ready);
   const g = buildDecor(def);
   if (!def.scale) return g;
   const wrap = new THREE.Group();

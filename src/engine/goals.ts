@@ -31,7 +31,7 @@ const starRoom = (st: MuseumStats, n: number) => Object.values(st.rooms).some(r 
 export const GOALS: Goal[] = [
   { id: 'stand', text: 'Buy a display stand', hint: 'Open Decorate → Stands and put a Pedestal down. Paintings hang on walls; everything else needs a stand.',
     reward: 100, done: (s, st) => cat(s, 'display') || st.displayed >= 2 },
-  { id: 'place', text: 'Put both starter pieces on display', hint: 'Open Collection, pick a piece, then tap a glowing spot.',
+  { id: 'place', text: 'Put both starter pieces on display', hint: 'Open Collection, pick a piece, then tap where you want it and press Place.',
     reward: 100, done: (_s, st) => st.displayed >= 2 },
   { id: 'open', text: 'Open the doors: welcome 10 visitors', hint: 'Press ▶ at the top to start the day.',
     reward: 100, done: s => s.lifetimeVisitors >= 10 },
@@ -51,7 +51,7 @@ export const GOALS: Goal[] = [
     reward: 300, done: s => s.staffers.length >= 1 || count(s, 'hired') >= 1 },
   { id: 'walls', text: 'Build a room of your own', hint: 'Tap Build and drag a box on the floor. The walls go up round it, with a doorway.',
     reward: 300, done: s => count(s, 'roomsBuilt') >= 1 || s.level >= 3 },
-  { id: 'restroom', text: 'Open a rest room', hint: 'Build a small room, choose Rest room, and put in a toilet and a wash basin. The museum cannot reach level 3 without one.',
+  { id: 'restroom', text: 'Open a bathroom', hint: 'Tap Build, pick Bathroom and drag its size. Then place a bath stall and a hand basin. The museum cannot reach level 3 without one.',
     reward: 600, done: (s, st) => runs(st, 'restroom') || s.level >= 3 },
   { id: 'lvl3', text: 'Reach level 3', hint: 'Keep collecting.',
     reward: 600, done: s => s.level >= 3 },

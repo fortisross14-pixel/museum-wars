@@ -6,23 +6,24 @@ import type { DecorDef, GameState, Placement, Side } from '../data/types';
 import { DECOR_BY_ID, fitsRoom } from '../data/decor';
 import { placementKind, wallSpan, floorSize } from '../data/styles';
 import { art } from './econ';
-import { roomAt, roomGeo, replan, sectionById, tkey, wkey, wallAt } from './layout';
+import { CELL, alongX, roomAt, roomGeo, replan, sectionById, tkey, wkey, wallAt } from './layout';
 
-/** footprint size once turned */
+/** footprint in metres once turned */
 export function dims(def: DecorDef, rot = 0): [number, number] {
   const [w, d] = def.size ?? [1, 1];
   return rot % 2 ? [d, w] : [w, d];
 }
+/** the cells of floor it covers */
 export function footprint(def: DecorDef, x: number, z: number, rot = 0): { x: number; z: number }[] {
   const [w, d] = dims(def, rot);
   const out: { x: number; z: number }[] = [];
-  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) out.push({ x: x + i, z: z + j });
+  for (let i = 0; i < w; i += CELL) for (let j = 0; j < d; j += CELL) out.push({ x: x + i, z: z + j });
   return out;
 }
-/** the wall edges a painting of `span` covers, starting at tile (x,z) and running along the wall */
+/** the wall edges a painting `span` metres wide covers, starting at cell (x,z) and running along the wall */
 export function spanEdges(x: number, z: number, side: Side, span = 1): { x: number; z: number }[] {
-  const along = side === 'N' || side === 'S';
-  return Array.from({ length: span }, (_, i) => ({ x: along ? x + i : x, z: along ? z : z + i }));
+  const along = alongX(side);
+  return Array.from({ length: span / CELL }, (_, i) => ({ x: along ? x + i * CELL : x, z: along ? z : z + i * CELL }));
 }
 
 /** what was put away because it had nowhere to be */

@@ -2,7 +2,7 @@
    BUILD — renting spaces, putting up walls, cutting doorways and
    saying what each room is for.
    ============================================================ */
-import type { GameState, OwnedPiece, PlacedDecor, Purpose, RoomState, SectionDef } from '../data/types';
+import type { GameState, OwnedPiece, PlacedDecor, Placement, Purpose, RoomState, SectionDef } from '../data/types';
 import { PURPOSES } from '../data/rooms';
 import { DECOR_BY_ID, fitsRoom } from '../data/decor';
 import { S, bumpLayout, toast, getLayoutVersion, setUi, ui, fx } from './store';
@@ -12,40 +12,66 @@ import { nice, art } from './econ';
 import { reshape, freeName, footprint, spanEdges } from './fit';
 import type { Tidied } from './fit';
 import {
-  DX, DZ, OPP, SIDES, tkey, ekey, edgeKind, reachable, closedAreas, roomAt, roomGeo, allLots, lotInfo, lotTilesOf, openLot, shutLot, lotAt, replan,
+  CELL, SX, SZ, OPP, SIDES, alongX, cellOf, tkey, ekey, edgeKind, reachable, closedAreas, roomAt, roomGeo, allLots, lotInfo, lotTilesOf, openLot, shutLot, lotAt, replan,
 } from './layout';
 import type { Edge, Tile } from './layout';
 
-export const wallCost = () => building().wallCost;
+/** what a stretch of wall costs: priced by the metre, built by the half */
+export const wallCost = (edges: number) => Math.round(building().wallCost * edges * CELL);
 export const doorCost = () => building().wallCost * 2;
-const both = (e: Edge): [Edge, Edge] => [e, { x: e.x + DX[e.side], z: e.z + DZ[e.side], side: OPP[e.side] }];
+/** the same edge from its other side */
+const flip = (e: Edge): Edge => ({ x: e.x + SX[e.side], z: e.z + SZ[e.side], side: OPP[e.side] });
+const both = (e: Edge): [Edge, Edge] => [e, flip(e)];
+/** the edge `n` cells further along the same line */
+const alongBy = (e: Edge, n: number): Edge => (alongX(e.side) ? { ...e, x: e.x + n * CELL } : { ...e, z: e.z + n * CELL });
+/** the edges that meet the joint where `e` begins, square to it, one on each side */
+const cross = (e: Edge) => both(e).map(q => ekey(q.x, q.z, alongX(e.side) ? 'W' : 'N'));
 
 /* --- what is in the way ------------------------------------------- */
 interface Busy { floor: Map<string, PlacedDecor>; wall: Map<string, string>; spans: { ends: string; name: string }[]; }
-/** everything standing or hanging in a section, by tile and by wall face */
+/** everything standing or hanging in a section, by cell and by wall face */
 function busyIn(s: GameState, section: SectionDef): Busy {
   const out: Busy = { floor: new Map(), wall: new Map(), spans: [] };
   const here = (id: string) => s.rooms[id]?.section === section.id;
+  const hang = (pl: Placement, name: string) => spanEdges(pl.x, pl.z, pl.side!, pl.span).forEach((e, i) => {
+    out.wall.set(e.x + ',' + e.z + ',' + pl.side, name);
+    // a new wall may not run into the middle of a picture
+    if (i) out.spans.push({ ends: ekey(e.x, e.z, alongX(pl.side!) ? 'W' : 'N'), name: `${name} hangs` });
+  });
   for (const d of s.decor) {
     if (!here(d.placement.roomId)) continue;
     const def = DECOR_BY_ID[d.decorId], pl = d.placement;
-    if (pl.kind === 'wall') out.wall.set(pl.x + ',' + pl.z + ',' + pl.side, def.name);
+    if (pl.kind === 'wall') hang(pl, def.name);
     else for (const t of footprint(def, pl.x, pl.z, pl.rot)) out.floor.set(tkey(t.x, t.z), d);
   }
   for (const p of s.pieces) {
     const pl = p.placement;
     if (pl?.kind !== 'wall' || !here(pl.roomId)) continue;
-    const name = art(p.artId).name, run = spanEdges(pl.x, pl.z, pl.side!, pl.span);
-    run.forEach((e, i) => {
-      out.wall.set(e.x + ',' + e.z + ',' + pl.side, name);
-      // a new wall may not run into the middle of a picture
-      if (i) out.spans.push({ ends: ekey(e.x, e.z, pl.side === 'N' || pl.side === 'S' ? 'W' : 'N'), name });
-    });
+    hang(pl, art(p.artId).name);
+  }
+  // nor into the middle of a doorway
+  for (const [k, v] of Object.entries(s.walls[section.id] ?? {})) {
+    if (v !== 'd') continue;
+    const [x, z, side] = k.split(','), e: Edge = { x: +x, z: +z, side: side as Edge['side'] }, pair = doorPair(s, section, e);
+    if (pair[0].x === e.x && pair[0].z === e.z) for (const ends of cross(pair[1] ?? pair[0])) out.spans.push({ ends, name: 'A doorway is' });
   }
   return out;
 }
 const hung = (b: Busy, e: Edge) => both(e).map(q => b.wall.get(q.x + ',' + q.z + ',' + q.side)).find(Boolean);
-const stood = (b: Busy, e: Edge) => both(e).map(q => b.floor.get(tkey(q.x, q.z))).find(Boolean);
+/** what stands within a metre of that edge, on either side of it */
+const stood = (b: Busy, e: Edge) => both(e).flatMap(q => [b.floor.get(tkey(q.x, q.z)), b.floor.get(tkey(q.x - SX[q.side], q.z - SZ[q.side]))]).find(Boolean);
+/** the two edges of the doorway this edge belongs to */
+function doorPair(s: GameState, section: SectionDef, e: Edge): Edge[] {
+  const isDoor = (q: Edge) => edgeKind(s, section, q.x, q.z, q.side) === 'door';
+  let back = 0;
+  while (isDoor(alongBy(e, -back - 1))) back++;
+  const first = alongBy(e, -(back % 2));
+  return [first, alongBy(first, 1)].filter(isDoor);
+}
+/** can a doorway go in these two edges: a straight piece of wall, with nothing joining it in the middle? */
+const wallPair = (s: GameState, section: SectionDef, a: Edge, b: Edge) =>
+  [a, b].every(q => edgeKind(s, section, q.x, q.z, q.side) === 'wall')
+  && both(b).every(q => edgeKind(s, section, q.x, q.z, alongX(q.side) ? 'W' : 'N') === 'open');
 
 /* --- drafts: what a stroke of the pointer would build ------------------- */
 export interface Draft {
@@ -54,7 +80,7 @@ export interface Draft {
   cost: number;
   /** why it cannot be built, or null when it can */
   why: string | null;
-  /** the size of a room being drawn, in tiles */
+  /** the size of a room being drawn, in metres */
   w?: number; d?: number;
 }
 function draft(section: SectionDef, want: Edge[]): Draft {
@@ -67,33 +93,63 @@ function draft(section: SectionDef, want: Edge[]): Draft {
     const [p, q] = both(e).map(t => b.floor.get(tkey(t.x, t.z)));
     const pic = b.spans.find(x => x.ends === k);
     if (p && p === q) { out.blocked.push(e); out.why = `The ${DECOR_BY_ID[p.decorId].name} is in the way.`; }
-    else if (pic) { out.blocked.push(e); out.why = `${pic.name} hangs across there.`; }
+    else if (pic) { out.blocked.push(e); out.why = `${pic.name} in the way there.`; }
     else out.edges.push(e);
   }
-  out.cost = out.edges.length * wallCost();
+  out.cost = wallCost(out.edges.length);
   return out;
 }
 /** a straight wall between two corners of the grid */
 export function draftWall(section: SectionDef, ax: number, az: number, bx: number, bz: number): Draft {
   const want: Edge[] = [];
-  if (Math.abs(bx - ax) >= Math.abs(bz - az)) for (let x = Math.min(ax, bx); x < Math.max(ax, bx); x++) want.push({ x, z: az, side: 'N' });
-  else for (let z = Math.min(az, bz); z < Math.max(az, bz); z++) want.push({ x: ax, z, side: 'W' });
+  if (Math.abs(bx - ax) >= Math.abs(bz - az)) for (let x = Math.min(ax, bx); x < Math.max(ax, bx); x += CELL) want.push({ x, z: az, side: 'N' });
+  else for (let z = Math.min(az, bz); z < Math.max(az, bz); z += CELL) want.push({ x: ax, z, side: 'W' });
   return draft(section, want);
 }
-/** four walls round a box of tiles, leaving out those that stand already */
-export function draftRoom(section: SectionDef, ax: number, az: number, bx: number, bz: number): Draft {
+/** The box between two cells, eased out to a wall that runs half a metre outside it:
+ *  nobody wants a gap too narrow to walk through. */
+export function snapBox(section: SectionDef, ax: number, az: number, bx: number, bz: number): [number, number, number, number] {
   const s = S();
-  const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), z0 = Math.min(az, bz), z1 = Math.max(az, bz);
+  const box: [number, number, number, number] = [Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz)];
+  const kind = (x: number, z: number, side: Edge['side']) => edgeKind(s, section, x, z, side);
+  for (const side of SIDES) {
+    const [x0, z0, x1, z1] = box, ax = alongX(side);
+    let ok = true;
+    for (let v = ax ? x0 : z0; ok && v <= (ax ? x1 : z1); v += CELL) {
+      const x = ax ? v : side === 'W' ? x0 : x1, z = ax ? (side === 'N' ? z0 : z1) : v;
+      const out = kind(x + SX[side], z + SZ[side], side);
+      ok = kind(x, z, side) === 'open' && (out === 'wall' || out === 'outer');
+    }
+    if (ok) box[side === 'W' ? 0 : side === 'N' ? 1 : side === 'E' ? 2 : 3] += SX[side] + SZ[side];
+  }
+  return box;
+}
+const MIN_ROOM = 1.5;
+const a = (thing: string) => (/^[aeiou]/i.test(thing) ? 'an ' : 'a ') + thing.toLowerCase();
+/** is a box of this size enough for that kind of room? */
+function tooSmall(p: Purpose, w: number, d: number): string | null {
+  const def = PURPOSES[p], name = a(def.name);
+  if (w * d < def.minArea) return `${name[0].toUpperCase() + name.slice(1)} needs ${def.minArea} m². This is ${w * d}.`;
+  for (const n of def.needs) {
+    const fits = n.decor.some(id => { const [x, y] = DECOR_BY_ID[id].size ?? [1, 1]; return DECOR_BY_ID[id].kind === 'wall' || (Math.min(w, d) >= Math.min(x, y) && Math.max(w, d) >= Math.max(x, y)); });
+    if (!fits) return `Too narrow for ${a(DECOR_BY_ID[n.decor[0]].name)}.`;
+  }
+  return null;
+}
+/** four walls round a box of cells, leaving out those that stand already */
+export function draftRoom(section: SectionDef, x0: number, z0: number, x1: number, z1: number, plan: Purpose | null = null): Draft {
+  const s = S();
   const want: Edge[] = [];
   let mine = 0;
-  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) if (s.leased.includes(lotAt(section, x, z) ?? '')) mine++;
-  for (let x = x0; x <= x1; x++) want.push({ x, z: z0, side: 'N' }, { x, z: z1, side: 'S' });
-  for (let z = z0; z <= z1; z++) want.push({ x: x0, z, side: 'W' }, { x: x1, z, side: 'E' });
+  for (let x = x0; x <= x1; x += CELL) for (let z = z0; z <= z1; z += CELL) if (s.leased.includes(lotAt(section, x, z) ?? '')) mine++;
+  for (let x = x0; x <= x1; x += CELL) want.push({ x, z: z0, side: 'N' }, { x, z: z1, side: 'S' });
+  for (let z = z0; z <= z1; z += CELL) want.push({ x: x0, z, side: 'W' }, { x: x1, z, side: 'E' });
   const d = draft(section, want);
-  d.w = x1 - x0 + 1; d.d = z1 - z0 + 1;
+  d.w = x1 - x0 + CELL; d.d = z1 - z0 + CELL;
   if (!mine) d.why ??= 'You can only build on floor you rent.';
-  else if (d.w < 2 || d.d < 2) d.why ??= 'Drag wider: a room is at least 2 × 2.';
-  else if (!d.edges.length) d.why ??= 'That is a room already.';
+  else if (d.w < MIN_ROOM || d.d < MIN_ROOM) d.why ??= 'Drag wider: a room is at least 1.5 m across.';
+  else if (!d.edges.length) d.why ??= 'That is a room already. Tap it to change what it is.';
+  if (plan && !d.why) d.why = tooSmall(plan, d.w, d.d);
   return d;
 }
 
@@ -171,29 +227,32 @@ function giveDoors(section: SectionDef, fresh: Set<string>): number | null {
     if (!shut.length) return made;
     let best: { e: Edge; score: number } | null = null;
     for (const area of shut) {
-      const cx = area.reduce((n, t) => n + t.x, 0) / area.length, cz = area.reduce((n, t) => n + t.z, 0) / area.length;
+      const xs = area.map(t => t.x), zs = area.map(t => t.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+      // by a corner, on a long side: that leaves the most usable floor
+      const corner = (e: Edge) => (alongX(e.side) ? Math.min(e.x - x0, x1 - CELL - e.x) - (x1 - x0) * 0.1 : Math.min(e.z - z0, z1 - CELL - e.z) - (z1 - z0) * 0.1);
       for (const t of area) for (const side of SIDES) {
-        const e = { ...t, side };
-        if (edgeKind(s, section, t.x, t.z, side) !== 'wall' || !way.has(tkey(t.x + DX[side], t.z + DZ[side]))) continue;
-        if (hung(b, e) || stood(b, e)) continue;
-        const next = roomAt(section, t.x + DX[side], t.z + DZ[side]);
+        const e = { ...t, side }, e2 = alongBy(e, 1);
+        if (edgeKind(s, section, t.x, t.z, side) !== 'wall' || !way.has(tkey(t.x + SX[side], t.z + SZ[side]))) continue;
+        if (!wallPair(s, section, e, e2) || !way.has(tkey(e2.x + SX[side], e2.z + SZ[side]))) continue;
+        if (hung(b, e) || stood(b, e) || hung(b, e2) || stood(b, e2)) continue;
+        const next = roomAt(section, t.x + SX[side], t.z + SZ[side]);
         const use = next ? s.rooms[next]?.purpose : null;
-        const score = Math.abs(t.x - cx) + Math.abs(t.z - cz) + (fresh.has(ekey(t.x, t.z, side)) ? 0 : 20) + (use && PURPOSES[use].staffOnly ? 10 : 0);
+        const score = corner(e) + (fresh.has(ekey(t.x, t.z, side)) ? 0 : 20) + (use && PURPOSES[use].staffOnly ? 10 : 0);
         if (!best || score < best.score) best = { e, score };
       }
     }
     if (!best) return null;
-    walls[ekey(best.e.x, best.e.z, best.e.side)] = 'd';
+    for (const e of [best.e, alongBy(best.e, 1)]) walls[ekey(e.x, e.z, e.side)] = 'd';
     made++;
   }
   return null;
 }
-/** Put up a drafted wall. Returns the rooms it made. */
-export function buildWalls(section: SectionDef, d: Draft): string[] | null {
+/** Put up a drafted wall. Returns the rooms it made. With `plan`, the room at that cell gets its use at once. */
+export function buildWalls(section: SectionDef, d: Draft, plan?: { use: Purpose; x: number; z: number }): string[] | null {
   const s = S();
   if (d.why) { toast('info', d.why); return null; }
   if (!d.edges.length) return null;
-  const k = snap(d.w ? 'the room' : 'the wall');
+  const k = snap(plan ? 'the ' + PURPOSES[plan.use].name.toLowerCase() : d.w ? 'the room' : 'the wall');
   if (!spend(d.cost)) return null;
   const walls = (s.walls[section.id] ??= {}), fresh = new Set<string>();
   for (const e of d.edges) { const q = ekey(e.x, e.z, e.side); walls[q] = 'w'; fresh.add(q); }
@@ -205,6 +264,11 @@ export function buildWalls(section: SectionDef, d: Draft): string[] | null {
   const t = reshape(s);
   tellTidied(t);
   if (t.born.length) { bump('roomsBuilt'); }
+  const drawn = plan && s.rooms[roomAt(section, plan.x, plan.z) ?? ''];
+  if (plan && drawn && drawn.purpose === null && !purposeProblem(drawn.id, plan.use)) {
+    drawn.purpose = plan.use; drawn.name = freeName(s, PURPOSES[plan.use].name, drawn.id);
+    bump('roomUses');
+  }
   keepFocus();
   done(k);
   fx.sound?.('place');
@@ -229,21 +293,17 @@ export function knockDown(section: SectionDef, edges: Edge[]): boolean {
   return true;
 }
 /** Tap a wall: it gets a doorway. Tap a doorway: it is bricked up again, if there is another way round. */
-export function toggleDoor(section: SectionDef, e: Edge): boolean {
-  const s = S(), kind = edgeKind(s, section, e.x, e.z, e.side), walls = (s.walls[section.id] ??= {}), q = ekey(e.x, e.z, e.side);
-  if (kind === 'outer') { toast('info', 'That is the outside of the building.'); return false; }
-  if (kind === 'entry') { toast('info', 'That is the front door. It stays.'); return false; }
-  if (kind !== 'wall' && kind !== 'door') return false;
-  const k = snap('the doorway'), b = busyIn(s, section);
-  if (kind === 'wall') {
-    const what = hung(b, e), item = stood(b, e);
-    if (what || item) { toast('info', `${what ?? 'The ' + DECOR_BY_ID[item!.decorId].name} is in the way of a doorway there.`); return false; }
+export function toggleDoor(section: SectionDef, at: DoorAt): boolean {
+  const s = S(), walls = (s.walls[section.id] ??= {}), set = (v: 'w' | 'd') => { for (const e of at.edges) walls[ekey(e.x, e.z, e.side)] = v; };
+  if (at.why) { toast('info', at.why); return false; }
+  const k = snap('the doorway');
+  if (!at.is) {
     if (!spend(doorCost())) return false;
-    walls[q] = 'd';
+    set('d');
   } else {
-    walls[q] = 'w';
+    set('w');
     if (reachable(s, section).size < closedAreas(s, section).reduce((n, a) => n + a.length, 0)) {
-      walls[q] = 'd';
+      set('d');
       toast('info', 'That is the only way in. Cut another doorway first.');
       return false;
     }
@@ -253,18 +313,47 @@ export function toggleDoor(section: SectionDef, e: Edge): boolean {
   fx.sound?.('place');
   return true;
 }
+/** a doorway, or the place for one */
+export interface DoorAt { edges: Edge[]; is: boolean; why: string | null; }
+/** the doorway nearest a point, or where one would be cut in the wall there */
+export function doorNear(section: SectionDef, x: number, z: number, reach = 0.5): DoorAt | null {
+  const s = S(), e = edgeNear(section, x, z, reach);
+  if (!e) return null;
+  const kind = edgeKind(s, section, e.x, e.z, e.side);
+  if (kind === 'outer') return { edges: [e], is: false, why: 'That is the outside of the building.' };
+  if (kind === 'entry') return { edges: [e], is: false, why: 'That is the front door. It stays.' };
+  if (kind === 'door') return { edges: doorPair(s, section, e), is: true, why: null };
+  // centred on the pointer where the wall allows it
+  const p = alongX(e.side) ? x - e.x : z - e.z;
+  const pairs = (p < CELL / 2 ? [[-1, 0], [0, 1]] : [[0, 1], [-1, 0]]).map(q => q.map(n => alongBy(e, n))).filter(([a, b]) => wallPair(s, section, a, b));
+  if (!pairs.length) return { edges: [e], is: false, why: 'Too short a wall for a doorway.' };
+  const b = busyIn(s, section);
+  const block = (q: Edge[]) => { for (const y of q) { const h = hung(b, y), f = stood(b, y); if (h || f) return h ?? 'The ' + DECOR_BY_ID[f!.decorId].name; } return null; };
+  const free = pairs.find(q => !block(q));
+  return free ? { edges: free, is: false, why: null } : { edges: pairs[0], is: false, why: `${block(pairs[0])} is in the way of a doorway there.` };
+}
+/** the walls a rubber at that point takes away: a metre at a time, and doorways whole */
+export function rubAt(section: SectionDef, x: number, z: number, reach = 0.5): Edge[] {
+  const s = S(), e = edgeNear(section, x, z, reach);
+  if (!e) return [];
+  const kind = edgeKind(s, section, e.x, e.z, e.side);
+  if (kind === 'door') return doorPair(s, section, e);
+  if (kind !== 'wall') return [e];
+  const next = alongBy(e, (alongX(e.side) ? x - e.x : z - e.z) < CELL / 2 ? -1 : 1);
+  return edgeKind(s, section, next.x, next.z, next.side) === 'wall' ? [e, next] : [e];
+}
 /** the wall or doorway nearest a point on the floor, within reach of a finger */
 export function edgeNear(section: SectionDef, x: number, z: number, reach = 0.5): Edge | null {
-  const s = S();
+  const s = S(), n = Math.ceil(reach / CELL);
   let best: Edge | null = null, bestD = reach;
-  const tx = Math.floor(x), tz = Math.floor(z);
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const side of SIDES) {
-    const t = { x: tx + i, z: tz + j }, kind = edgeKind(s, section, t.x, t.z, side);
+  const tx = cellOf(x), tz = cellOf(z);
+  for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) for (const side of SIDES) {
+    const t = { x: tx + i * CELL, z: tz + j * CELL }, kind = edgeKind(s, section, t.x, t.z, side);
     if (kind === 'open' || kind === 'none') continue;
-    const along = side === 'N' || side === 'S';
-    const line = along ? t.z + (side === 'S' ? 1 : 0) : t.x + (side === 'E' ? 1 : 0);
+    const along = alongX(side);
+    const line = along ? t.z + (side === 'S' ? CELL : 0) : t.x + (side === 'E' ? CELL : 0);
     const a = along ? t.x : t.z, p = along ? x : z, off = Math.abs((along ? z : x) - line);
-    const d = Math.hypot(off, Math.max(0, a - p, p - a - 1));
+    const d = Math.hypot(off, Math.max(0, a - p, p - a - CELL));
     if (d < bestD) { bestD = d; best = { ...t, side }; }
   }
   return best;
@@ -283,19 +372,19 @@ export function wouldLeave(roomId: string, p: Purpose): { pieces: number; things
 function tooTight(roomId: string, p: Purpose): string | null {
   const g = roomGeo(roomId), free = (x: number, z: number) => g.tileSet.has(tkey(x, z)) && !g.doorFront.has(tkey(x, z));
   const goes = (w: number, d: number) => g.tiles.some(t => {
-    for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) if (!free(t.x + i, t.z + j)) return false;
+    for (let i = 0; i < w; i += CELL) for (let j = 0; j < d; j += CELL) if (!free(t.x + i, t.z + j)) return false;
     return true;
   });
   for (const n of PURPOSES[p].needs) {
     const any = n.decor.some(id => { const size = DECOR_BY_ID[id].size; return DECOR_BY_ID[id].kind === 'wall' || !size || goes(size[0], size[1]) || goes(size[1], size[0]); });
-    if (!any) return `${/^[aeiou]/i.test(DECOR_BY_ID[n.decor[0]].name) ? 'an' : 'a'} ${DECOR_BY_ID[n.decor[0]].name.toLowerCase()}`;
+    if (!any) return a(DECOR_BY_ID[n.decor[0]].name);
   }
   return null;
 }
 export const purposeProblem = (roomId: string, p: Purpose): string | null => {
-  const def = PURPOSES[p], tiles = roomGeo(roomId).tiles.length;
+  const def = PURPOSES[p], area = roomGeo(roomId).area;
   if (S().level < def.level) return `Level ${def.level}`;
-  if (tiles < def.minTiles) return `Needs ${def.minTiles} tiles, this has ${tiles}`;
+  if (area < def.minArea) return `Needs ${def.minArea} m², this has ${area}`;
   const tight = tooTight(roomId, p);
   if (tight) return `Too narrow for ${tight}`;
   return null;

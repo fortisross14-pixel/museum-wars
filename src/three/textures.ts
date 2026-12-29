@@ -6,6 +6,7 @@
    a wall and repeat every four tiles along it.
    ============================================================ */
 import * as THREE from 'three';
+import { normalFrom } from './surface';
 
 type Ctx = CanvasRenderingContext2D;
 type Rng = () => number;
@@ -28,6 +29,15 @@ function canvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   return [c, c.getContext('2d')!];
+}
+/** how a painted sheet takes the light: which way its grain and joints lean, and how dull it is */
+export interface Relief { normal?: THREE.Texture; rough?: number }
+/** give a finished sheet its relief: `bump` for the joints, `rough` from 0 (mirror) to 1 (chalk) */
+function relief(t: THREE.CanvasTexture, bump: number, rough: number): THREE.CanvasTexture {
+  const r = t.userData as Relief, n = normalFrom(t.image as HTMLCanvasElement, bump);
+  n.wrapT = t.wrapT;
+  r.normal = n; r.rough = rough;
+  return t;
 }
 function finish(c: HTMLCanvasElement): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
@@ -163,17 +173,17 @@ export function floorTexture(id: string, c1: string, c2: string): GroundTex {
       g.strokeStyle = '#c39a4e'; g.lineWidth = 2.4; g.strokeRect(-15, -15, 30, 30); g.restore();
     }
   } else {
-    // bare concrete, or the dusty floor of a room nobody has rented yet
+    // polished concrete slabs, or the dusty floor of a space nobody has rented yet
+    const dusty = id === 'dusty';
     g.fillStyle = c1; g.fillRect(0, 0, N, N);
-    blotches(g, N, N, r, 26, 90, '#ffffff', 0.12); blotches(g, N, N, r, 26, 80, '#6b6152', 0.16);
-    speckle(g, N, N, r, 2600, ['#000', '#fff', '#5a5348'], 0.1);
-    for (let k = 0; k < 3; k++) vein(g, r, r() * N, r() * N, 18, r() * 6, '#4c463c', 1.2, 0.35);
-    g.fillStyle = 'rgba(40,34,26,.35)';
-    for (const p of [0, N / 2]) { g.fillRect(p, 0, 2, N); g.fillRect(0, p, N, 2); }
-    g.fillStyle = 'rgba(255,255,255,.18)';
-    for (const p of [0, N / 2]) { g.fillRect(p + 2, 0, 1.5, N); g.fillRect(0, p + 2, N, 1.5); }
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { g.fillStyle = shade(c1, (hash(i, j, 3) - 0.5) * (dusty ? 0.05 : 0.09)); g.fillRect(i * N / 4, j * N / 4, N / 4, N / 4); }
+    blotches(g, N, N, r, 30, 70, '#ffffff', dusty ? 0.1 : 0.07); blotches(g, N, N, r, 30, 60, '#6b6152', dusty ? 0.14 : 0.06);
+    speckle(g, N, N, r, 5200, ['#4a443a', '#fff', '#7d7668', '#a08c70'], 0.16, 1.6);
+    if (dusty) for (let k = 0; k < 3; k++) vein(g, r, r() * N, r() * N, 18, r() * 6, '#4c463c', 1.2, 0.35);
+    for (let p = 0; p < N; p += N / 4) { g.fillStyle = 'rgba(40,34,26,.4)'; g.fillRect(p, 0, 2, N); g.fillRect(0, p, N, 2); g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(p + 2, 0, 1.5, N); g.fillRect(0, p + 2, N, 1.5); }
   }
-  const out = { map: finish(c), span };
+  const [bump, rough] = ({ planks: [2.4, 0.42], parquet: [2.4, 0.36], checker: [1.6, 0.2], marble: [1.1, 0.14] } as Record<string, [number, number]>)[id] ?? [1.4, id === 'dusty' ? 0.9 : 0.5];
+  const out = { map: relief(finish(c), bump, rough), span };
   floors.set(id, out);
   return out;
 }
@@ -276,6 +286,7 @@ export function wallTexture(kind: string, color: string): THREE.Texture {
   g.fillStyle = gr; g.fillRect(0, 0, W, H);
   const t = finish(c);
   t.wrapT = THREE.ClampToEdgeWrapping;
+  relief(t, kind === 'white' ? 0.5 : 1.6, kind === 'burgundy' || kind === 'emerald' ? 0.55 : 0.8);
   walls.set(kind, t);
   return t;
 }
@@ -286,12 +297,12 @@ export const DADO: Record<string, number> = { sage: 0.6, navy: 0.6, terracotta: 
    OUTDOORS
    ============================================================ */
 const outdoors = new Map<string, GroundTex>();
-function outdoor(key: string, span: number, w: number, h: number, paint: (g: Ctx, r: Rng) => void): GroundTex {
+function outdoor(key: string, span: number, w: number, h: number, paint: (g: Ctx, r: Rng) => void, bump = 1.6): GroundTex {
   let t = outdoors.get(key);
   if (!t) {
     const [c, g] = canvas(w, h);
     paint(g, rng(key.length * 131 + 5));
-    t = { map: finish(c), span };
+    t = { map: relief(finish(c), bump, 0.88), span };
     outdoors.set(key, t);
   }
   return t;

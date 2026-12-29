@@ -4,7 +4,7 @@
    re-renders from a version counter; the 3D view watches
    layoutVersion to know when to rebuild meshes.
    ============================================================ */
-import type { GameState, Toast } from '../data/types';
+import type { Purpose, GameState, Toast } from '../data/types';
 import { planFor, replan } from './layout';
 import { onVault, writeFile, readFile, allFiles, flushAndCheck, closing, mergeWith } from './vault';
 
@@ -172,6 +172,8 @@ export interface Placing {
   turned?: boolean;       // the player has turned it, so its front is theirs to choose
   /** a stand bought for this piece, which goes into it at once */
   thenArt?: string;
+  /** open the catalogue again when done */
+  back?: boolean;
 }
 /** build mode: which tool the pointer holds */
 export type BuildTool = 'room' | 'wall' | 'door' | 'erase' | 'move';
@@ -180,7 +182,7 @@ export type Modal =
   | null
   | { type: 'rent'; lotId: string }
   /** what is this room for? */
-  | { type: 'purpose'; roomId: string }
+  | { type: 'purpose'; roomId: string; plan?: Purpose }
   | { type: 'auction'; saleId: number }
   | { type: 'charm'; offerId: number }
   | { type: 'dig'; expId: number }
@@ -198,9 +200,13 @@ export const ui = {
   sectionId: '',
   focusRoom: '',
   placing: null as Placing | null,
+  /** where the thing in hand is: can it be placed there, and if not, why */
+  aim: null as { ok: boolean; why: string | null; room: string | null } | null,
   selected: null as Selection,
   modal: null as Modal,
   build: null as BuildTool | null,
+  /** the kind of room being drawn, once one is picked */
+  plan: null as Purpose | null,
   /** what the stroke being drawn would build, in words */
   draft: null as { text: string; ok: boolean } | null,
 };

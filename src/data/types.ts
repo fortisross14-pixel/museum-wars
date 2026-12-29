@@ -97,7 +97,7 @@ export interface DecorDef {
   cost: number;
   points: number;         // decoration / comfort / hygiene points, by category
   levelReq: number;
-  size?: [number, number];        // floor footprint in tiles (width, depth) before turning; default 1x1
+  size?: [number, number];        // floor footprint in metres (width, depth) before turning; default 1 x 1
   scale?: [number, number, number];
   slots?: number;                 // display stands: how many pieces it holds
   holds?: 'small' | 'large';
@@ -106,6 +106,8 @@ export interface DecorDef {
   watch?: number;
   /** a period setting: worth its full points only in a room with this theme */
   themed?: StyleId;
+  /** made to stand free: it has no back to put against a wall */
+  island?: boolean;
   /** the kinds of room it may stand in; left out = any room */
   rooms?: Purpose[];
   /** how much it adds to the running of the room it belongs in */

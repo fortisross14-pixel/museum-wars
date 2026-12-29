@@ -128,7 +128,7 @@ export const gearScale = (leasedTiles: number) => Math.min(4, Math.max(1, Math.s
 export function roomStats(s: GameState, roomId: string, wing = 1, leasedTiles = 64): RoomStats {
   const geo = roomGeo(roomId);
   const rs = s.rooms[roomId];
-  const tiles = Math.max(1, geo.tiles.length);
+  const tiles = Math.max(1, geo.area);
   const root = Math.sqrt(tiles);
   let base = 0, pieces = 0, matching = 0, units = 0, best = -1;
   let oneStyle: StyleId | null = null, mixed = false, value = 0;
@@ -193,7 +193,7 @@ export function roomStats(s: GameState, roomId: string, wing = 1, leasedTiles = 
   const use = rs.purpose ? PURPOSES[rs.purpose] : null;
   const missing: RoomStats['missing'] = [];
   if (use && use.id !== 'exhibit') {
-    if (tiles < use.minTiles) missing.push({ text: `More floor: ${use.minTiles} tiles at least`, decor: null });
+    if (tiles < use.minArea) missing.push({ text: `More floor: ${use.minArea} m² at least`, decor: null });
     for (const n of use.needs) {
       const have = s.decor.filter(d => d.placement.roomId === roomId && n.decor.includes(d.decorId)).length;
       if (have < n.n) missing.push({ text: n.n > 1 ? `${n.text} (${have} of ${n.n})` : n.text, decor: n.decor[0] });
@@ -222,7 +222,7 @@ export const mess = (visitors: number) => visitors <= JANITOR_CAP ? visitors : J
 /** visitors a day a museum copes with before anyone is hired */
 export const BASE_CLEAN = 60;
 export const BIN_CLEAN = 40;
-/** floor tiles one guard watches; a small museum watches itself */
+/** square metres one guard watches; a small museum watches itself */
 export const TILES_PER_GUARD = 300;
 export const BASE_WATCH = 0.6;
 /** how much more ground each guard covers once there is a security office */
@@ -287,7 +287,7 @@ export interface MuseumStats {
   boxes: number;
   /** the one style everything on show shares, or null when mixed or empty */
   pureStyle: StyleId | null;
-  tiles: number;            // rented floor tiles
+  tiles: number;            // rented floor, in square metres
   /** visitors a day each room can be cleaned up after, and its share of the crowd */
   cleanCap: Record<string, number>;
   share: Record<string, number>;
@@ -339,7 +339,7 @@ export function computeStats(s: GameState): MuseumStats {
   const wingThemes: Record<string, StyleId | null> = {};
   let rent = 0;
   let tiles = 0;
-  for (const id of rentedIds(s)) tiles += roomGeo(id).tiles.length;
+  for (const id of rentedIds(s)) tiles += roomGeo(id).area;
   for (const id of s.leased) rent += lotInfo(id).lot.rent * rentMult;
   for (const sec of b.sections) {
     const here = roomsIn(sec.id), shows = here.filter(id => s.rooms[id].purpose === 'exhibit');
@@ -507,7 +507,7 @@ export function playerRank(s: GameState, prestige: number): number {
 /* --- fees ---------------------------------------------------------------- */
 export const SELL_RATE = 0.55;
 export const LOAN_RATE = 0.007;          // of value, per day
-export const themeCost = (roomId: string) => roomGeo(roomId).tiles.length * 20;
+export const themeCost = (roomId: string) => Math.round(roomGeo(roomId).area * 20);
 /** what a borrower will pay on: the full value of ordinary pieces, but only a slice of a masterpiece's */
 const LOAN_CEILING = 200_000;
 const loanBase = (v: number) => v <= LOAN_CEILING ? v : LOAN_CEILING * Math.pow(v / LOAN_CEILING, 0.45);

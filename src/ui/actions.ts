@@ -1,14 +1,14 @@
 /* what several screens need to do with a piece or a source of pieces */
 import { S, ui, setUi } from '../engine/store';
-import { building, needsStand, spotsForArt } from '../engine/game';
+import { building, needsStand, spotsForArt, stats } from '../engine/game';
 import { roomsIn } from '../engine/layout';
 import { DECOR_BY_ID } from '../data/decor';
-import type { Purpose } from '../data/types';
+import type { DecorDef, Purpose } from '../data/types';
 import { art } from '../engine/econ';
 import { placementKind } from '../data/styles';
 import { getView } from '../three/view';
 
-/** start putting a piece on show: straight to the glowing spots, or to a stand first */
+/** start putting a piece on show: straight into the player's hand, or to a stand first */
 export function putOnShow(artId: string) {
   // look in the room on screen first, then along the rest of the museum
   const s = S(), here = ui.sectionId;
@@ -25,6 +25,15 @@ export function putOnShow(artId: string) {
   if (room) getView()?.focus(room);
 }
 
+/** take one in hand: it shows in the room, and is bought when Place is pressed */
+export function pickUp(d: DecorDef) {
+  setUi({ placing: { what: 'decor-new', kind: d.kind, decorId: d.id, rot: 0, back: true }, panel: null, selected: null, modal: null });
+}
+/** open the drawing board, with the room the museum needs next already picked */
+export function startBuild(plan: Purpose | null = null) {
+  const want = stats().nextReqs.find(q => !q.met && q.room)?.room ?? null;
+  setUi({ build: 'room', plan: plan ?? want, panel: null, selected: null, placing: null, modal: null });
+}
 /** go to a room and open the things that belong in it */
 export function furnish(roomId: string, tab: string | null = null) {
   const r = S().rooms[roomId];
@@ -41,6 +50,6 @@ export function toGallery(tab: string) {
 export function roomFor(p: Purpose) {
   const r = Object.values(S().rooms).find(x => x.purpose === p);
   if (r) furnish(r.id);
-  else setUi({ modal: null, panel: null, selected: null, placing: null, build: 'room' });
+  else setUi({ modal: null, panel: null, selected: null, placing: null, build: 'room', plan: p });
 }
 export const placeFor = (decorId: string) => roomFor(DECOR_BY_ID[decorId]?.rooms?.[0] ?? 'exhibit');

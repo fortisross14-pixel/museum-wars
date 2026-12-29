@@ -36,7 +36,7 @@ import { vault, openVault } from '../engine/vault';
 import { Reveal } from './reveal';
 import { EventScene } from './eventscene';
 import { Num, Letters, Words } from './motion';
-import { putOnShow, furnish, toGallery, roomFor, placeFor } from './actions';
+import { putOnShow, furnish, toGallery, roomFor, placeFor, startBuild } from './actions';
 import { BuildBar, PurposeModal, RentModal } from './builder';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
 import { installState, onInstallChange, promptInstall } from './install';
@@ -66,12 +66,17 @@ export default function App() {
       if (e.key === 'Escape') {
         const m = ui.modal;
         if (m && (m.type === 'rent' || m.type === 'purpose' || m.type === 'move' || m.type === 'settings' || m.type === 'level' || m.type === 'needStand')) setUi({ modal: null });
-        else if (!m && ui.build) setUi({ build: null, draft: null });
+        else if (!m && ui.build) setUi({ build: null, plan: null, draft: null });
+        else if (!m && ui.placing) dropIt();
         else if (!m) setUi({ placing: null, selected: null, panel: null });
         return;
       }
       if (ui.modal || S().eventCard || S().gameOver) return;      // minigames handle their own keys
       if (ui.build && (e.key === ' ' || /^[0-9]$/.test(e.key))) return;      // the clock is stopped while building
+      if (ui.placing && ui.placing.what !== 'staff') {
+        if (e.key === 'r' || e.key === 'R') { view.turnHeld(); return; }
+        if (e.key === 'Enter') { if ((e.target as HTMLElement).tagName !== 'BUTTON') view.placeHeld(); return; }
+      }
       if (e.key === ' ') {
         // a focused button already reacts to Space; do not toggle the clock as well
         if ((e.target as HTMLElement).tagName === 'BUTTON') return;
@@ -509,7 +514,7 @@ function SideInfo() {
 function followTip(tip: Tip) {
   const base = { selected: null, placing: null } as const;
   if (tip.go === 'stands') toGallery('display');
-  else if (tip.go === 'build') setUi({ ...base, panel: null, build: 'room' });
+  else if (tip.go === 'build') startBuild();
   else if (tip.go === 'purpose' && tip.roomId) setUi({ ...base, focusRoom: tip.roomId, sectionId: S().rooms[tip.roomId].section, modal: { type: 'purpose', roomId: tip.roomId } });
   else if (tip.go === 'furnish' && tip.roomId) furnish(tip.roomId);
   else if (tip.go === 'auction' || tip.go === 'donor' || tip.go === 'dig') setUi({ ...base, panel: 'acquire', tab: tip.go });
@@ -587,7 +592,7 @@ function Dock() {
     <div className="dock">
       {items.map(([id, ico, label, badge]) => (
         <button key={id} className={ui.panel === id ? 'on' : ''}
-          onClick={() => setUi(id === 'build' ? { build: 'room', panel: null, selected: null } : { panel: ui.panel === id ? null : id, tab: null, selected: null })}>
+          onClick={() => id === 'build' ? startBuild() : setUi({ panel: ui.panel === id ? null : id, tab: null, selected: null })}>
           <span className="dock-ico">{ico}</span>
           <span className="dock-label">{label}</span>
           {badge > 0 && <span key={badge} className="badge">{badge}</span>}
@@ -597,6 +602,8 @@ function Dock() {
   );
 }
 
+/** put down what is in hand, and go back to where it was picked up */
+function dropIt() { setUi({ placing: null, ...(ui.placing?.back ? { panel: 'decor' as const } : {}) }); }
 function PlacingBar() {
   const pl = ui.placing!;
   const s = S();
@@ -616,23 +623,21 @@ function PlacingBar() {
   const a = pl.what === 'art' ? art(pl.artId!) : null;
   const name = a ? a.name : def?.name ?? '';
   const stand = a && placementKind(a) === 'slot' ? standFor(a) : null;
-  // furniture that is not square can be turned before it is put down
-  const turnable = def && def.kind === 'floor' && ((def.size && def.size[0] !== def.size[1]) || def.gear);
-  const hint = a
-    ? (stand ? `Tap a glowing place in a ${floorSize(a) === 'large' ? 'plinth' : 'pedestal or case'}. No glow? Buy a ${stand.name.toLowerCase()} under Decorate first.`
-      : `Tap a glowing wall spot${wallSpan(a) > 1 ? ` (needs ${wallSpan(a)} spaces)` : ''}. Rotate the view for other walls.`)
-    : pl.thenArt ? `Tap a glowing spot. ${art(pl.thenArt).name} goes straight on it.`
-    : pl.kind === 'wall' ? 'Tap a glowing wall spot. Rotate the view for other walls.'
-      : `Tap a glowing floor spot${def?.size ? ` (${def.size[0]}×${def.size[1]} tiles)` : ''}.`;
+  const aim = ui.aim, onFloor = a ? placementKind(a) === 'slot' : def?.kind === 'floor';
+  const buying = pl.what === 'decor-new', short = buying && s.money < (def?.cost ?? 0);
+  const hint = stand ? 'Tap the stand you want it on.' : onFloor ? 'Tap where you want it, or drag it.' : 'Tap a wall, or drag it along.';
+  const why = short ? 'You cannot afford another.' : aim && !aim.ok ? aim.why : null;
   return (
-    <div className="placing-bar">
-      <div>
-        <b>{pl.what === 'decor-new' ? 'Buying' : 'Placing'}: {name}</b>
-        <small>{hint}</small>
+    <div className="placing-bar holding">
+      <span className="held-thumb">{a ? <ArtThumb art={a} size={46} /> : def && <DecorThumb def={def} size={46} />}</span>
+      <div className="held-text">
+        <b>{name}</b>
+        <small className={why ? 'why' : ''} aria-live="polite">{why ?? hint}</small>
       </div>
-      <div className="row gap6">
-        {turnable && <button className="btn" onClick={() => setUi({ placing: { ...pl, rot: ((pl.rot ?? 0) + 1) % 4, turned: true } })}>Turn</button>}
-        <button className="btn" onClick={() => setUi({ placing: null })}>{pl.what === 'decor-new' ? 'Done' : 'Cancel'}</button>
+      <div className="held-keys">
+        <button className="btn" onClick={dropIt}>{buying && pl.back ? 'Done' : 'Cancel'}</button>
+        {!a && onFloor && <button className="btn" onClick={() => getView()?.turnHeld()}>↻ Turn</button>}
+        <button className="btn place" disabled={!aim?.ok || short} onClick={() => getView()?.placeHeld()}>Place{buying && def ? ` · ${fmt(def.cost)}` : ''}</button>
       </div>
     </div>
   );
@@ -927,7 +932,7 @@ function LevelModal({ close }: { close: () => void }) {
         <p><b>How prestige grows.</b> Every piece on show adds its appeal (⭐ on its card). Rarer pieces add far more.</p>
         <p><b>Rooms multiply it.</b> A room with more stars makes its pieces count for more. Themes add +50% to matching pieces.</p>
         <p><b>Word of mouth lifts it.</b> Happy visitors, fair tickets and clean rooms spread the word.</p>
-        <p><b>Bigger levels need more than art.</b> Rest rooms, a shop, staff and somewhere for them to work. Build a room for each. They take space, which is why museums move.</p>
+        <p><b>Bigger levels need more than art.</b> A bathroom, a shop, staff and somewhere for them to work. Give each its own room. They take space, which is why museums move.</p>
       </div>
       <button className="btn big primary" onClick={close}>OK</button>
     </Modal>
@@ -1036,7 +1041,7 @@ function Modals() {
   }
   if (!m) return null;
   if (m.type === 'rent') return <RentModal lotId={m.lotId} close={close} />;
-  if (m.type === 'purpose') return <PurposeModal key={m.roomId} roomId={m.roomId} close={close} />;
+  if (m.type === 'purpose') return <PurposeModal key={m.roomId} roomId={m.roomId} plan={m.plan} close={close} />;
   if (m.type === 'move') {
     const b = BUILDING_BY_ID[m.buildingId];
     const cost = moveCost(b.id);

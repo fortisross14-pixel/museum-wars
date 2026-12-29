@@ -7,24 +7,26 @@ import { S, ui, setUi } from '../engine/store';
 import type { BuildTool } from '../engine/store';
 import { fmt, stats } from '../engine/game';
 import { canUndo, doorCost, leaseLot, leaseNow, canLease, lotRent, purposeProblem, renameRoom, setPurpose, undoBuild, wallCost, wouldLeave } from '../engine/build';
-import { lotInfo, lotTilesOf, roomGeo } from '../engine/layout';
+import { CELL, lotArea, lotInfo, roomGeo } from '../engine/layout';
 import { PURPOSES, PURPOSE_IDS } from '../data/rooms';
 import { DECOR_BY_ID } from '../data/decor';
 import type { Purpose } from '../data/types';
 import { Bar, Modal } from './common';
 import { Lesson } from './lessons';
 import { lessonSeen } from './calm';
-import { furnish } from './actions';
+import { furnish, pickUp, startBuild } from './actions';
 
 const TOOLS: [BuildTool, string, string][] = [
-  ['room', '🔲', 'Room'], ['wall', '🧱', 'Wall'], ['door', '🚪', 'Door'], ['erase', '🔨', 'Knock down'], ['move', '✋', 'Look'],
+  ['wall', '🧱', 'Wall'], ['door', '🚪', 'Door'], ['erase', '🔨', 'Knock down'], ['move', '✋', 'Look'],
 ];
+const PER_METRE = () => fmt(wallCost(1 / CELL));
 export function BuildBar() {
-  const [lesson, setLesson] = useState(() => !lessonSeen('build'));
-  const tool = ui.build!, d = ui.draft, undo = canUndo();
+  const s = S(), [lesson, setLesson] = useState(() => !lessonSeen('build'));
+  const tool = ui.build!, d = ui.draft, undo = canUndo(), plan = tool === 'room' ? ui.plan : null, def = plan && PURPOSES[plan];
+  const needed = new Set(stats().nextReqs.filter(q => !q.met && q.room).map(q => q.room));
   const hint: Record<BuildTool, string> = {
-    room: `Drag a box on the floor to wall in a room. Tap a room to change its use. ${fmt(wallCost())} a tile.`,
-    wall: `Drag along the lines for a straight wall. ${fmt(wallCost())} a tile.`,
+    room: def ? `${def.name}: drag its size on the floor, ${def.minArea} m² or more. Or tap an empty room.` : 'Which room do you want to make?',
+    wall: `Drag along the lines for a straight wall. ${PER_METRE()} a metre.`,
     door: `Tap a wall for a doorway, ${fmt(doorCost())}. Tap a doorway to brick it up.`,
     erase: 'Tap or rub out walls you put up. It is free.',
     move: 'Drag to look around.',
@@ -33,17 +35,29 @@ export function BuildBar() {
   return (<>
     <div className="build-bar">
       <div className={'build-say' + (d ? (d.ok ? ' ok' : ' no') : '')} aria-live="polite">{d ? <b>{d.text}</b> : <span>{hint[tool]}</span>}</div>
+      <div className="build-rooms" role="group" aria-label="Kinds of room">
+        {PURPOSE_IDS.map(p => {
+          const r = PURPOSES[p], locked = s.level < r.level;
+          return (
+            <button key={p} disabled={locked} className={(plan === p ? 'on' : '') + (needed.has(p) ? ' wanted' : '')} aria-pressed={plan === p}
+              onClick={() => setUi({ build: 'room', plan: p, draft: null })}>
+              <i style={{ background: r.color }}>{r.icon}</i><b>{r.name}</b>
+              <small>{locked ? `Level ${r.level}` : needed.has(p) ? 'Needed' : `${r.minArea} m²+`}</small>
+            </button>
+          );
+        })}
+      </div>
       <div className="build-tools">
         {TOOLS.map(([id, ico, label]) => (
-          <button key={id} className={tool === id ? 'on' : ''} onClick={() => setUi({ build: id })} aria-pressed={tool === id}>
+          <button key={id} className={tool === id ? 'on' : ''} onClick={() => setUi({ build: id, plan: null })} aria-pressed={tool === id}>
             <span className="dock-ico">{ico}</span><span className="dock-label">{label}</span>
           </button>
         ))}
-        <button className="build-help" onClick={() => setLesson(true)} aria-label="How building works"><span className="dock-ico">?</span></button>
+        <button className="build-help" onClick={() => setLesson(true)} aria-label="How making a room works"><span className="dock-ico">?</span></button>
       </div>
       <div className="build-end">
         <button className="btn" disabled={!undo} title={undo ? `Undo ${undo}` : undefined} onClick={undoBuild}>↶ Undo</button>
-        <button className="btn primary" onClick={() => setUi({ build: null, draft: null })}>Done</button>
+        <button className="btn primary" onClick={() => setUi({ build: null, plan: null, draft: null })}>Done</button>
       </div>
     </div>
     {lesson && <Modal onClose={() => setLesson(false)}><Lesson id="build" done={() => setLesson(false)} /></Modal>}
@@ -51,9 +65,9 @@ export function BuildBar() {
 }
 
 /** pick what a room is for: the ones open to you as cards, the rest in one line */
-function Uses({ roomId, onPick }: { roomId: string; onPick: (p: Purpose) => void }) {
+function Uses({ roomId, plan, onPick }: { roomId: string; plan?: Purpose; onPick: (p: Purpose) => void }) {
   const s = S(), r = s.rooms[roomId], needed = new Set(stats().nextReqs.filter(q => !q.met && q.room).map(q => q.room));
-  const open = PURPOSE_IDS.filter(p => s.level >= PURPOSES[p].level), later = PURPOSE_IDS.filter(p => s.level < PURPOSES[p].level);
+  const open = PURPOSE_IDS.filter(p => s.level >= PURPOSES[p].level).sort((a, b) => Number(b === plan) - Number(a === plan)), later = PURPOSE_IDS.filter(p => s.level < PURPOSES[p].level);
   return (
     <>
       <div className="uses">
@@ -61,7 +75,7 @@ function Uses({ roomId, onPick }: { roomId: string; onPick: (p: Purpose) => void
           const def = PURPOSES[p], on = r.purpose === p, why = purposeProblem(roomId, p), out = on || why ? null : wouldLeave(roomId, p);
           const leaves = out && [out.pieces ? `${out.pieces} piece${out.pieces === 1 ? '' : 's'} to storage` : '', out.things ? `${out.things} thing${out.things === 1 ? '' : 's'} refunded` : ''].filter(Boolean).join(', ');
           return (
-            <button key={p} className={'use' + (on ? ' on' : '') + (needed.has(p) ? ' wanted' : '')} disabled={!!why || on} onClick={() => onPick(p)}>
+            <button key={p} className={'use' + (on ? ' on' : '') + (needed.has(p) || p === plan ? ' wanted' : '')} disabled={!!why || on} onClick={() => onPick(p)}>
               <i style={{ background: def.color }}>{def.icon}</i>
               <span>
                 <b>{def.name}</b>
@@ -77,39 +91,20 @@ function Uses({ roomId, onPick }: { roomId: string; onPick: (p: Purpose) => void
     </>
   );
 }
-export function PurposeModal({ roomId, close }: { roomId: string; close: () => void }) {
+export function PurposeModal({ roomId, plan, close }: { roomId: string; plan?: Purpose; close: () => void }) {
   const r = S().rooms[roomId];
-  const [made, setMade] = useState<Purpose | null>(null);
   if (!r) return null;
-  const building = ui.build !== null;
-  if (made) {
-    const def = PURPOSES[made];
-    return (
-      <Modal onClose={close}>
-        <div className="event-ico">{def.icon}</div>
-        <h2>{r.name}</h2>
-        <p>Now it needs:</p>
-        <div className="obj-list left">{def.needs.map(n => <span key={n.text} className="obj"><i>○</i><span>{n.text}</span></span>)}</div>
-        <div className="row gap8 center wrap">
-          <button className="btn big primary" onClick={() => furnish(roomId)}>Furnish it</button>
-          <button className="btn big" onClick={close}>Keep building</button>
-        </div>
-      </Modal>
-    );
-  }
   const pick = (p: Purpose) => {
     if (!setPurpose(roomId, p)) return;
-    if (p === 'exhibit') close();
-    else if (building) setMade(p);
-    else furnish(roomId);
+    if (p === 'exhibit' && ui.build) close(); else furnish(roomId);
   };
   return (
     <Modal onClose={close}>
-      <h2>{r.purpose ? 'Change what this room is for' : 'What is this room for?'}</h2>
-      <p className="muted small">{r.name} · {roomGeo(roomId).tiles.length} tiles</p>
-      <Uses roomId={roomId} onPick={pick} />
+      <h2>{r.purpose ? 'Change what this room is' : 'What will this room be?'}</h2>
+      <p className="muted small">{r.name} · {roomGeo(roomId).area} m². You then get the furniture for it.</p>
+      <Uses roomId={roomId} plan={plan} onPick={pick} />
       <div className="row gap8 center wrap">
-        {!building && <button className="btn big" onClick={() => setUi({ modal: null, build: 'room', panel: null, selected: null, focusRoom: roomId })}>Build walls in it</button>}
+        {!ui.build && <button className="btn big" onClick={() => startBuild()}>Split it into several rooms</button>}
         <button className="btn big ghost" onClick={close}>{r.purpose ? 'Leave it' : 'Decide later'}</button>
       </div>
     </Modal>
@@ -125,9 +120,9 @@ export function RoomHead({ roomId }: { roomId: string }) {
     <div className="room-head">
       <span className="use-ico" style={{ background: def?.color ?? '#6b7480' }}>{def?.icon ?? '❓'}</span>
       <div className="grow">
-        {name === null ? <b>{def?.name ?? 'No use yet'}</b>
+        {name === null ? <b>{def?.name ?? 'Empty room'}</b>
           : <input className="input" autoFocus maxLength={24} value={name} aria-label="Room name" onChange={e => setName(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') save(); }} />}
-        <div className="small muted">{roomGeo(roomId).tiles.length} tiles</div>
+        <div className="small muted">{roomGeo(roomId).area} m²</div>
       </div>
       <button className="btn small" onClick={() => setUi({ modal: { type: 'purpose', roomId } })}>{def ? 'Change use' : 'Choose'}</button>
       <button className="btn small" onClick={() => setName(name === null ? r.name : null)}>Rename</button>
@@ -143,8 +138,9 @@ export function ServiceState({ roomId, brief }: { roomId: string; brief?: boolea
   const word = q.service > 0.8 ? 'Excellent' : q.service > 0.55 ? 'Good' : q.service > 0.3 ? 'Decent' : 'Basic';
   return (
     <div className="col gap8">
-      <div className={'note' + (q.works ? ' good' : '')}><b>{q.works ? `Open · ${word}` : 'Not open yet'}</b> {def.does}</div>
-      {!q.works && (
+      <div className={'note' + (q.works ? ' good' : '')}><b>{q.works ? `Open · ${word}` : brief ? 'Still needs' : 'Not open yet'}</b>{!(brief && !q.works) && <> {def.does}</>}
+        {brief && !q.works && <span className="chips">{q.missing.map(m => <em key={m.text}>{m.text}</em>)}</span>}</div>
+      {!q.works && !brief && (
         <div className="obj-list left needs">
           {def.needs.map(n => {
             const m = q.missing.find(x => x.text.startsWith(n.text)), d = DECOR_BY_ID[n.decor[0]];
@@ -152,7 +148,7 @@ export function ServiceState({ roomId, brief }: { roomId: string; brief?: boolea
               <span key={n.text} className={'obj' + (m ? '' : ' done')}>
                 <i>{m ? '○' : '✓'}</i><span>{m?.text ?? n.text}</span>
                 {m && d && <button className="btn small primary" disabled={s.money < d.cost || s.level < d.levelReq}
-                  onClick={() => setUi({ placing: { what: 'decor-new', kind: d.kind, decorId: d.id, rot: 0 }, panel: null, selected: null })}>Buy · {fmt(d.cost)}</button>}
+                  onClick={() => pickUp(d)}>Get one · {fmt(d.cost)}</button>}
               </span>
             );
           })}
@@ -161,9 +157,9 @@ export function ServiceState({ roomId, brief }: { roomId: string; brief?: boolea
       )}
       {q.works && !brief && (
         <div className="score">
-          {([['🧰', 'Equipment', q.gear, '#3f8fd0', q.gear >= 1 ? 'Everything a museum this size needs.' : 'More of its own furniture helps. Bigger museums need more.'],
+          {([['🧰', 'Equipment', q.gear, '#3f8fd0', q.gear >= 1 ? 'Everything a museum this size needs.' : 'More of its own furniture helps, and research finds better.'],
             ['🪴', 'Decoration', q.furnishing, '#5f9a55', 'Plants, lamps and rugs.'],
-            ['💡', 'Floor, walls and light', q.finish, '#f0b23c', 'See Floors in Decorate.'],
+            ['💡', 'Floor, walls and light', q.finish, '#f0b23c', 'See Floors & paint in Decorate.'],
             ['🧹', 'Cleanliness', q.clean, '#2f9e63', q.dirt > 0.4 ? 'It needs a janitor.' : 'Clean enough.']] as [string, string, number, string, string][]).map(([ico, n, v, c, note]) => (
             <div key={n} className="score-row"><span className="score-ico">{ico}</span><div className="grow">
               <div className="row"><b className="grow">{n}</b><span className="small">{Math.round(v * 100)}%</span></div>
@@ -182,7 +178,7 @@ export function RentModal({ lotId, close }: { lotId: string; close: () => void }
       <div className="event-ico">🔑</div>
       <h2>{lot.name}</h2>
       <p className="big-num">{fmt(lotRent(lotId))}<small> / week</small></p>
-      <p className="muted">{lotTilesOf(lotId).length} tiles of empty floor, to build on as you like. {fmt(now)} today for the rest of this week.</p>
+      <p className="muted">{lotArea(lotId)} m² of empty floor, to turn into the rooms you want. {fmt(now)} today for the rest of this week.</p>
       {!ok && <p className="note">Rent the space next to it first.</p>}
       {ok && s.money < now && <p className="note">You need {fmt(now - s.money)} more.</p>}
       <div className="row gap8 center">

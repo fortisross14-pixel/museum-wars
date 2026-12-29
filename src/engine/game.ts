@@ -2,18 +2,18 @@
    GAME — the clock, the daily rollover and every player action.
    ============================================================ */
 import type {
-  Artifact, GameState, OwnedPiece, Placement, PieceSource, RoomState, Side, StyleId, LedgerDay, DecorDef,
+  Artifact, GameState, OwnedPiece, Placement, PieceSource, RoomState, SectionDef, Side, StyleId, LedgerDay, DecorDef,
   GameEventCard, Staffer, Role,
 } from '../data/types';
 import { ARTIFACTS } from '../data/artifacts';
 import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
-import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING, fitsRoom } from '../data/decor';
+import { DECOR, DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING, fitsRoom } from '../data/decor';
 import { PURPOSES } from '../data/rooms';
 import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { RARITY_BANDS, rarityIndex, rarityOf, placementKind, STYLES, STYLE_IDS, wallSpan, floorSize } from '../data/styles';
 import {
   HOUSES, HOUSE_BY_ID, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
-  LEVEL_UNLOCKS, LEVEL_REQS, LEVELS, UNLOCK, RIVALS, STORY, OPENING, ROLES, STAFF_NAMES, STAFF_TRAITS, RESEARCH, SETTING_RESEARCH_COST,
+  LEVEL_UNLOCKS, LEVEL_REQS, LEVELS, UNLOCK, RIVALS, STORY, OPENING, ROLES, STAFF_NAMES, STAFF_TRAITS, RESEARCH, ROOM_RESEARCH, SETTING_RESEARCH_COST,
 } from '../data/world';
 import type { ResearchDef } from '../data/world';
 import {
@@ -26,7 +26,7 @@ import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
   playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell,
 } from './econ';
-import { roomGeo, allLots, tkey, wkey, wallAt, roomName, roomsIn, replan, openLot, lotInfo, planFor, DX, DZ } from './layout';
+import { roomGeo, roomAt, allLots, tkey, wkey, wallAt, CELL, roomName, roomsIn, replan, openLot, lotInfo, planFor, DX, DZ } from './layout';
 import { dims, footprint, spanEdges, tidy } from './fit';
 export { dims, footprint, spanEdges };
 import { GOALS } from './goals';
@@ -34,7 +34,7 @@ import { GOALS } from './goals';
 export const DAY_SECONDS = 30;
 export const START_MONEY = 2500;
 /** bumped whenever room shapes or the placement model change, so old saves are re-housed */
-export const LAYOUT_REV = 4;
+export const LAYOUT_REV = 5;
 const rnd = Math.random;
 const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rnd() * arr.length)];
 const randInt = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
@@ -181,7 +181,7 @@ function sanitize(p: Partial<GameState>): GameState {
   s.day = Math.max(1, Math.floor(num(p.day, 1)));
   s.clock = Math.min(0.999, Math.max(0, num(p.clock, 0)));
   s.ticket = Math.max(0, Math.round(num(p.ticket, 3)));
-  s.autoTicket = p.autoTicket === true && num(p.layoutRev, 1) === LAYOUT_REV;   // older saves priced themselves: now it is the player's call
+  s.autoTicket = p.autoTicket === true && num(p.layoutRev, 1) >= 4;   // older saves priced themselves: now it is the player's call
   s.buzz = Math.min(100, Math.max(0, num(p.buzz, 30)));
   s.marketingDays = Math.max(0, num(p.marketingDays, 0));
   s.rentStrikes = Math.max(0, num(p.rentStrikes, 0));
@@ -235,7 +235,9 @@ function sanitize(p: Partial<GameState>): GameState {
     s.leased = lots.filter((l, i) => i === 0 || saved.includes(l.id)).map(l => l.id);
     for (const sec of b.sections) {
       const w = (p.walls && typeof p.walls === 'object' ? p.walls[sec.id] : null) ?? {};
-      s.walls[sec.id] = Object.fromEntries(Object.entries(w).filter(([k, v]) => /^-?\d+,-?\d+,[NW]$/.test(k) && (v === 'w' || v === 'd')));
+      s.walls[sec.id] = Object.fromEntries(Object.entries(w).filter(([k, v]) => /^-?\d+(\.5)?,-?\d+(\.5)?,[NW]$/.test(k) && (v === 'w' || v === 'd'))
+        // walls used to be built by the metre: each is now two half-metre pieces
+        .flatMap(([k, v]) => { const [x, z, side] = k.split(','); return rev >= 5 ? [[k, v]] : [[k, v], [side === 'N' ? `${+x + CELL},${z},N` : `${x},${+z + CELL},W`, v]]; }));
     }
     for (const [id, r] of Object.entries(savedRooms)) {
       if (!r || !b.sections.some(x => x.id === r.section) || !r.at || !Number.isFinite(r.at.x) || !Number.isFinite(r.at.z)) continue;
@@ -307,6 +309,19 @@ function sanitize(p: Partial<GameState>): GameState {
     for (const d of s.decor) if (DECOR_BY_ID[d.decorId].rooms) d.old = true;
     regrouped = s.started && !rebuilt;
   }
+  if (rev < 5) {
+    // the floor is ruled finer now: things on the far walls hang from the last half metre, not the last metre
+    for (const pl of [...s.decor.map(d => d.placement), ...s.pieces.map(x => x.placement)]) {
+      if (pl?.kind !== 'wall') continue;
+      if (pl.side === 'S') pl.z += CELL; else if (pl.side === 'E') pl.x += CELL;
+    }
+    // and slimmer furniture keeps its back to the wall it stood against
+    for (const d of s.decor) {
+      const def = DECOR_BY_ID[d.decorId], pl = d.placement, slack = 1 - (def.size?.[1] ?? 1);
+      if (def.kind !== 'floor' || pl.kind !== 'floor' || slack <= 0) continue;
+      if (pl.rot === 2) pl.z += slack; else if (pl.rot === 3) pl.x += slack;
+    }
+  }
   s.layoutRev = LAYOUT_REV;
   // furniture and placements that no longer fit are quietly undone
   s.money += tidy(s, id => s.rooms[id]?.section).refund;
@@ -332,9 +347,9 @@ function sanitize(p: Partial<GameState>): GameState {
     s.eventCard = card;
   }
   if (regrouped) {
-    const card: GameEventCard = { id: s.nextUid++, icon: '🧱', title: 'Now you build the rooms', key: 'rebuilt',
-      text: 'You rent the space, and what goes on inside it is up to you. Your museum is just as you left it: every room you had is a gallery with its own walls.',
-      list: ['Tap Build to draw rooms, move walls and cut doorways', 'Give each room a use: gallery, rest room, staff room, café and more', 'Then furnish it: every kind of room has its own things', 'The all-in-one facilities you own still work where they are'] };
+    const card: GameEventCard = { id: s.nextUid++, icon: '🧱', title: 'Bathrooms, cafés, staff rooms', key: 'rebuilt',
+      text: 'Your museum can have every kind of room now. It is just as you left it: the rooms you had are all galleries.',
+      list: ['Tap Build and pick a room: a bathroom, a staff room, a café', 'Drag out where it goes', 'Then furnish it from its own catalogue', 'The all-in-one facilities you own still work where they are'] };
     if (s.eventCard) s.cardQueue.unshift(s.eventCard);
     s.eventCard = card;
   }
@@ -738,6 +753,7 @@ function staffDay(finished: number) {
 /* --- research ----------------------------------------------------------- */
 /** everything that can be researched: general projects, then a period setting for each tradition */
 export const RESEARCH_ALL: ResearchDef[] = [
+  ...ROOM_RESEARCH.map(r => ({ ...r, blurb: `New for your ${PURPOSES[r.room!].name.toLowerCase()}: ${DECOR.filter(d => d.research === r.id).map(d => d.name).join(', ')}.` })),
   ...RESEARCH,
   ...STYLE_IDS.map(id => ({
     id: 'set_' + id, name: DECOR_BY_ID['set_' + id].name, icon: STYLES[id].icon, cost: SETTING_RESEARCH_COST,
@@ -746,6 +762,12 @@ export const RESEARCH_ALL: ResearchDef[] = [
 ];
 function researchDef(id: string) { return RESEARCH_ALL.find(r => r.id === id); }
 export const researched = (id: string) => S().research.done.includes(id);
+/** why a project cannot be started yet, whoever is at the bench */
+export function researchBlock(r: ResearchDef): string | null {
+  if (r.room && S().level < PURPOSES[r.room].level) return `Level ${PURPOSES[r.room].level}`;
+  if (r.after && !researched(r.after)) return `After ${researchDef(r.after)?.name}`;
+  return null;
+}
 function advanceResearch() {
   const s = S(), r = s.research;
   const def = r.active ? researchDef(r.active) : undefined;
@@ -753,7 +775,7 @@ function advanceResearch() {
   if (r.points < def.cost) return;
   r.points -= def.cost; r.done.push(def.id); r.active = null;
   pushCard({ icon: def.icon, title: 'Research complete!', sub: def.name, fanfare: 'goal', text: def.blurb,
-    list: def.id.startsWith('set_') ? ['Find it under Decorate → Furniture'] : undefined });
+    list: def.id.startsWith('set_') ? ['Find it under Decorate, in a gallery'] : def.room ? [`Find it under Decorate, in a ${PURPOSES[def.room].name.toLowerCase()}`] : undefined });
   news('good', `Research complete: ${def.name}.`, false);
   bump('researched');
   bumpLayout();
@@ -761,7 +783,7 @@ function advanceResearch() {
 export function startResearch(id: string): boolean {
   const s = S();
   const def = researchDef(id);
-  if (!def || s.research.done.includes(id)) return false;
+  if (!def || s.research.done.includes(id) || researchBlock(def)) return false;
   if (!working(s, 'researcher').length) { toast('info', 'Research needs a researcher with a bench to work at.'); return false; }
   s.research.active = id;
   advanceResearch();
@@ -947,7 +969,7 @@ function findTip(): Tip | null {
     const want = st.nextReqs.find(q => !q.met && q.room);
     if (want?.room) {
       const def = PURPOSES[want.room];
-      return { icon: def.icon, go: 'build', text: `Level ${st.level + 1} needs ${want.text.toLowerCase()}. Tap Build and draw a room for it, ${def.minTiles} tiles or more.` };
+      return { icon: def.icon, go: 'build', text: `Level ${st.level + 1} needs ${want.text.toLowerCase()}. Tap Build, pick ${def.name} and drag its size on the floor.` };
     }
   }
   if (st.prestigeLevel > st.level) {
@@ -1648,7 +1670,7 @@ export function occupancy(roomId: string): Occupancy {
     for (const d of s.decor) {
       const def = DECOR_BY_ID[d.decorId], pl = d.placement;
       if (!def) continue;
-      if (pl.kind === 'wall') of(pl.roomId).wall.add(wkey(pl.x, pl.z, pl.side!));
+      if (pl.kind === 'wall') for (const e of spanEdges(pl.x, pl.z, pl.side!)) of(pl.roomId).wall.add(wkey(e.x, e.z, pl.side!));
       else for (const t of footprint(def, pl.x, pl.z, pl.rot)) of(pl.roomId).floor.add(tkey(t.x, t.z));
     }
     occCache = { v, map };
@@ -1681,6 +1703,45 @@ function wallFits(roomId: string, x: number, z: number, side: Side, span: number
     return w && !w.door && !occ.wall.has(wkey(e.x, e.z, side));
   });
 }
+/** why furniture cannot stand with its corner there, or null when it can */
+function floorProblem(section: SectionDef, def: DecorDef, x: number, z: number, rot: number, old = false): { roomId: string | null; why: string | null } {
+  const s = S(), tiles = footprint(def, x, z, rot), ids = tiles.map(t => roomAt(section, t.x, t.z)), roomId = ids.find(Boolean) ?? null;
+  if (!roomId) return { roomId, why: 'That floor is not yours' };
+  if (ids.some(id => id !== roomId)) return { roomId, why: 'A wall is in the way' };
+  if (!suits(roomId, def, old)) return { roomId, why: `It does not belong in ${s.rooms[roomId].purpose ? 'the ' + roomName(roomId) : 'a room with no use yet'}` };
+  const geo = roomGeo(roomId), occ = occupancy(roomId);
+  if (tiles.some(t => occ.floor.has(tkey(t.x, t.z)))) return { roomId, why: 'Something stands there' };
+  if (tiles.some(t => geo.doorFront.has(tkey(t.x, t.z)))) return { roomId, why: 'Keep the doorway clear' };
+  return { roomId, why: null };
+}
+/** the same for something `span` metres wide on a wall; pictures (no `def`) hang in galleries only */
+function wallProblem(roomId: string, x: number, z: number, side: Side, span: number, def: DecorDef | null, old = false): string | null {
+  const s = S(), room = s.rooms[roomId];
+  if (!room) return 'That wall is not yours';
+  if (def ? !suits(roomId, def, old) : room.purpose !== 'exhibit') return def ? `It does not belong in the ${roomName(roomId)}` : 'Art hangs in galleries';
+  const occ = occupancy(roomId), edges = spanEdges(x, z, side, span), walls = edges.map(e => wallAt(roomId, e.x, e.z, side));
+  if (walls.some(w => !w)) return 'The wall ends there';
+  if (walls.some(w => w!.door)) return 'A doorway is there';
+  if (edges.some(e => occ.wall.has(wkey(e.x, e.z, side)))) return 'Something hangs there';
+  return null;
+}
+/** Look at a place for something held in the hand, whether or not it fits there. */
+export function tryFloor(section: SectionDef, def: DecorDef, x: number, z: number, rot: number, uid?: number) {
+  return lifted({ uid }, old => floorProblem(section, def, x, z, rot, old));
+}
+export function tryWall(roomId: string, x: number, z: number, side: Side, span: number, def: DecorDef | null, up: Lifted = {}): string | null {
+  return lifted(up, old => wallProblem(roomId, x, z, side, span, def, old));
+}
+interface Lifted { uid?: number; artId?: string }
+/** do something as if this furniture or this piece had been picked up */
+function lifted<T>(up: Lifted, f: (old?: boolean) => T): T {
+  const s = S(), i = up.uid == null ? -1 : s.decor.findIndex(x => x.uid === up.uid), p = up.artId ? owned(up.artId) : undefined;
+  if (i < 0 && !p?.placement) return f();
+  const held = i >= 0 ? s.decor.splice(i, 1)[0] : null, was = p?.placement ?? null;
+  if (p) p.placement = null;
+  dropOcc();
+  try { return f(held?.old); } finally { if (held) s.decor.splice(i, 0, held); if (p) p.placement = was; dropOcc(); }
+}
 /** the middle of a piece of furniture's footprint */
 export function footCenter(def: DecorDef, pl: Placement): { x: number; z: number } {
   const [w, d] = dims(def, pl.rot);
@@ -1688,15 +1749,7 @@ export function footCenter(def: DecorDef, pl: Placement): { x: number; z: number
 }
 /** floor positions furniture can take. `ignoreUid` leaves out a piece being moved, so it may overlap itself. */
 export function floorSpots(sectionId: string, def: DecorDef, rot = 0, ignoreUid?: number): Spot[] {
-  const s = S();
-  const i = ignoreUid == null ? -1 : s.decor.findIndex(x => x.uid === ignoreUid);
-  const held = i >= 0 ? s.decor.splice(i, 1)[0] : null;
-  if (held) dropOcc();
-  try {
-    return floorSpotsRaw(sectionId, def, rot, held?.old);
-  } finally {
-    if (held) { s.decor.splice(i, 0, held); dropOcc(); }
-  }
+  return lifted({ uid: ignoreUid }, old => floorSpotsRaw(sectionId, def, rot, old));
 }
 function floorSpotsRaw(sectionId: string, def: DecorDef, rot: number, old = false): Spot[] {
   const out: Spot[] = [];
@@ -1710,10 +1763,13 @@ function floorSpotsRaw(sectionId: string, def: DecorDef, rot: number, old = fals
   return out;
 }
 /** free wall: for a picture (no `def`: galleries only), or for something that hangs in the rooms it suits */
-export function wallSpots(sectionId: string, span = 1, def?: DecorDef): Spot[] {
+export function wallSpots(sectionId: string, span = 1, def?: DecorDef, up: Lifted = {}): Spot[] {
+  return lifted(up, old => wallSpotsRaw(sectionId, span, def, old));
+}
+function wallSpotsRaw(sectionId: string, span: number, def?: DecorDef, old = false): Spot[] {
   const out: Spot[] = [];
   for (const id of roomsIn(sectionId)) {
-    if (def ? !suits(id, def) : S().rooms[id].purpose !== 'exhibit') continue;
+    if (def ? !suits(id, def, old) : S().rooms[id].purpose !== 'exhibit') continue;
     for (const w of roomGeo(id).walls) {
       if (!w.door && wallFits(id, w.x, w.z, w.side, span)) out.push({ type: 'wall', roomId: id, x: w.x, z: w.z, side: w.side, span });
     }
@@ -1806,7 +1862,7 @@ export function autoPlace(sectionId: string, buy = false): number {
       const where = floorSpots(sectionId, stand, 0).filter(sp => {
         if (sp.type !== 'floor') return false;
         const g = roomGeo(sp.roomId);
-        return occupancy(sp.roomId).floor.size + sp.w * sp.d <= g.tiles.length * 0.25
+        return occupancy(sp.roomId).floor.size + sp.w * sp.d * 4 <= g.area
           && g.walls.some(w => !w.door && w.x >= sp.x && w.x < sp.x + sp.w && w.z >= sp.z && w.z < sp.z + sp.d);
       });
       if (where.length && buyDecor(stand.id, where[Math.floor(rnd() * Math.min(where.length, 8))])) spots = spotsForArt(sectionId, p.artId);
@@ -1909,7 +1965,7 @@ export function setFinish(roomId: string, what: 'floor' | 'wall', id: string): b
   const rs = s.rooms[roomId];
   const def = (what === 'floor' ? FLOOR_BY_ID : WALL_BY_ID)[id];
   if (!rs || !def || rs[what] === id || s.level < def.levelReq) return false;
-  if (!spend(def.costPerTile * roomGeo(roomId).tiles.length)) return false;
+  if (!spend(Math.round(def.costPerTile * roomGeo(roomId).area))) return false;
   rs[what] = id;
   bumpLayout();
   checkProgress();
@@ -1920,7 +1976,7 @@ export function setLighting(roomId: string, lv: number): boolean {
   const rs = s.rooms[roomId];
   const def = LIGHTING[lv];
   if (!rs || !def || rs.lighting === lv || s.level < def.levelReq) return false;
-  if (lv > rs.lighting && !spend(def.costPerTile * roomGeo(roomId).tiles.length)) return false;
+  if (lv > rs.lighting && !spend(Math.round(def.costPerTile * roomGeo(roomId).area))) return false;
   rs.lighting = lv;
   bumpLayout();
   checkProgress();

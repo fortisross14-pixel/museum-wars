@@ -78,7 +78,7 @@ small, .small { font-size: 12.5px; }
 .topbar > * { pointer-events: auto; background: var(--paper); border-radius: var(--radius); box-shadow: var(--shadow); }
 .tb-name { padding: 6px 12px; display: flex; flex-direction: column; text-align: left; min-width: 150px; max-width: 220px; justify-content: center; }
 .tb-title { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tb-sub { font-size: 12px; color: var(--ink-soft); margin-bottom: 3px; }
+.tb-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; font-size: 12px; color: var(--ink-soft); margin-bottom: 3px; }
 .tb-stats { display: flex; gap: 2px; padding: 4px 6px; align-items: center; }
 .tb-stat { display: flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 10px; }
 .tb-stat i { font-style: normal; font-size: 17px; }
@@ -145,6 +145,14 @@ small, .small { font-size: 12.5px; }
 .placing-bar small { display: block; opacity: .75; }
 .placing-bar > div { min-width: 0; }
 .placing-bar .btn { color: var(--ink); flex: none; }
+.placing-bar.holding { padding: 8px; gap: 10px; }
+.held-thumb { flex: none; background: #fff; border-radius: 12px; padding: 3px; display: grid; }
+.held-text { flex: 1; max-width: 300px; } .held-text b { display: block; line-height: 1.2; }
+.placing-bar small.why { opacity: 1; color: #ffb4a8; font-weight: 700; }
+.held-keys { display: flex; gap: 6px; flex: none; }
+.placing-bar .btn.place { background: #35c274; border-color: #35c274; color: #07301a; font-weight: 800; min-width: 104px; min-height: 48px; font-size: 16px; box-shadow: 0 3px 0 #1d8a4d; }
+.placing-bar .btn.place:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #1d8a4d; }
+.placing-bar .btn.place:disabled { background: #59616c; border-color: #59616c; color: #c9ced6; box-shadow: none; opacity: 1; }
 
 /* ---------- panel ---------- */
 .panel {
@@ -398,6 +406,9 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
 .staff-face { width: 64px; height: 64px; border-radius: 18px; background: var(--paper-2); display: grid; place-items: center; font-size: 34px; flex: none; }
 .card.tappable { cursor: pointer; }
 .card.tappable:hover { border-color: var(--accent); }
+.tile.research { background: #f5f1ff; border-style: dashed; border-color: #b9a7e8; } .tile.research > :first-child { opacity: .55; }
+.res-tag { color: #5b3fb0; font-weight: 700; line-height: 1.15; }
+.finds { display: flex; gap: 6px; margin-top: 6px; }
 .tile.wanted { border-color: var(--gold); background: #fff8e6; }
 .wanted-text { color: #a56a00; font-weight: 700; }
 .themes, .sites { display: flex; flex-direction: column; gap: 8px; }
@@ -732,11 +743,18 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
 .build-say b { font-size: 17px; font-variant-numeric: tabular-nums; }
 .build-say.ok { background: #dcecfb; color: #174a78; }
 .build-say.no { background: #fde2de; color: #96251b; }
+.build-rooms { grid-column: 1 / -1; display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; max-width: min(1080px, calc(100vw - 40px)); scroll-snap-type: x proximity; }
+.build-rooms button { flex: 1 0 88px; scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; gap: 2px; background: #fff; border: 2px solid var(--line); border-radius: 14px; padding: 7px 5px 6px; text-align: center; }
+.build-rooms i { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-style: normal; font-size: 19px; }
+.build-rooms b { font-size: 12.5px; line-height: 1.1; } .build-rooms small { font-size: 11px; color: var(--ink-soft); }
+.build-rooms button.wanted { border-color: var(--gold); background: #fff8e6; } .build-rooms button.wanted small { color: #8a5a00; font-weight: 700; }
+.build-rooms button.on { border-color: var(--accent); background: #fff1ea; box-shadow: 0 0 0 2px var(--accent) inset; }
+.build-rooms button:disabled { opacity: .45; }
 .build-tools { display: flex; gap: 4px; }
 .build-tools button { min-width: 64px; min-height: 52px; border-radius: 14px; padding: 6px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .build-tools button.on { background: var(--ink); color: #fff; }
 .build-tools .build-help { min-width: 40px; font-weight: 800; color: var(--ink-soft); }
-.build-end { display: flex; gap: 6px; }
+.build-end { display: flex; gap: 6px; justify-self: end; }
 .build-end .btn { min-height: 46px; }
 .uses { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; text-align: left; }
 .use { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 9px; text-align: left; transition: transform .12s, border-color .12s; }
@@ -753,6 +771,8 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
 .room-pick { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; flex: none; }
 .room-pick button { flex: none; border: 1.5px solid var(--line); background: #fff; border-radius: 999px; padding: 7px 12px; font-size: 12.5px; font-weight: 700; min-height: 36px; }
 .room-pick button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.chips em { font-style: normal; font-weight: 700; font-size: 12px; background: #fff; border: 1.5px solid var(--gold); color: #7a5000; border-radius: 999px; padding: 3px 9px; }
 .needs .obj { align-items: center; }
 .needs .obj > span { flex: 1; }
 .spaces-head { margin-top: 14px; }
@@ -769,9 +789,11 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
 @media (max-width: 900px) {
   .build-bar { left: max(6px, env(safe-area-inset-left)); right: max(6px, env(safe-area-inset-right)); width: auto; transform: none; padding: 8px; gap: 6px; grid-template-columns: 1fr; }
   @keyframes build-up { from { transform: translateY(60px); opacity: 0; } }
+  .build-rooms button { flex: 0 0 80px; padding: 5px 3px; }
+  .placing-bar.holding { flex-wrap: wrap; } .held-text { max-width: none; } .held-keys { flex: 1 0 100%; } .held-keys .btn { flex: 1; min-height: 46px; } .placing-bar .btn.place { flex: 2; }
   .build-tools button { flex: 1; min-width: 0; padding: 5px 2px; }
   .build-tools .build-help { flex: 0 0 34px; min-width: 34px; }
-  .build-end .btn { flex: 1; min-height: 42px; }
+  .build-end { justify-self: stretch; } .build-end .btn { flex: 1; min-height: 42px; }
   .build-say { font-size: 12.5px; min-height: 34px; }
 }
 @media (max-width: 520px) { .uses { grid-template-columns: 1fr; gap: 6px; } .use { padding: 7px; } .use > i { width: 34px; height: 34px; } .dock button { padding: 6px 0; } }

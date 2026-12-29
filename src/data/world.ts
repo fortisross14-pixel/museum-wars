@@ -2,6 +2,7 @@
    WORLD DATA — levels, rivals, auction houses, dig sites, donors.
    ============================================================ */
 import type { Purpose, StyleId } from './types';
+import { PURPOSES, PURPOSE_IDS } from './rooms';
 
 /* --- museum levels (by prestige) ----------------------------- */
 export const LEVELS = [0, 60, 150, 350, 800, 1800, 4000, 9000, 20000, 45000];
@@ -17,10 +18,10 @@ export function levelFor(prestige: number): number {
 
 /** what each level unlocks, shown on level-up */
 export const LEVEL_UNLOCKS: Record<number, string[]> = {
-  2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'New room: rest room'],
-  3: ['Expeditions', 'The County Saleroom', 'New rooms: gift shop and staff room', 'Island cases', 'Security cameras'],
-  4: ['The Artists\u2019 Loft', 'New rooms: café, research room and workshop', 'Curators and restorers', 'Whole-floor themes'],
-  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Researchers and their benches', 'Alarm systems'],
+  2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'New room: bathroom'],
+  3: ['Expeditions', 'The County Saleroom', 'New rooms: gift shop, staff room and research room', 'Researchers, who find better furniture for every room', 'Island cases', 'Security cameras'],
+  4: ['The Artists\u2019 Loft', 'New rooms: café and workshop', 'Curators and restorers', 'Whole-floor themes'],
+  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Alarm systems'],
   6: ['Dockside Warehouse', 'New rooms: learning room and security office', 'Grand expeditions'],
   7: ['The Civic Museum', 'The Belvedere Rooms', 'New room: activity room'],
   8: ['Legendary expeditions'],
@@ -31,7 +32,7 @@ export const LEVEL_UNLOCKS: Record<number, string[]> = {
 /** what a museum must have, besides prestige, before it can reach a level */
 export interface LevelReq { text: string; room?: Purpose; role?: 'curator' | 'researcher' | 'restorer' | 'janitor' | 'guard'; }
 export const LEVEL_REQS: Record<number, LevelReq[]> = {
-  3: [{ text: 'A working rest room', room: 'restroom' }],
+  3: [{ text: 'A working bathroom', room: 'restroom' }],
   4: [{ text: 'A gift shop', room: 'shop' }, { text: 'A staff room', room: 'staff' }],
   5: [{ text: 'A curator at a desk', role: 'curator' }],
   6: [{ text: 'A researcher at a bench', role: 'researcher' }],
@@ -56,8 +57,8 @@ export const ROLES: Record<'janitor' | 'guard' | 'restorer' | 'curator' | 'resea
     does: 'Lifts the appeal of their rooms and can check where a piece really came from.' },
   restorer: { name: 'Restorer', plural: 'Restorers', icon: '🎨', level: 4, wages: [90, 120, 160], desk: 'restore_desk', perDesk: 1,
     does: 'Repairs worn and damaged pieces.' },
-  researcher: { name: 'Researcher', plural: 'Researchers', icon: '🔬', level: 5, wages: [110, 150, 200], desk: 'research_desk', perDesk: 2,
-    does: 'Earns research points for new discoveries.' },
+  researcher: { name: 'Researcher', plural: 'Researchers', icon: '🔬', level: 3, wages: [80, 120, 170], desk: 'research_desk', perDesk: 2,
+    does: 'Discovers better furniture for your rooms.' },
 };
 export const STAFF_NAMES = [
   'Odette', 'Ines', 'Tobias', 'Wren', 'Mateo', 'Priya', 'Kofi', 'Elin', 'Hugo', 'Saoirse', 'Dmitri', 'Yuki', 'Amara', 'Lucien',
@@ -67,7 +68,26 @@ export const STAFF_TRAITS = ['Early riser', 'Hums while working', 'Knows everyon
   'Tells long stories', 'Fond of the cats', 'Former sailor', 'Reads on breaks', 'Crossword fiend', 'Good with children'];
 
 /* --- research ---------------------------------------------------- */
-export interface ResearchDef { id: string; name: string; icon: string; cost: number; blurb: string; }
+export interface ResearchDef {
+  id: string; name: string; icon: string; cost: number; blurb: string;
+  /** better furniture for this kind of room */
+  room?: Purpose;
+  /** the project that has to be finished first */
+  after?: string;
+}
+/** two steps of better furniture for every kind of room: [name, points, name, points] */
+const BETTER: Record<Purpose, [string, number, string, number]> = {
+  exhibit: ['Modern Showcases', 60, 'Grand Galleries', 130],
+  restroom: ['Better Bathrooms', 40, 'Luxury Bathrooms', 100],
+  staff: ['Proper Breaks', 40, 'Games Corner', 90],
+  shop: ['Better Browsing', 50, 'Fine Gifts', 120],
+  cafe: ['Sit-down Café', 50, 'Ice Cream Parlour', 120],
+  workshop: ['Modern Conservation', 60, 'X-ray Studio', 140],
+  research: ['Specimen Room', 50, 'Electron Microscopy', 140],
+  learning: ['Hands-on Learning', 70, 'Digital Classroom', 140],
+  activities: ['Soft Play', 80, 'Big Adventures', 150],
+  security: ['Radio Network', 80, 'Motion Sensing', 150],
+};
 export const RESEARCH: ResearchDef[] = [
   { id: 'conservation', name: 'Conservation Science', icon: '🧪', cost: 120, blurb: 'Pieces on show wear 40% more slowly.' },
   { id: 'crowds', name: 'Visitor Studies', icon: '🧭', cost: 100, blurb: 'Better signage and routes: 6% more visitors.' },
@@ -75,6 +95,14 @@ export const RESEARCH: ResearchDef[] = [
   { id: 'fieldwork', name: 'Field Methods', icon: '⛏️', cost: 110, blurb: 'Two extra digs on every expedition.' },
   { id: 'provenance', name: 'Provenance Archive', icon: '📚', cost: 150, blurb: 'Donors call more often, and trust you more.' },
 ];
+/** the furniture projects; what each one opens up is worked out from the catalogue */
+export const ROOM_RESEARCH: ResearchDef[] = PURPOSE_IDS.flatMap(p => {
+  const [a, ca, b, cb] = BETTER[p], thing = PURPOSES[p].name.toLowerCase(), id = 'room_' + p;
+  return [
+    { id: id + '1', name: a, icon: PURPOSES[p].icon, cost: ca, room: p, blurb: `Better furniture for your ${thing}.` },
+    { id: id + '2', name: b, icon: PURPOSES[p].icon, cost: cb, room: p, after: id + '1', blurb: `The best furniture there is for your ${thing}.` },
+  ];
+});
 /** period settings for each tradition are added by the decor catalogue */
 export const SETTING_RESEARCH_COST = 60;
 

@@ -9,10 +9,10 @@ export type LessonId = 'auction' | 'charm' | 'dig' | 'build';
 const LESSON_STEPS: Record<LessonId, [string, string][]> = {
   auction: [['🙋', 'Bid when it is worth it'], ['😰', 'Watch faces: sweat means nearly out'], ['🔨', 'Lead at the third knock to win']],
   charm: [['👆', 'Tap as the needle meets the green'], ['⭐', 'Gold centre is worth 2 points'], ['🎁', '5 points: yours. 3: lent for 20 days']],
-  build: [['🔲', 'Drag a box: walls go up, with a doorway'], ['🚻', 'Choose what the room is for'], ['🪑', 'Furnish it, and it opens']],
+  build: [['🚻', 'Pick a room: bathroom, café, gallery…'], ['🔲', 'Drag its size on the floor'], ['🚽', 'Pick its furniture, tap where it goes, press Place']],
   dig: [['⛏️', 'Dig a square, read the number'], ['🔢', 'It is the steps to the nearest find'], ['🏺', 'Reach the relic before digs run out']],
 };
-const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'Build your own rooms' };
+const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'How to make a room' };
 
 function AuctionDemo() {
   const i = useBeat(7, 900);
@@ -57,7 +57,7 @@ function BuildDemo() {
   return (
     <div className="demo demo-build">
       <span className={'demo-floor s' + Math.min(i, 3)}>
-        <i className="demo-room">{i >= 3 && <b key={i > 3 ? 'open' : 'ask'} className="bump">{i === 3 ? '❓' : '🚻'}</b>}{i === 5 && <em className="bump">✓ Open</em>}</i>
+        <i className="demo-room">{i >= 3 && <b key={i > 3 ? 'open' : 'ask'} className="bump">{i === 3 ? '🚻' : '🚽'}</b>}{i === 5 && <em className="bump">✓ Open</em>}</i>
         <span className="demo-finger">👆</span>
       </span>
     </div>

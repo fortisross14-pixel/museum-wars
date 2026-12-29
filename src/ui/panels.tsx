@@ -2,20 +2,20 @@
    PANELS — collection, decorate, acquire, museum, rankings, room.
    Each block: a headline and one short line; detail is a tap away.
    ============================================================ */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { S, ui, setUi, toast } from '../engine/store';
 import {
   stats, fmt, building, setTicket, startMarketing, setTheme, setFinish, setLighting,
   moveCost, autoPlace, checkProgress, setAutoTicket,
-  needsStand, hireStaff, staffTrouble, staffPlace, RESEARCH_ALL, startResearch, fairTicket, ROLE_IDS,
+  needsStand, hireStaff, staffTrouble, staffPlace, RESEARCH_ALL, researchBlock, startResearch, fairTicket, ROLE_IDS,
 } from '../engine/game';
 import {
   art, artValue, pieceAppeal, isHome, rankings, themeCost, marketingCost, THEME_MATCH, WING_BONUS, DECOR_BONUS, AMENITY_BONUS,
   STAR_CAP, CURATOR_BONUS, working, beat, rentedIds, SMALL_TEAM,
 } from '../engine/econ';
 import { getView } from '../three/view';
-import { roomGeo, roomName, roomSection, roomsIn, allLots, lotTilesOf } from '../engine/layout';
+import { roomGeo, roomName, roomSection, roomsIn, allLots, lotArea } from '../engine/layout';
 import { canGiveUp, canLease, giveUpLot, lotRent } from '../engine/build';
 import { PURPOSES } from '../data/rooms';
 import { rulesOf } from '../engine/scenario';
@@ -26,6 +26,7 @@ import { UNLOCK, LEAGUE_NAME, ROLES } from '../data/world';
 import type { League } from '../data/world';
 import type { Artifact, DecorDef, OwnedPiece, StyleId, Staffer } from '../data/types';
 import { Acquire } from './acquire';
+import { pickUp, startBuild } from './actions';
 import { RoomHead, ServiceState } from './builder';
 import { ArtThumb, DecorThumb, RarityTag, StyleTag, Stars, Bar } from './common';
 
@@ -148,29 +149,64 @@ function RoomPick() {
     </div>
   );
 }
-type DecorTab = 'display' | 'own' | 'floor' | 'wall' | 'room';
+/** where each thing is filed in a room's catalogue */
+type Shelf = 'own' | 'display' | 'comfort' | 'decor' | 'period' | 'wall' | 'extra';
+const SHELF: Record<Shelf, string> = {
+  own: '', display: 'Display stands', comfort: 'Seats and hygiene', decor: 'Plants, lamps and decoration', period: 'Period settings', wall: 'On the walls', extra: 'Money and extras',
+};
+const shelfOf = (d: DecorDef, own: boolean): Shelf => own ? 'own' : d.cat === 'display' ? 'display' : d.themed ? 'period' : d.kind === 'wall' ? 'wall'
+  : d.cat === 'comfort' || d.cat === 'hygiene' ? 'comfort' : d.cat === 'decor' ? 'decor' : 'extra';
+/** callers may ask for a shelf by its old tab name */
+const ASKED: Record<string, Shelf> = { display: 'display', floor: 'comfort', wall: 'wall', own: 'own' };
 function Decorate() {
   const s = S();
   const st = stats();
   const room = s.rooms[ui.focusRoom], rs = st.rooms[ui.focusRoom];
   const use = room?.purpose ?? null, gallery = use === 'exhibit';
-  const tabs: [DecorTab, string][] = [gallery ? ['display', 'Stands'] : ['own', 'For this room'], ['floor', gallery ? 'Furniture' : 'Comfort'], ['wall', 'Walls'], ['room', 'Floors & paint']];
-  const [tab, setTab] = useState<DecorTab>(() => (tabs.find(t => t[0] === ui.tab) ?? tabs[0])[0]);
+  const [tab, setTab] = useState<'things' | 'room'>(() => ui.tab === 'room' ? 'room' : 'things');
+  // go straight to the shelf that was asked for
+  const top = useRef<HTMLDivElement>(null), asked = ui.tab;
+  useEffect(() => { const shelf = asked && ASKED[asked]; if (shelf) top.current?.querySelector(`[data-shelf="${shelf}"]`)?.scrollIntoView({ block: 'start' }); }, [asked]);
   const theme = room?.theme;
   if (!room) return <Empty>Rent some floor here first.</Empty>;
   if (!use) {
-    return <><RoomPick /><Empty>Choose what the {room.name} is for, and its furniture appears here.</Empty>
-      <button className="btn big primary" onClick={() => setUi({ modal: { type: 'purpose', roomId: room.id } })}>Choose a use</button></>;
+    return <><RoomPick /><Empty>Choose what this room will be, and its furniture appears here.</Empty>
+      <button className="btn big primary" onClick={() => setUi({ modal: { type: 'purpose', roomId: room.id } })}>Choose a room</button></>;
   }
   const own = (d: DecorDef) => !gallery && !!d.rooms?.includes(use);
-  const list = DECOR.filter(d => !d.retired && fitsRoom(d, use))
-    .filter(d => tab === 'display' ? d.cat === 'display' : tab === 'own' ? own(d) : !own(d) && d.cat !== 'display' && d.kind === (tab === 'wall' ? 'wall' : 'floor'))
-    // period settings appear once researched, the room's own tradition first
-    .filter(d => !d.research || s.research.done.includes(d.research))
-    .sort((a, b) => Number(!!b.themed && b.themed === theme) - Number(!!a.themed && a.themed === theme));
-  const wanted = new Set(rs?.missing.map(m => m.decor));
+  const needs = new Set(rs?.missing.flatMap(m => PURPOSES[use].needs.filter(n => m.text.startsWith(n.text)).flatMap(n => n.decor)));
+  const open = (d: DecorDef) => !d.research || s.research.done.includes(d.research);
+  const rank = (d: DecorDef) => (needs.has(d.id) && open(d) ? 0 : 1) + (open(d) ? 0 : 4) + (s.level < d.levelReq ? 8 : 0) - (d.themed && d.themed === theme ? 1 : 0);
+  // period settings stay out of sight until they are found; better furniture is shown, to look forward to
+  const list = DECOR.filter(d => !d.retired && fitsRoom(d, use) && (open(d) || !d.themed)).sort((a, b) => rank(a) - rank(b));
+  const shelves = (Object.keys(SHELF) as Shelf[]).map(k => [k, list.filter(d => shelfOf(d, own(d)) === k)] as const).filter(([, l]) => l.length);
+  const tile = (d: DecorDef) => {
+    const found = open(d), locked = s.level < d.levelReq, need = needs.has(d.id) && found;
+    const gives = own(d) ? (need ? 'Needed' : d.id === 'locker' ? 'for 3 people' : `equipment +${Math.round((d.gear ?? 0) / (PURPOSES[use].gear || 1) * 100)}%`)
+      : d.cat === 'display' ? `holds ${d.slots} ${d.holds}` : d.perk ? 'earns 💵'
+      : d.watch ? `🛡 +${Math.round(d.watch * 100)}% watching here`
+      : d.themed ? (d.themed === theme ? `+${PERIOD_POINTS} here` : `+${PERIOD_POINTS} in a ${STYLES[d.themed].name} room`)
+        : d.points ? `+${d.points} ${CAT_NOTE[d.cat]}` : d.blurb;
+    if (!locked && !found) {
+      return (
+        <button key={d.id} className="tile research" onClick={() => setUi({ panel: 'museum', tab: 'research', selected: null })} title={d.blurb}>
+          <DecorThumb def={d} size={64} /><b>{d.name}</b><span className="small res-tag">🔬 {RESEARCH_ALL.find(r => r.id === d.research)?.name}</span>
+        </button>
+      );
+    }
+    return (
+      <button key={d.id} className={'tile' + (locked ? ' locked' : '') + (need ? ' wanted' : '')} disabled={locked || s.money < d.cost} title={d.blurb} onClick={() => pickUp(d)}>
+        <DecorThumb def={d} size={64} />
+        <b>{d.name}</b>
+        {locked ? <span className="small muted">Level {d.levelReq}</span> : <>
+          <span className={'small' + (s.money < d.cost ? ' bad-text' : '')}>{fmt(d.cost)}</span>
+          <span className={'small ' + (need ? 'wanted-text' : 'muted')}>{gives}</span>
+        </>}
+      </button>
+    );
+  };
   return (
-    <>
+    <div ref={top} className="col gap12">
       <RoomPick />
       {rs && gallery && (
         <button className="hint-row" onClick={() => setUi({ panel: 'room' })}>
@@ -179,34 +215,14 @@ function Decorate() {
         </button>
       )}
       {!gallery && <ServiceState roomId={room.id} brief />}
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      {tab === 'room' ? <Finishes /> : (
-        <div className="grid">
-          {list.map(d => {
-            const locked = s.level < d.levelReq;
-            const size = d.kind === 'floor' ? `${d.size?.[0] ?? 1}×${d.size?.[1] ?? 1}` : 'wall';
-            const gives = own(d) ? (wanted.has(d.id) ? 'Needed' : d.id === 'locker' ? 'for 3 people' : `equipment +${Math.round((d.gear ?? 0) / (PURPOSES[use].gear || 1) * 100)}%`)
-              : d.cat === 'display' ? `holds ${d.slots} ${d.holds}` : d.perk ? 'earns 💵'
-              : d.watch ? `🛡 +${Math.round(d.watch * 100)}% watching here`
-              : d.themed ? (d.themed === theme ? `+${PERIOD_POINTS} here` : `+${PERIOD_POINTS} in a ${STYLES[d.themed].name} room`)
-                : d.points ? `+${d.points} ${CAT_NOTE[d.cat]}` : d.blurb;
-            return (
-              <button key={d.id} className={'tile' + (locked ? ' locked' : '') + (wanted.has(d.id) ? ' wanted' : '')} disabled={locked || s.money < d.cost}
-                onClick={() => setUi({ placing: { what: 'decor-new', kind: d.kind, decorId: d.id, rot: 0 }, panel: null, selected: null })}>
-                <DecorThumb def={d} size={64} />
-                <b>{d.name}</b>
-                {locked ? <span className="small muted">Level {d.levelReq}</span> : <>
-                  <span className="small"><span className={s.money < d.cost ? 'bad-text' : ''}>{fmt(d.cost)}</span> · {size}</span>
-                  <span className={'small ' + (wanted.has(d.id) ? 'wanted-text' : 'muted')}>{gives}</span>
-                </>}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {tab === 'display' && <p className="muted small">Small pieces stand on pedestals or in cases, large statues on a plinth. Paintings hang straight on the wall.</p>}
-      {tab === 'floor' && gallery && <p className="muted small">Seats and hygiene are amenities; plants and lamps are decoration. Both lift a room that has art in it.</p>}
-    </>
+      <Tabs tabs={[['things', gallery ? 'Furniture' : `${PURPOSES[use].name} furniture`], ['room', 'Floors & paint']]} value={tab} onChange={setTab} />
+      {tab === 'room' ? <Finishes /> : shelves.map(([k, l]) => (
+        <section key={k} data-shelf={k}>
+          <h3>{SHELF[k] || `For the ${PURPOSES[use].name.toLowerCase()}`}</h3>
+          <div className="grid">{l.map(tile)}</div>
+        </section>
+      ))}
+    </div>
   );
 }
 
@@ -214,7 +230,7 @@ function Finishes() {
   const s = S();
   const roomId = ui.focusRoom;
   const rs = s.rooms[roomId];
-  const tiles = roomGeo(roomId).tiles.length;
+  const area = roomGeo(roomId).area;
   if (!rs) return null;
   return (
     <div className="col gap12">
@@ -228,7 +244,7 @@ function Finishes() {
                 onClick={() => setFinish(roomId, 'floor', f.id)}>
                 <i style={{ background: `linear-gradient(135deg, ${f.color} 50%, ${f.color2 ?? f.color} 50%)` }} />
                 <b>{f.name}</b>
-                <span className="small muted">{locked ? `Level ${f.levelReq}` : on ? 'In use' : f.costPerTile ? fmt(f.costPerTile * tiles) : 'Free'}</span>
+                <span className="small muted">{locked ? `Level ${f.levelReq}` : on ? 'In use' : f.costPerTile ? fmt(f.costPerTile * area) : 'Free'}</span>
               </button>
             );
           })}
@@ -244,7 +260,7 @@ function Finishes() {
                 onClick={() => setFinish(roomId, 'wall', f.id)}>
                 <i style={{ background: f.color }} />
                 <b>{f.name}</b>
-                <span className="small muted">{locked ? `Level ${f.levelReq}` : on ? 'In use' : f.costPerTile ? fmt(f.costPerTile * tiles) : 'Free'}</span>
+                <span className="small muted">{locked ? `Level ${f.levelReq}` : on ? 'In use' : f.costPerTile ? fmt(f.costPerTile * area) : 'Free'}</span>
               </button>
             );
           })}
@@ -260,7 +276,7 @@ function Finishes() {
                 onClick={() => setLighting(roomId, i)}>
                 <i className="light">{'💡'.repeat(i + 1)}</i>
                 <b>{l.name}</b>
-                <span className="small muted">{locked ? `Level ${l.levelReq}` : on ? 'In use' : i < rs.lighting ? '—' : fmt(l.costPerTile * tiles)}</span>
+                <span className="small muted">{locked ? `Level ${l.levelReq}` : on ? 'In use' : i < rs.lighting ? '—' : fmt(l.costPerTile * area)}</span>
               </button>
             );
           })}
@@ -302,7 +318,7 @@ function RoomSettings() {
         {rs.purpose ? <>
           <ServiceState roomId={roomId} />
           <button className="btn big primary" onClick={() => setUi({ panel: 'decor', tab: null })}>Furnish this room</button>
-        </> : <Empty>Empty floor. Choose a use for it, or build walls to divide it.</Empty>}
+        </> : <Empty>Empty floor. Choose what it will be, or split it into several rooms.</Empty>}
         <BuildHere />
       </>
     );
@@ -425,7 +441,7 @@ function RoomSettings() {
   );
 }
 
-const BuildHere = () => <button className="btn wide" onClick={() => setUi({ build: 'room', panel: null, selected: null })}>🧱 Change the walls</button>;
+const BuildHere = () => <button className="btn wide" onClick={() => startBuild()}>🧱 Add a room or change walls</button>;
 
 /* ------------------------------------------------------------
    MUSEUM
@@ -531,9 +547,11 @@ function Research() {
   const hired = s.staffers.filter(m => m.role === 'researcher').length;
   const active = RESEARCH_ALL.find(x => x.id === r.active);
   if (s.level < ROLES.researcher.level && !r.done.length) {
-    return <Empty>Research begins at level {ROLES.researcher.level}: hire a researcher and give them a bench in a research room. They discover period settings for your themed rooms, and better ways to run the museum.</Empty>;
+    return <Empty>Research begins at level {ROLES.researcher.level}: hire a researcher and give them a bench in a research room. They discover better furniture for every kind of room.</Empty>;
   }
-  const general = RESEARCH_ALL.filter(x => !x.id.startsWith('set_'));
+  const rooms = RESEARCH_ALL.filter(x => x.room), general = RESEARCH_ALL.filter(x => !x.room && !x.id.startsWith('set_'));
+  const next = rooms.filter(x => !r.done.includes(x.id) && !researchBlock(x)), had = new Set(Object.values(s.rooms).map(x => x.purpose));
+  const waiting = rooms.length - next.length - rooms.filter(x => r.done.includes(x.id)).length;
   const settings = RESEARCH_ALL.filter(x => x.id.startsWith('set_'));
   const themes = new Set(Object.values(s.rooms).filter(x => x.theme).map(x => 'set_' + x.theme));
   const row = (x: typeof RESEARCH_ALL[number]) => {
@@ -545,6 +563,7 @@ function Research() {
           <div className="grow">
             <b>{x.name}{themes.has(x.id) && !done ? ' · for a room you have' : ''}</b>
             <div className="small muted">{x.blurb}</div>
+            {x.room && <div className="finds">{DECOR.filter(d => d.research === x.id).map(d => <DecorThumb key={d.id} def={d} size={46} />)}</div>}
           </div>
           {done ? <span className="tag">Done</span>
             : on ? <span className="small">{Math.min(99, Math.round(r.points / x.cost * 100))}%</span>
@@ -562,6 +581,9 @@ function Research() {
           : hired ? 'Put a research bench in a research room. Each one seats two.' : 'Hire one under Staff, and put a research bench in a research room.'}
           {active ? ` Working on: ${active.name}.` : team ? ` Choose a project below.${r.points >= 1 ? ` ${Math.round(r.points)} points banked.` : ''}` : ''}</div>
       </div>
+      <h3>Better furniture</h3>
+      <div className="list">{next.sort((a, b) => Number(had.has(b.room!)) - Number(had.has(a.room!))).map(row)}</div>
+      {waiting > 0 && <p className="small muted">{waiting} more to come, as your rooms and your level grow.</p>}
       <h3>Running the museum</h3>
       <div className="list">{general.map(row)}</div>
       <h3>Period settings</h3>
@@ -666,7 +688,7 @@ function Rooms() {
                     <span className="use-ico" style={{ background: def?.color ?? '#6b7480' }}>{def?.icon ?? '❓'}</span>
                     <div className="grow">
                       <b>{r.name}</b>
-                      <div className="small muted">{roomGeo(id).tiles.length} tiles{r.purpose === 'exhibit' ? ` · ${r.theme ? STYLES[r.theme].name : 'no theme'}` : ''}{q.dirt > 0.4 ? ' · dirty' : ''}</div>
+                      <div className="small muted">{roomGeo(id).area} m²{r.purpose === 'exhibit' ? ` · ${r.theme ? STYLES[r.theme].name : 'no theme'}` : ''}{q.dirt > 0.4 ? ' · dirty' : ''}</div>
                       {r.purpose === 'exhibit' ? <div className="row gap6 wrap"><Stars value={q.stars} cap={q.cap} />
                         <span className="small muted">{q.pieces} piece{q.pieces === 1 ? '' : 's'}{q.security < 0.6 ? ' · unwatched' : ''}</span></div>
                         : <div className={'small ' + (q.works ? 'good-text' : 'bad-text')}>{!def ? 'Choose a use' : q.works ? 'Open' : `Still needs: ${q.missing.map(m => m.text.toLowerCase()).join(', ')}`}</div>}
@@ -685,7 +707,7 @@ function Rooms() {
                 <div key={l.id} className={'card' + (mine ? '' : ' quiet')}>
                   <div className="row gap8">
                     <div className="grow"><b>{l.name}</b>
-                      <div className="small muted">{lotTilesOf(l.id).length} tiles · {fmt(lotRent(l.id))}/wk{stuck ? ` · ${stuck}` : ''}</div></div>
+                      <div className="small muted">{lotArea(l.id)} m² · {fmt(lotRent(l.id))}/wk{stuck ? ` · ${stuck}` : ''}</div></div>
                     {mine ? !stuck && <button className="btn" onClick={() => giveUpLot(l.id)}>Give up</button>
                       : <button className="btn primary" disabled={!canLease(l.id)} onClick={() => setUi({ modal: { type: 'rent', lotId: l.id } })}>Rent</button>}
                   </div>
@@ -707,13 +729,13 @@ function Locations() {
         const here = b.id === s.buildingId;
         const locked = s.level < b.levelReq;
         const lots = allLots(b);
-        const tiles = lots.reduce((n, l) => n + lotTilesOf(l.id).length, 0);
+        const area = lots.reduce((n, l) => n + lotArea(l.id), 0);
         return (
           <div key={b.id} className={'card' + (here ? ' on' : locked ? ' locked' : '')}>
             <div className="row gap8">
               <div className="grow">
                 <b>{b.name}</b>
-                <div className="small muted">{b.district} · {lots.length} space{lots.length === 1 ? '' : 's'} · {tiles} tiles</div>
+                <div className="small muted">{b.district} · {lots.length} space{lots.length === 1 ? '' : 's'} · {area} m²</div>
                 <div className="small">Street traffic ×{b.footfall} · from {fmt(lots[0].rent)}/wk</div>
               </div>
               {here ? <span className="tag">You are here</span>

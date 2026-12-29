@@ -10,8 +10,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SectionDef } from '../data/types';
 import { sectionBounds, sectionEntry, DX, DZ } from '../engine/layout';
 import { grassTexture, pavingTexture, stoneTexture, roadTexture, roofTexture, houseTexture, softBlob, shade } from './textures';
+import type { Relief } from './textures';
 
-const PAINT = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+const PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
 const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), eu = new THREE.Euler(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 
 /** collects coloured shapes and merges them into one mesh */
@@ -20,6 +21,7 @@ class Kit {
   add(geo: THREE.BufferGeometry, color: string, x: number, y: number, z: number, o: { rx?: number; ry?: number; rz?: number; s?: [number, number, number]; fade?: number } = {}): this {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     g.deleteAttribute('uv');
+    if (geo instanceof THREE.CylinderGeometry && geo.parameters.radialSegments <= 4) g.computeVertexNormals(); // pitched roofs keep their edges
     m4.compose(v1.set(x, y, z), qt.setFromEuler(eu.set(o.rx ?? 0, o.ry ?? 0, o.rz ?? 0)), v2.set(...(o.s ?? [1, 1, 1])));
     g.applyMatrix4(m4);
     const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(color), t = new THREE.Color();
@@ -40,8 +42,8 @@ class Kit {
   geometry(): THREE.BufferGeometry { const g = mergeGeometries(this.parts); for (const p of this.parts) p.dispose(); return g; }
   get empty() { return !this.parts.length; }
 }
-const ball = (d = 1) => new THREE.IcosahedronGeometry(1, d);
-const cone = (r0: number, r1: number, h: number, n = 7) => new THREE.CylinderGeometry(r1, r0, h, n);
+const ball = (d = 3) => new THREE.IcosahedronGeometry(1, d);
+const cone = (r0: number, r1: number, h: number, n = 12) => new THREE.CylinderGeometry(r1, r0, h, n <= 4 ? n : Math.max(n, 12));
 
 let trees: THREE.BufferGeometry[] | null = null;
 /** four trees and two shrubs, shared by every museum */
@@ -89,11 +91,15 @@ function flat(w: number, d: number, tex: { map: THREE.Texture; span: number }, x
   m.position.set(x, y, z); m.receiveShadow = true; m.userData.ownGeo = true;
   return m;
 }
-const texMats = new Map<string, THREE.MeshLambertMaterial>();
-export function texMat(map: THREE.Texture, color = '#ffffff'): THREE.MeshLambertMaterial {
+const texMats = new Map<string, THREE.MeshStandardMaterial>();
+export function texMat(map: THREE.Texture, color = '#ffffff'): THREE.MeshStandardMaterial {
   const k = map.uuid + color;
   let m = texMats.get(k);
-  if (!m) { m = new THREE.MeshLambertMaterial({ map, color }); texMats.set(k, m); }
+  if (!m) {
+    const r = map.userData as Relief;
+    m = new THREE.MeshStandardMaterial({ map, color, normalMap: r.normal ?? null, roughness: r.rough ?? 0.9 });
+    texMats.set(k, m);
+  }
   return m;
 }
 
