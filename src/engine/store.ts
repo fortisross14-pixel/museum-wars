@@ -6,6 +6,7 @@
    ============================================================ */
 import type { Placement, Purpose, GameState, Toast } from '../data/types';
 import { planFor, replan } from './layout';
+import { DIRECTOR_KEY, mergeDirector } from './director';
 import { onVault, writeFile, readFile, allFiles, flushAndCheck, closing, mergeWith } from './vault';
 
 const SAVE_KEYS = { sandbox: 'museum-tycoon-save-v1', scenario: 'museum-tycoon-campaign-v2' } as const;
@@ -125,6 +126,7 @@ export function importSaves(text: string): number {
     for (const f of p.files) {
       if (typeof f?.key !== 'string' || typeof f.text !== 'string' || !f.key.startsWith('museum-tycoon-')) continue;
       if (typeof JSON.parse(f.text) !== 'object') continue;
+      if (f.key === DIRECTOR_KEY) { writeFile(f.key, mergeDirector(readFile(f.key) ?? '{}', f.text)); continue; }
       if (f.key === PROGRESS_KEY) { writeFile(f.key, mergeProgress(readFile(f.key) ?? '{}', f.text)); continue; }
       if (f.key.endsWith('.bak')) continue;
       const mine = readFile(f.key);
@@ -213,6 +215,8 @@ export const ui = {
   dueSeen: 0,
   /** show what the pieces in this room say to each other */
   links: false,
+  /** the guided route is being drawn up */
+  route: false,
   build: null as BuildTool | null,
   /** the kind of room being drawn, once one is picked */
   plan: null as Purpose | null,

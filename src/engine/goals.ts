@@ -73,7 +73,7 @@ export const GOALS: Goal[] = [
     reward: 5000, done: s => count(s, 'moves') >= 1 },
   { id: 'curator', text: 'Hire a curator and give them a desk', hint: 'Museum → Staff, and a research room with a desk in it.',
     reward: 3000, done: s => s.level >= 5 || (s.staffers.some(m => m.role === 'curator') && has(s, 'curator_desk')) },
-  { id: 'research', text: 'Finish a research project', hint: 'Hire a researcher, put a research bench in a research room, then choose a project under Museum → Research.',
+  { id: 'research', text: 'Finish a research project', hint: 'Hire a researcher, put a research bench in a research room, then choose a project under Museum → Insight.',
     reward: 6000, done: s => s.research.done.length >= 1 },
   { id: 'stars4', text: 'Get a room to 4 stars', hint: 'It takes an Epic piece, a full room and plenty of comfort.',
     reward: 8000, done: (_s, st) => starRoom(st, 4) },

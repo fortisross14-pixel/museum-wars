@@ -5,22 +5,34 @@
    for far more, but only with an empty place on either side of it.
    Pure rules: no state, no screen.
    ============================================================ */
-import type { Artifact } from '../data/types';
+import type { Artifact, Way } from '../data/types';
+import { placementKind } from '../data/styles';
 
-export type LinkKind = 'maker' | 'era' | 'tradition';
+export type LinkKind = 'maker' | 'era' | 'tradition' | 'opposites';
 export type Row = (Artifact | null)[];
 /** what a link adds to both of its pictures, as a share of their own pull */
-export const LINK_BONUS: Record<LinkKind, number> = { maker: 0.75, era: 0.5, tradition: 0.25 };
+export const LINK_BONUS: Record<LinkKind, number> = { maker: 0.75, era: 0.5, tradition: 0.25, opposites: 0.75 };
 export const CENTRE_TIMES = 4;
 /** a centrepiece needs a room round it: this many pictures up, itself included */
 export const CENTRE_NEEDS = 5;
 /** years apart that still count as the same time */
 export const ERA_YEARS = 25;
+/** and how far apart opposites must be */
+export const APART_YEARS = 500;
 
 /** the year a piece was made; before Christ is negative; null when nobody knows */
 export function yearOf(a: Artifact): number | null {
   const m = /\d{2,4}/.exec(a.year);
   return m && !/century|dynasty/i.test(a.year) ? (/BC/i.test(a.year) ? -m[0] : +m[0]) : null;
+}
+/** the year as near as anyone knows it: centuries and dynasties count too */
+export function roughYear(a: Artifact): number | null {
+  const y = yearOf(a);
+  if (y !== null) return y;
+  const m = /(\d{1,4})/.exec(a.year);
+  if (!m) return null;
+  const n = /century/i.test(a.year) ? +m[1] * 100 - 50 : /millennium/i.test(a.year) ? +m[1] * 1000 - 500 : +m[1];
+  return /BC/i.test(a.year) ? -n : n;
 }
 /** the maker, when it is a person we can name */
 export function makerOf(a: Artifact): string | null {
@@ -36,6 +48,20 @@ export function linkOf(a: Artifact, b: Artifact): LinkKind | null {
   if (a.style === b.style) return 'tradition';
   const ya = yearOf(a), yb = yearOf(b);
   return ya !== null && yb !== null && Math.abs(ya - yb) <= ERA_YEARS ? 'era' : null;
+}
+
+/** nothing in common: a picture beside a thing on a stand, with centuries between them */
+export function opposed(a: Artifact, b: Artifact): boolean {
+  if (a.style === b.style || placementKind(a) === placementKind(b)) return false;
+  const x = roughYear(a), y = roughYear(b);
+  return x !== null && y !== null && Math.abs(x - y) >= APART_YEARS;
+}
+/** the link between two pieces in a room hung that way */
+export function linkIn(way: Way | undefined, a: Artifact, b: Artifact): LinkKind | null {
+  if (way === 'dark') return null;
+  const k = linkOf(a, b);
+  if (way !== 'opposites') return k;
+  return k === 'maker' || k === 'era' ? k : opposed(a, b) ? 'opposites' : null;
 }
 
 export interface Hang {

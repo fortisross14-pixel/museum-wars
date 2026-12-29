@@ -1,6 +1,7 @@
 /* ============================================================
    MINIGAME SCREENS — auction room, donor charm, expedition dig.
    ============================================================ */
+import { rivalWants } from '../engine/circuit';
 import { useEffect, useRef, useState } from 'react';
 import { S, setUi, fx } from '../engine/store';
 import {
@@ -128,7 +129,7 @@ export function AuctionGame({ saleId }: { saleId: number }) {
         <div className="row gap8 center">
           <button className="btn big primary" onClick={() => {
             if (house.fee && !spend(house.fee)) return;
-            setPaid(true); setLot(makeLot(lots[0]));
+            setPaid(true); setLot(makeLot(lots[0], rivalWants(lots[0])));
           }}>{house.fee ? `Take a paddle · ${fmt(house.fee)}` : 'Take a paddle'}</button>
           <button className="btn big" onClick={() => setUi({ modal: null })}>Leave</button>
         </div>
@@ -142,7 +143,7 @@ export function AuctionGame({ saleId }: { saleId: number }) {
   const next = () => {
     if (index + 1 >= lots.length) { leave(); return; }
     settled.current = false;
-    setIndex(index + 1); setLot(makeLot(lots[index + 1])); setLive(false);
+    setIndex(index + 1); setLot(makeLot(lots[index + 1], rivalWants(lots[index + 1]))); setLive(false);
   };
   if (lot.over && bought.includes(lot.artId)) {
     return <Modal key={lot.artId}><Reveal artId={lot.artId} how="auction" next={next} more={index + 1 < lots.length} leaving={() => closeSale(saleId)} nextLabel={index + 1 >= lots.length ? 'Leave the saleroom' : 'On to the next lot'} /></Modal>;

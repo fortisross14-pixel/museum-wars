@@ -140,7 +140,11 @@ export interface Placement {
   span?: number;
   uid?: number;
   slot?: number;
+  /** the upper row, in a room hung salon fashion */
+  row?: 1;
 }
+/** a way of hanging a gallery, other than the usual one (data/techniques) */
+export type Way = 'opposites' | 'dark' | 'salon';
 
 export type PieceSource = 'starter' | 'auction' | 'donation' | 'loan' | 'dig' | 'event';
 
@@ -186,6 +190,8 @@ export interface RoomState {
   floor: string;          // FinishDef id
   wall: string;           // FinishDef id
   lighting: number;       // 0..2
+  /** how it is hung, when not in the usual way */
+  way?: Way;
   dirt: number;           // 0 spotless .. 1 filthy
 }
 
@@ -279,14 +285,14 @@ export interface Staffer {
 
 /** one thing a brief asks of a show */
 export type Want =
-  | { type: 'link'; kind?: 'maker' | 'era' | 'tradition'; n: number }
-  | { type: 'worlds' | 'stands' | 'walls' | 'fresh'; n: number }
+  | { type: 'link'; kind?: 'maker' | 'era' | 'tradition' | 'opposites'; n: number }
+  | { type: 'worlds' | 'stands' | 'walls' | 'fresh' | 'many' | 'route'; n: number }
   | { type: 'only'; style: StyleId }
   | { type: 'centre'; style?: StyleId }
   | { type: 'pieces'; style: StyleId; n: number }
   | { type: 'span' | 'ages'; years: number }
   | { type: 'few'; max: number; each?: boolean }
-  | { type: 'each' };
+  | { type: 'each' | 'dark' };
 /** what someone in town would like to see */
 export interface Brief {
   key: string; icon: string; title: string;
@@ -310,12 +316,22 @@ export interface Show {
   /** sums over the evenings so far: marks, each want, the hanging */
   evenings: number; marks: number; kept: number[]; hung: number;
   visitors: number; takings: number;
+  /** a gala on opening night */
+  gala?: true;
+  /** masterpieces other museums would lend for it, and the one that came */
+  lend?: string[]; lent?: string;
+  /** evenings a rival's show was open too: how many, whose, their mark and the sum of yours */
+  versus?: { id: string; title: string; mark: number; nights: number; mine: number };
   /** where everything hung when the idea was picked, to put it back afterwards */
   before: Record<string, Placement>;
+  /** and how each gallery was hung, where not as usual */
+  ways?: Record<string, Way>;
 }
 export interface ShowResult {
   key: string; icon: string; title: string; day: number;
   stars: number; score: number; visitors: number;
+  /** what you asked of yourself, for a brief of your own */
+  asked?: string[];
 }
 /** the review waiting to be read */
 export interface Review extends ShowResult {
@@ -328,6 +344,18 @@ export interface Review extends ShowResult {
   money: number; buzz: number;
   guest?: { donor: string; artId: string };
   best: boolean;
+  /** goodwill earned, and what it taught */
+  favour?: number; insight?: number;
+  versus?: { id: string; mark: number; mine: number; won: boolean };
+}
+/** another museum's show: it draws people away, and its buyers want the same pieces */
+export interface RivalShow { id: string; style: StyleId; icon: string; title: string; from: number; until: number; mark: number }
+/** a finished show on the road */
+export interface Tour {
+  title: string; icon: string; to: string;
+  ids: string[]; back: number; money: number; wear: number;
+  /** where each piece hung before, to put it back */
+  was: Record<string, Placement>;
 }
 
 export interface GameState {
@@ -372,8 +400,21 @@ export interface GameState {
   /** the people who work here, and those available to hire */
   staffers: Staffer[];
   candidates: Staffer[];
-  /** research points banked, finished projects and the one in hand */
-  research: { points: number; done: string[]; active: string | null };
+  /** Insight in hand (`points`) and the projects it has paid for */
+  research: { points: number; done: string[] };
+  /** goodwill among museums, 0..6: earned by good reviews only */
+  favour: number;
+  /** kinds of link seen here before: each new one brings Insight */
+  known: string[];
+  /** techniques in use here, and how many more may be brought from other museums for nothing */
+  techs: string[];
+  bring: number;
+  /** the order in which rooms are visited, once there is a guided route */
+  route: string[];
+  rival: RivalShow | null;
+  /** the day the next rival show is announced */
+  rivalNext: number;
+  tour: Tour | null;
   /** which generation of building layouts this save was made with */
   layoutRev: number;
   /** sandbox (free play) or a campaign scenario */

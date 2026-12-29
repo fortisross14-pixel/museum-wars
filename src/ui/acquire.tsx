@@ -3,6 +3,7 @@
    and a page for each way of doing it.
    ============================================================ */
 import { useState } from 'react';
+import { PRICE, firstRefusal, rivalWants } from '../engine/circuit';
 import { S, ui, setUi } from '../engine/store';
 import { fmt, openSale, owned, donorOdds, startExpedition, acceptLoanRequest, declineLoanRequest } from '../engine/game';
 import { art, artValue, rentedIds } from '../engine/econ';
@@ -121,8 +122,8 @@ function Auctions() {
                   return (
                     <div key={id} className="lot-row">
                       <ArtThumb art={a} size={56} />
-                      <span className="grow"><b>{a.name}</b><span className="row gap4 wrap"><RarityTag art={a} /><StyleTag art={a} /></span><Fits a={a} /></span>
-                      <span className="lot-price"><b>{fmt(artValue(a))}</b><small>worth</small></span>
+                      <span className="grow"><b>{a.name}</b><span className="row gap4 wrap"><RarityTag art={a} /><StyleTag art={a} /></span><Fits a={a} />{rivalWants(id) && <small className="bad-text">⚔️ {rivalWants(id)} wants it for their show</small>}</span>
+                      <span className="lot-price"><b>{fmt(artValue(a))}</b><small>worth</small>{s.shows.length > 0 && <button className="btn" disabled={s.favour < PRICE.first || s.money < artValue(a)} title="Buy it at its value, before anyone can bid" onClick={() => { if (firstRefusal(id)) setUi({ modal: { type: 'reveal', artId: id, how: 'auction' } }); }}>Buy now · {PRICE.first} 🤝</button>}</span>
                     </div>
                   );
                 })}

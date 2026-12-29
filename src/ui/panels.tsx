@@ -12,7 +12,7 @@ import {
 } from '../engine/game';
 import {
   art, artValue, pieceAppeal, isHome, rankings, themeCost, THEME_MATCH, WING_BONUS, DECOR_BONUS, AMENITY_BONUS,
-  STAR_CAP, CURATOR_BONUS, working, beat, rentedIds, SMALL_TEAM,
+  STAR_CAP, CURATOR_BONUS, payOf, working, beat, rentedIds, SMALL_TEAM,
 } from '../engine/econ';
 import { getView } from '../three/view';
 import { roomGeo, roomName, roomSection, roomsIn, allLots, lotArea } from '../engine/layout';
@@ -28,6 +28,9 @@ import type { Artifact, DecorDef, OwnedPiece, StyleId, Staffer } from '../data/t
 import { Acquire } from './acquire';
 import { pickUp, startBuild } from './actions';
 import { Shows } from './shows';
+import { Purse, Route, Techniques, WayPick } from './circuit';
+import { TECH_BY_ID, WAYS } from '../data/techniques';
+import { crewAt } from '../data/world';
 import { RoomHead, ServiceState } from './builder';
 import { ArtThumb, DecorThumb, RarityTag, StyleTag, Stars, Bar } from './common';
 
@@ -370,6 +373,7 @@ function RoomSettings() {
         {q.curated && <div><span>🎓 Curated</span><b className="good-text">+{Math.round((CURATOR_BONUS - 1) * 100)}% appeal</b></div>}
         {here.length > 0 && <div><span>Assigned here</span><b>{here.map(m => m.name).join(', ')}</b></div>}
       </div>
+      {WAYS.some(id => s.techs.includes(id)) && <><h3>How it hangs{rs.way ? `: ${TECH_BY_ID[rs.way].name}` : ''}</h3><WayPick roomId={roomId} /></>}
       {q.pieces > 1 && <button className={'toggle' + (ui.links ? ' on' : '')} onClick={() => { setUi({ links: !ui.links }); if (!ui.links) return; getView()?.focus(roomId); if (window.innerWidth < 900) setUi({ panel: null }); }}><i />Show what the pieces have in common</button>}
       {q.watchNeed > 1.05 && (
         <div className={'note' + (q.security >= 1 ? ' good' : '')}>
@@ -384,6 +388,7 @@ function RoomSettings() {
           <div><span>Hanging: {q.hang.ties.length} links{q.hang.centre ? ` and “${art(q.hang.centre).name}” as the centrepiece` : ', no centrepiece'}</span><b>×{q.hung.toFixed(2)}</b></div>
           <div><span>Decoration bonus</span><b>+{Math.round(q.decor * DECOR_BONUS * 100)}%</b></div>
           <div><span>Amenities bonus</span><b>+{Math.round(q.amenity * AMENITY_BONUS * 100)}%</b></div>
+          {q.led !== 1 && <div><span>On the guided route</span><b>×{q.led.toFixed(2)}</b></div>}
           {q.wing > 1 && <div><span>Themed {section.kind}</span><b>×{WING_BONUS}</b></div>}
           <div><span>Appeal</span><b>{Math.round(q.appeal)}</b></div>
           <p className="small muted">Art is what people come for. A pleasant room adds up to {Math.round((DECOR_BONUS + AMENITY_BONUS) * 100)}% on top; an empty one earns nothing however pretty it is.</p>
@@ -452,7 +457,7 @@ const BuildHere = () => <button className="btn wide" onClick={() => startBuild()
    ------------------------------------------------------------ */
 type MuseumTab = 'money' | 'staff' | 'research' | 'rooms' | 'move' | 'news' | 'rank';
 function Museum() {
-  const all: [MuseumTab, string][] = [['money', 'Money'], ['staff', 'Staff'], ['research', 'Research'], ['rooms', 'Rooms'], ['move', 'Move'], ['news', 'News'], ['rank', 'Rankings']];
+  const all: [MuseumTab, string][] = [['money', 'Money'], ['staff', 'Staff'], ['research', 'Insight'], ['rooms', 'Rooms'], ['move', 'Move'], ['news', 'News'], ['rank', 'Rankings']];
   const scenario = S().mode === 'scenario';
   const tabs = all.filter(t => !(scenario && t[0] === 'move'));
   const [tab, setTab] = useState<MuseumTab>(() => tabs.some(t => t[0] === ui.tab) ? ui.tab as MuseumTab : 'money');
@@ -501,6 +506,7 @@ function Staff() {
         ))}
       </div>
       <h3>Your staff{n ? ` · ${fmt(st.wagesPerDay)} a day` : ''}</h3>
+      {crewAt(s.level) > 1 && <p className="small muted">In a museum this size everyone leads a team of {crewAt(s.level)}. Wages are for the whole team.</p>}
       {!n && <Empty>Nobody yet. In a small museum you manage alone; bigger crowds and buildings need help.</Empty>}
       <div className="list">
         {s.staffers.map(m => {
@@ -510,7 +516,7 @@ function Staff() {
               <span className="big-ico">{ROLES[m.role].icon}</span>
               <div className="grow">
                 <b>{m.name} <span className="muted">· {ROLES[m.role].name}</span> <SkillDots n={m.skill} /></b>
-                <div className="small muted">{staffPlace(m)} · {fmt(m.wage)}/day</div>
+                <div className="small muted">{staffPlace(m)} · {fmt(payOf(s, m))}/day</div>
                 {trouble && <div className="small bad-text">{trouble}</div>}
               </div>
               <span className="mood" title={`Morale ${Math.round(m.morale)}`}>{m.morale >= 70 ? '😀' : m.morale >= 45 ? '😐' : '😟'}</span>
@@ -529,7 +535,7 @@ function Staff() {
             <span className="big-ico">{ROLES[m.role].icon}</span>
             <div className="grow">
               <b>{m.name} <span className="muted">· {ROLES[m.role].name}</span> <SkillDots n={m.skill} /></b>
-              <div className="small muted">{fmt(m.wage)} a day · {m.trait}</div>
+              <div className="small muted">{fmt(payOf(s, m))} a day · {m.trait}</div>
             </div>
             <button className="btn primary" onClick={() => hireStaff(m.id)}>Hire</button>
           </div>
@@ -550,9 +556,8 @@ function Research() {
   const r = s.research;
   const team = working(s, 'researcher').length;
   const hired = s.staffers.filter(m => m.role === 'researcher').length;
-  const active = RESEARCH_ALL.find(x => x.id === r.active);
   if (s.level < ROLES.researcher.level && !r.done.length) {
-    return <Empty>Research begins at level {ROLES.researcher.level}: hire a researcher and give them a bench in a research room. They discover better furniture for every kind of room.</Empty>;
+    return <div className="col gap12"><Purse /><Techniques /><Empty>From level {ROLES.researcher.level}, researchers bring in Insight every day, and it can buy better furniture too.</Empty></div>;
   }
   const rooms = RESEARCH_ALL.filter(x => x.room), general = RESEARCH_ALL.filter(x => !x.room && !x.id.startsWith('set_'));
   const next = rooms.filter(x => !r.done.includes(x.id) && !researchBlock(x)), had = new Set(Object.values(s.rooms).map(x => x.purpose));
@@ -560,9 +565,9 @@ function Research() {
   const settings = RESEARCH_ALL.filter(x => x.id.startsWith('set_'));
   const themes = new Set(Object.values(s.rooms).filter(x => x.theme).map(x => 'set_' + x.theme));
   const row = (x: typeof RESEARCH_ALL[number]) => {
-    const done = r.done.includes(x.id), on = r.active === x.id;
+    const done = r.done.includes(x.id), why = researchBlock(x);
     return (
-      <div key={x.id} className={'card' + (on ? ' on' : done ? ' quiet' : '')}>
+      <div key={x.id} className={'card' + (done ? ' quiet' : '')}>
         <div className="row gap8">
           <span className="big-ico">{x.icon}</span>
           <div className="grow">
@@ -571,20 +576,20 @@ function Research() {
             {x.room && <div className="finds">{DECOR.filter(d => d.research === x.id).map(d => <DecorThumb key={d.id} def={d} size={46} />)}</div>}
           </div>
           {done ? <span className="tag">Done</span>
-            : on ? <span className="small">{Math.min(99, Math.round(r.points / x.cost * 100))}%</span>
-              : <button className="btn primary" disabled={!team} onClick={() => startResearch(x.id)}>{x.cost} pts</button>}
+            : <button className="btn primary" disabled={why !== null || r.points < x.cost} onClick={() => startResearch(x.id)}>{x.cost} 💡</button>}
         </div>
-        {on && <Bar value={r.points / x.cost} color="#7a5cd6" />}
       </div>
     );
   };
   return (
     <div className="col gap12">
+      <Purse />
+      <Techniques />
       <div className="card">
         <b>🔬 {team ? `${team} researcher${team === 1 ? '' : 's'} at work` : hired ? 'No bench to work at' : 'No researchers'}</b>
-        <div className="small muted">{team ? `About ${Math.round(st.researchRate)} points a day.`
+        <div className="small muted">{team ? `About ${Math.round(st.researchRate)} Insight a day.`
           : hired ? 'Put a research bench in a research room. Each one seats two.' : 'Hire one under Staff, and put a research bench in a research room.'}
-          {active ? ` Working on: ${active.name}.` : team ? ` Choose a project below.${r.points >= 1 ? ` ${Math.round(r.points)} points banked.` : ''}` : ''}</div>
+</div>
       </div>
       <h3>Better furniture</h3>
       <div className="list">{next.sort((a, b) => Number(had.has(b.room!)) - Number(had.has(a.room!))).map(row)}</div>
@@ -679,6 +684,7 @@ function Rooms() {
   const b = building();
   return (
     <div className="col gap12">
+      <Route />
       {b.sections.map(sec => (
         <div key={sec.id}>
           {b.sections.length > 1 && <h3>{sec.name}{st.wingThemes[sec.id] ? ` · ${STYLES[st.wingThemes[sec.id]!].name} ${sec.kind}` : ''}</h3>}

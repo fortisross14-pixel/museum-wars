@@ -30,7 +30,9 @@ export type Objective =
   /** `wings` floors or wings, each of at least `rooms` rooms sharing one theme */
   | { type: 'wingTheme'; rooms: number; wings?: number }
   /** things done since the scenario began */
-  | { type: 'tally'; what: 'auctionsWon' | 'donors' | 'relics' | 'loansOut'; count: number };
+  | { type: 'tally'; what: 'auctionsWon' | 'donors' | 'relics' | 'loansOut' | 'outdone'; count: number }
+  /** shows put on here that earned at least so many stars */
+  | { type: 'shows'; count: number; stars: number };
 
 export interface StartPieces { count: number; weights: number[]; style?: StyleId; }
 
@@ -94,7 +96,7 @@ export const SCENARIOS: ScenarioDef[] = [
         done: '"People came. Actual people," says Bram. An old friend of your aunt’s drops off a parcel and a cheque.',
         reward: { money: 600, piece: { weights: CU } } },
       { title: 'A proper little museum',
-        objectives: [{ type: 'roomStars', stars: 2.5 }, { type: 'tally', what: 'auctionsWon', count: 4 }, { type: 'visitorsWeek', count: 400 }],
+        objectives: [{ type: 'roomStars', stars: 2.5 }, { type: 'tally', what: 'auctionsWon', count: 4 }, { type: 'visitorsWeek', count: 400 }, { type: 'shows', count: 1, stars: 2 }],
         done: 'The Courier prints three paragraphs and a photograph. Bram buys six copies.',
         reward: { money: 1500, buzz: 10 } },
       { title: 'The talk of Larkin Street',
@@ -144,7 +146,7 @@ export const SCENARIOS: ScenarioDef[] = [
         done: 'Both donors come to the opening. They stand in separate rooms and are perfectly happy.',
         reward: { money: 2500 } },
       { title: 'Two shows worth seeing',
-        objectives: [{ type: 'pureRooms', rooms: 2, minPieces: 8, stars: 2.5 }, { type: 'visitorsWeek', count: 800 }],
+        objectives: [{ type: 'pureRooms', rooms: 2, minPieces: 8, stars: 2.5 }, { type: 'visitorsWeek', count: 800 }, { type: 'shows', count: 2, stars: 2 }],
         done: 'Visitors have started arguing about which room is better. Bram is taking bets.',
         reward: { money: 5000, buzz: 10 } },
       { title: 'On tour',
@@ -256,7 +258,7 @@ export const SCENARIOS: ScenarioDef[] = [
         done: 'The touring company measures the doorways, nods, and books the autumn.',
         reward: { money: 20000 } },
       { title: 'The full floor',
-        objectives: [{ type: 'wingTheme', rooms: 4 }, { type: 'displayed', count: 5, minRarity: 3 }, { type: 'revenueWeek', amount: 150000 }],
+        objectives: [{ type: 'wingTheme', rooms: 4 }, { type: 'displayed', count: 5, minRarity: 3 }, { type: 'revenueWeek', amount: 150000 }, { type: 'shows', count: 1, stars: 3 }],
         done: 'The show sells out. So does the catalogue. So, briefly, does Bram’s patience.',
         reward: { money: 50000, piece: { weights: E } } },
       { title: 'Upstairs, another world',
@@ -296,7 +298,7 @@ export const SCENARIOS: ScenarioDef[] = [
     pieces: [{ count: 30, weights: RE }],
     stars: [
       { title: 'Second to none in town',
-        objectives: [{ type: 'beat', rivalId: 'c6' }, { type: 'rooms', count: 4 }, { type: 'visitorsWeek', count: 15000 }],
+        objectives: [{ type: 'beat', rivalId: 'c6' }, { type: 'rooms', count: 4 }, { type: 'visitorsWeek', count: 15000 }, { type: 'tally', what: 'outdone', count: 1 }],
         done: 'The Imperial’s director sends a note: "Enjoy it while it lasts." It will last.',
         reward: { money: 300000 } },
       { title: 'A wing with a name',
@@ -331,6 +333,7 @@ export const SCENARIOS: ScenarioDef[] = [
           { type: 'displayed', count: 8, minRarity: 4 },
           { type: 'wingTheme', rooms: 4 },
           { type: 'beat', rivalId: 'n4' },
+          { type: 'shows', count: 3, stars: 3 },
         ],
         done: 'On the wall of the Grand Hall hangs a small brass plate: "For Odile, who always said so."',
         reward: { money: 25000000 } },

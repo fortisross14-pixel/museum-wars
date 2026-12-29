@@ -12,7 +12,7 @@ import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { RARITY_BANDS, rarityIndex, rarityOf, placementKind, STYLES, STYLE_IDS, wallSpan, floorSize } from '../data/styles';
 import {
   HOUSES, HOUSE_BY_ID, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
-  LEVEL_UNLOCKS, LEVEL_REQS, LEVELS, UNLOCK, RIVALS, STORY, OPENING, ROLES, STAFF_NAMES, STAFF_TRAITS, RESEARCH, ROOM_RESEARCH, SETTING_RESEARCH_COST,
+  LEVEL_UNLOCKS, LEVEL_REQS, LEVELS, UNLOCK, RIVALS, crewAt, STORY, OPENING, ROLES, STAFF_NAMES, STAFF_TRAITS, RESEARCH, ROOM_RESEARCH, SETTING_RESEARCH_COST,
 } from '../data/world';
 import type { ResearchDef } from '../data/world';
 import {
@@ -22,14 +22,17 @@ import type { Mode } from './store';
 import { SCENARIO_BY_ID } from '../data/scenarios';
 import { scenarioOf, judge, currentStar, rulesOf } from './scenario';
 import {
-  art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
+  art, artValue, payOf, museumStats, isHome, SELL_RATE, loanFee, themeCost, rivalPrestige,
   playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell, galleries,
 } from './econ';
 import { roomGeo, roomAt, allLots, tkey, wkey, wallAt, CELL, roomName, roomsIn, replan, openLot, lotInfo, planFor, DX, DZ } from './layout';
-import { dims, footprint, spanEdges, tidy } from './fit';
+import { UPPER, dims, footprint, rowsOf, spanEdges, tidy } from './fit';
 export { dims, footprint, spanEdges };
 import { GOALS } from './goals';
-import { CROWDED, DOORS, OPEN_DAYS, PREPARE_DAYS, ROOM_NEEDS, SHOW_LEVEL, briefOk, gripe, judgeShow, likelyRooms, makeBriefs, missing, sought, MOST_FOUND, showCrowd, showDue, starsAt } from './shows';
+import { CROWDED, DOORS, OPEN_DAYS, PREPARE_DAYS, ROOM_NEEDS, SHOW_LEVEL, briefOk, gripe, judgeShow, likelyRooms, makeBriefs, missing, sought, MOST_FOUND, showCrowd, showDue, rivalOpen, rivalPull, rivalName, starsAt, wantText } from './shows';
+import { addFavour, addInsight, bringTechniques, darkRoom, dropLent, learnFrom, learnable, readCircuit, rivalMorning, sendTour, tourMorning, FAVOUR, SHOW_INSIGHT } from './circuit';
+import { rememberShow } from './director';
+import { TOURS, WAYS } from '../data/techniques';
 
 export const DAY_SECONDS = 30;
 export const START_MONEY = 2500;
@@ -99,7 +102,8 @@ export function blankState(name: string, buildingId = 'shop'): GameState {
     show: null, briefs: [], briefsDay: 0, shows: [], review: null, tired: [], shownIds: [],
     staffers: [],
     candidates: [],
-    research: { points: 0, done: [], active: null },
+    research: { points: 0, done: [] },
+    favour: 0, known: [], techs: [], bring: 0, route: [], rival: null, rivalNext: 0, tour: null,
     layoutRev: LAYOUT_REV,
   };
   moveIn(s, buildingId);
@@ -138,6 +142,7 @@ function beginPlay() {
   const s = S();
   const sc = scenarioOf(s);
   s.started = true;
+  bringTechniques(s);
   s.eventCard = sc
     ? { id: s.nextUid++, icon: sc.icon, title: sc.name, text: sc.story }
     : { id: s.nextUid++, ...OPENING };
@@ -220,6 +225,7 @@ function sanitize(p: Partial<GameState>): GameState {
     floor: r.floor && FLOOR_BY_ID[r.floor] ? r.floor : 'concrete',
     wall: r.wall && WALL_BY_ID[r.wall] ? r.wall : 'plaster',
     lighting: Math.min(LIGHTING.length - 1, Math.max(0, Math.floor(num(r.lighting, 0)))),
+    ...(r.way && WAYS.includes(r.way) ? { way: r.way } : {}),
     dirt: Math.min(1, Math.max(0, num(r.dirt, num((p as { dirt?: number }).dirt, 0)))),
   });
   s.rooms = {}; s.walls = {}; s.leased = [];
@@ -275,7 +281,6 @@ function sanitize(p: Partial<GameState>): GameState {
   s.research = {
     points: Math.max(0, num(r0.points, 0)),
     done: arr<string>(r0.done).filter(id => !!researchDef(id)),
-    active: typeof r0.active === 'string' && researchDef(r0.active) ? r0.active : null,
   };
   s.today.wages = num(s.today.wages, 0);
   for (const d of s.ledger) d.wages = num(d.wages, 0);
@@ -349,6 +354,9 @@ function sanitize(p: Partial<GameState>): GameState {
     opens: num(w.opens, s.day + 1), ends: num(w.ends, s.day + 1), late: w.late === true || undefined, door: w.door in DOORS ? w.door : 'usual',
     evenings: num(w.evenings, 0), marks: num(w.marks, 0), kept: w.brief.wants.map((_, i) => num(arr<number>(w.kept)[i], 0)), hung: num(w.hung, 0),
     visitors: num(w.visitors, 0), takings: num(w.takings, 0),
+    ...(w.gala === true ? { gala: true as const } : {}), ...(Array.isArray(w.lend) ? { lend: known(w.lend) } : {}), ...(typeof w.lent === 'string' && ARTIFACT_BY_ID[w.lent] ? { lent: w.lent } : {}),
+    ...(w.versus && typeof w.versus.id === 'string' && [w.versus.mark, w.versus.nights, w.versus.mine].every(Number.isFinite) ? { versus: w.versus } : {}),
+    ...(w.ways && typeof w.ways === 'object' ? { ways: Object.fromEntries(Object.entries(w.ways).filter(([, v]) => WAYS.includes(v))) } : {}),
     before: Object.fromEntries(Object.entries(w.before && typeof w.before === 'object' ? w.before : {}).filter(([id, pl]) => ARTIFACT_BY_ID[id] && pl && typeof pl.roomId === 'string' && Number.isFinite(pl.x) && Number.isFinite(pl.z))),
   } : null;
   const v = p.review;
@@ -369,6 +377,7 @@ function sanitize(p: Partial<GameState>): GameState {
     if (s.eventCard) s.cardQueue.unshift(s.eventCard);
     s.eventCard = card;
   }
+  readCircuit(s, p, c => { const card = { id: s.nextUid++, ...c }; if (s.eventCard) s.cardQueue.push(card); else s.eventCard = card; });
   if (!s.candidates.length && s.started) rollCandidates(s);
   return s;
 }
@@ -472,7 +481,7 @@ export function tick(dt: number) {
 
 export function setSpeed(v: number) { S().speed = v; notify(); }
 
-function news(kind: 'good' | 'bad' | 'info', text: string, alsoToast = true) {
+export function news(kind: 'good' | 'bad' | 'info', text: string, alsoToast = true) {
   const s = S();
   s.news.push({ day: s.day, kind, text });
   if (s.news.length > 40) s.news.shift();
@@ -514,6 +523,7 @@ function endDay() {
   let layoutChanged = false;
   for (let i = s.pieces.length - 1; i >= 0; i--) {
     const p = s.pieces[i];
+    if (s.tour?.ids.includes(p.artId)) continue;                 // it comes home with the rest of the tour
     if (p.returnDay && p.returnDay <= s.day) {
       news('info', `${art(p.artId).name} went back to ${p.lender}.`);
       s.pieces.splice(i, 1); layoutChanged = true;
@@ -539,9 +549,11 @@ function endDay() {
   if (!s.autoTicket && !rulesOf(s)?.freeEntry && s.day % 7 === 3 && st.displayed >= 3 && s.ticket < fairTicket() * 0.6) {
     news('info', `Visitors say they would happily pay more. A fair ticket is now about ${fmt(fairTicket())}.`);
   }
+  tourMorning();
   rollMarket(false);
   maybeEvent();
   showMorning();
+  rivalMorning();
   checkProgress();
   saveGame();
   notify();
@@ -588,7 +600,7 @@ function upkeep(finished: number) {
     }
   }
   // researchers
-  if (st.researchRate > 0) { s.research.points += st.researchRate; advanceResearch(); }
+  if (st.researchRate > 0) addInsight(st.researchRate);
   staffDay(finished);
 
   // an under-watched room invites trouble
@@ -768,8 +780,8 @@ function staffDay(finished: number) {
   }
 }
 
-/* --- research ----------------------------------------------------------- */
-/** everything that can be researched: general projects, then a period setting for each tradition */
+/* --- what Insight pays for ------------------------------------------------ */
+/** everything it can find out: general projects, then a period setting for each tradition */
 export const RESEARCH_ALL: ResearchDef[] = [
   ...ROOM_RESEARCH.map(r => ({ ...r, blurb: `New for your ${PURPOSES[r.room!].name.toLowerCase()}: ${DECOR.filter(d => d.research === r.id).map(d => d.name).join(', ')}.` })),
   ...RESEARCH,
@@ -786,33 +798,21 @@ export function researchBlock(r: ResearchDef): string | null {
   if (r.after && !researched(r.after)) return `After ${researchDef(r.after)?.name}`;
   return null;
 }
-function advanceResearch() {
-  const s = S(), r = s.research;
-  const def = r.active ? researchDef(r.active) : undefined;
-  if (!def) { r.active = null; r.points = Math.min(r.points, 150); return; }     // ideas keep, up to a point
-  if (r.points < def.cost) return;
-  r.points -= def.cost; r.done.push(def.id); r.active = null;
-  pushCard({ icon: def.icon, title: 'Research complete!', sub: def.name, fanfare: 'goal', text: def.blurb,
-    list: def.id.startsWith('set_') ? ['Find it under Decorate, in a gallery'] : def.room ? [`Find it under Decorate, in a ${PURPOSES[def.room].name.toLowerCase()}`] : undefined });
-  news('good', `Research complete: ${def.name}.`, false);
+/** paid for in Insight, and done at once */
+export function startResearch(id: string): boolean {
+  const s = S(), r = s.research, def = researchDef(id);
+  if (!def || r.done.includes(id) || researchBlock(def) || r.points < def.cost) return false;
+  r.points -= def.cost; r.done.push(id);
+  cheer({ icon: def.icon, title: def.name, text: def.room ? `New in the catalogue for your ${PURPOSES[def.room].name.toLowerCase()}` : def.id.startsWith('set_') ? 'Find it under Decorate, in a gallery' : def.blurb });
+  news('good', `Found out: ${def.name}.`, false);
   bump('researched');
   bumpLayout();
-}
-export function startResearch(id: string): boolean {
-  const s = S();
-  const def = researchDef(id);
-  if (!def || s.research.done.includes(id) || researchBlock(def)) return false;
-  if (!working(s, 'researcher').length) { toast('info', 'Research needs a researcher with a bench to work at.'); return false; }
-  s.research.active = id;
-  advanceResearch();
-  scheduleSave();
-  notify();
   return true;
 }
 
 /* --- cards: one on screen at a time, the rest wait their turn -------------- */
-type Card = Omit<GameEventCard, 'id'>;
-function pushCard(c: Card) {
+export type Card = Omit<GameEventCard, 'id'>;
+export function pushCard(c: Card) {
   const s = S();
   const card = { id: s.nextUid++, ...c };
   if (s.eventCard) s.cardQueue.push(card); else s.eventCard = card;
@@ -826,6 +826,8 @@ export function checkProgress() {
   if (st.level > s.level) {
     const unlocks: string[] = [];
     for (let l = s.level + 1; l <= st.level; l++) unlocks.push(...(LEVEL_UNLOCKS[l] ?? []));
+    const grown = crewAt(st.level) / crewAt(s.level);
+    if (grown > 1) unlocks.push(`Every member of staff now leads a team of ${crewAt(st.level)}: wages ×${+grown.toFixed(1)}`);
     s.level = st.level;
     const name = LEVEL_NAMES[s.level - 1];
     news('good', `Level ${s.level}: ${name}!`, false);
@@ -894,12 +896,12 @@ export function checkProgress() {
 export function ackWin() { S().sc.seen = true; saveGame(); checkProgress(); notify(); }
 
 /* --- shows: a brief, days to prepare, a week open, a review ------------- */
-const incomeADay = (s: GameState) => { const st = stats(); return Math.max(60, st.visitors / showCrowd(s) * (s.ticket + st.donationPer + st.shopPer)); };
-function freshBriefs() {
-  const s = S();
-  const used = taken(), top = donorOdds(s.level).reduce((m, w, i) => (w > 0 ? i : m), 0);
-  s.briefs = makeBriefs(s, incomeADay(s), nice, ARTIFACTS.filter(a => !used.has(a.id) && rarityIndex(a) <= top)); s.briefsDay = s.day;
+export const incomeADay = (s: GameState) => { const st = stats(); return Math.max(60, st.visitors / (showCrowd(s) * rivalPull(s)) * (s.ticket + st.donationPer + st.shopPer)); };
+export function freshPool(): Brief[] {
+  const s = S(), used = taken(), top = donorOdds(s.level).reduce((m, w, i) => (w > 0 ? i : m), 0);
+  return makeBriefs(s, incomeADay(s), nice, ARTIFACTS.filter(a => !used.has(a.id) && rarityIndex(a) <= top));
 }
+function freshBriefs() { const s = S(); s.briefs = freshPool(); s.briefsDay = s.day; }
 /** the doors close on another day of the show: it is marked as it hangs tonight */
 function showEvening(day: LedgerDay) {
   const s = S(), w = s.show;
@@ -909,6 +911,7 @@ function showEvening(day: LedgerDay) {
   w.marks += Math.max(0, v.score - (w.door === 'all' ? CROWDED : 0));
   v.wants.forEach((q, i) => { w.kept[i] = (w.kept[i] ?? 0) + q.k; });
   w.hung += v.hang;
+  if (rivalOpen(s)) { const r = s.rival!, x = (w.versus ??= { id: r.id, title: r.title, mark: r.mark, nights: 0, mine: 0 }); x.nights++; x.mine += Math.max(0, v.score - (w.door === 'all' ? CROWDED : 0)); }
   w.visitors += day.visitors; w.takings += day.tickets + day.donations + day.shop;
   if (w.evenings === 2 && v.stars < 3) news('info', `Overheard at “${w.brief.title}”: ${gripe(v)}`);
 }
@@ -938,10 +941,17 @@ function finishShow(w: Show) {
     const a = pickArt(donorOdds(Math.min(9, s.level + 1)));
     if (a) { guest = { donor: pick(DONOR_NAMES), artId: a.id }; s.donations.push({ id: s.nextUid++, donor: guest.donor, mood: pick(DONOR_MOODS).id, artId: a.id, expiresDay: s.day + 6 }); }
   }
-  const result: ShowResult = { key: b.key, icon: b.icon, title: b.title, day: s.day, stars, score, visitors: w.visitors };
+  // three evenings side by side make it a contest
+  const x = w.versus && w.versus.nights >= 3 ? w.versus : null, mine = x ? Math.round(x.mine / x.nights) : 0, won = !!x && mine >= x.mark;
+  if (won) { bump('outdone'); s.buzz = Math.min(100, s.buzz + 5); }
+  const favour = addFavour(FAVOUR.stars[stars] + (stars >= 2 ? (w.door === 'private' ? FAVOUR.guests : 0) + (w.gala ? FAVOUR.gala : 0) + (won ? FAVOUR.rival : 0) : 0));
+  const insight = SHOW_INSIGHT[stars];
+  addInsight(insight);
+  const result: ShowResult = { key: b.key, icon: b.icon, title: b.title, day: s.day, stars, score, visitors: w.visitors, ...(b.key === 'own' ? { asked: b.wants.map(wantText) } : {}) };
   s.review = { ...result, who: b.who, takings: w.takings, wants: v.wants.map((q, i) => ({ text: q.text, k: w.kept[i] / n })), hang: w.hung / n, door: w.door,
-    star, line: gripe(v), money, buzz, guest, best: stars === 3 && !s.shows.some(q => q.key === b.key && q.stars === 3) };
+    star, line: gripe(v), money, buzz, guest, favour, insight, ...(x ? { versus: { id: x.id, mark: x.mark, mine, won } } : {}), best: stars === 3 && !s.shows.some(q => q.key === b.key && q.stars === 3) };
   s.shows.push(result); if (s.shows.length > 60) s.shows.shift();
+  rememberShow(b.key, score); dropLent();
   bump('shows'); s.counters.showStars = (s.counters.showStars ?? 0) + stars;
   // people have seen these now, and the centrepieces need a rest
   s.tired = centres;
@@ -951,18 +961,27 @@ function finishShow(w: Show) {
   freshBriefs();
   bumpLayout();
 }
-/** the review has been read: keep the show up another week, or clear the way for the next */
-export function ackReview(then: 'hold' | 'back' | 'leave') {
+/** each gallery hangs the way it did before the show */
+function waysBack(w: Show) {
+  const s = S();
+  if (w.ways) for (const r of Object.values(s.rooms)) { const was = w.ways[r.id]; if (was) r.way = was; else if (r.way) { delete r.way; for (const p of s.pieces) if (p.placement?.roomId === r.id && p.placement.row) p.placement = null; } }
+}
+/** the review has been read: keep the show up another week, send it on tour, or clear the way for the next */
+export function ackReview(then: 'hold' | 'back' | 'leave' | typeof TOURS[number]['id']) {
   const s = S(), w = s.show;
+  if (then !== 'hold' && then !== 'back' && then !== 'leave') { if (!w || !sendTour(then)) return; }
   s.review = null;
-  if (w) { if (then === 'hold') { w.phase = 'held'; w.ends = s.day + OPEN_DAYS; } else { s.show = null; if (then === 'back') putBack(w.before); } }
+  if (w) { if (then === 'hold') { w.phase = 'held'; w.ends = s.day + OPEN_DAYS; } else { s.show = null; if (then !== 'leave') { waysBack(w); putBack(w.before); } } }
   saveGame(); bumpLayout(); checkProgress();
 }
 export function chooseBrief(i: number): boolean {
   const s = S(), b = s.briefs[i];
   if (!b || (s.show && s.show.phase !== 'held')) return false;
   if (galleries(s).length < b.rooms) { toast('info', `This one needs ${b.rooms} galleries.`); return false; }
-  s.show = { brief: b, rooms: likelyRooms(s, b.rooms), phase: 'prepare', opens: s.day + PREPARE_DAYS, ends: 0, door: 'usual', evenings: 0, marks: 0, kept: b.wants.map(() => 0), hung: 0, visitors: 0, takings: 0,
+  const dark = b.wants.some(q => q.type === 'dark') ? darkRoom(s) : null, along = b.wants.some(q => q.type === 'route') ? s.route.filter(id => s.rooms[id]?.purpose === 'exhibit') : [];
+  const rooms = [...new Set([...(dark ? [dark] : []), ...along, ...likelyRooms(s, b.rooms + 1)])].slice(0, b.rooms);
+  s.show = { brief: b, rooms, phase: 'prepare', opens: s.day + PREPARE_DAYS, ends: 0, door: 'usual', evenings: 0, marks: 0, kept: b.wants.map(() => 0), hung: 0, visitors: 0, takings: 0,
+    ways: Object.fromEntries(Object.values(s.rooms).flatMap(r => (r.way ? [[r.id, r.way]] : []))),
     before: Object.fromEntries(s.pieces.flatMap(p => (p.placement ? [[p.artId, { ...p.placement }]] : []))) };
   s.briefs = [];
   // word gets round about what is missing, and someone has just the thing
@@ -992,12 +1011,12 @@ export function hasMoved(): boolean {
   return s.pieces.some(p => was[p.artId] && JSON.stringify(p.placement) !== JSON.stringify(was[p.artId]) && isHome(p, s.day));
 }
 /** put it all back where it was when the idea was picked. What has come since stays up if it is not in the way. */
-function putBack(was: Record<string, Placement>) {
+export function putBack(was: Record<string, Placement>) {
   const s = S(), back = s.pieces.filter(p => was[p.artId] && isHome(p, s.day)), rest = s.pieces.filter(p => !was[p.artId] && p.placement).map(p => [p, p.placement!] as const);
   for (const p of back) p.placement = null;
   for (const [p] of rest) p.placement = null;
   dropOcc();
-  const spot = (pl: Placement): Spot => (pl.kind === 'wall' ? { type: 'wall', roomId: pl.roomId, x: pl.x, z: pl.z, side: pl.side!, span: pl.span ?? 1 } : { type: 'slot', roomId: pl.roomId, uid: pl.uid ?? -1, slot: pl.slot ?? 0 });
+  const spot = (pl: Placement): Spot => (pl.kind === 'wall' ? { type: 'wall', roomId: pl.roomId, x: pl.x, z: pl.z, side: pl.side!, span: pl.span ?? 1, row: pl.row } : { type: 'slot', roomId: pl.roomId, uid: pl.uid ?? -1, slot: pl.slot ?? 0 });
   for (const p of back) if (s.rooms[was[p.artId].roomId]) setPiece(p.artId, spot(was[p.artId]));
   for (const [p, pl] of rest) setPiece(p.artId, spot(pl));
 }
@@ -1010,11 +1029,16 @@ export function setShowRoom(roomId: string) {
   bumpLayout();
 }
 export const POSTER_DAYS = OPEN_DAYS;
-export const posterCost = () => marketingCost(stats());
-export function openShow(door: Show['door'], posters: boolean): boolean {
+export type Launch = 'quiet' | 'posters' | 'gala';
+/** what opening night costs: posters a day and a half's takings, a gala four days' */
+export const launchCost = (how: Launch) => (how === 'quiet' ? 0 : Math.max(how === 'gala' ? 800 : 200, nice(incomeADay(S()) * (how === 'gala' ? 4 : 1.5))));
+export function openShow(door: Show['door'], launch: Launch = 'quiet'): boolean {
   const s = S(), w = s.show;
   if (w?.phase !== 'prepare' || !judgeShow(s, w).ready) return false;
-  if (posters && s.marketingDays <= 0) { if (!spend(posterCost())) return false; s.marketingDays = POSTER_DAYS; }
+  if (launch !== 'quiet') { if (!spend(launchCost(launch))) return false; s.marketingDays = Math.max(s.marketingDays, POSTER_DAYS); }
+  if (launch === 'gala') w.gala = true;
+  const guest = w.lent ? owned(w.lent) : undefined;
+  if (guest?.returnDay) guest.returnDay = s.day + OPEN_DAYS + 1;
   w.phase = 'open'; w.door = door; w.opens = s.day; w.ends = s.day + OPEN_DAYS;
   news('good', `“${w.brief.title}” is open.`, false);
   cheer({ icon: w.brief.icon, title: 'The doors are open!', text: `“${w.brief.title}” runs for ${OPEN_DAYS} days` });
@@ -1033,6 +1057,7 @@ export function callOffShow() {
   const s = S();
   if (s.show?.phase !== 'prepare') return;
   news('info', `“${s.show.brief.title}” was called off.`);
+  dropLent();
   s.show = null; s.buzz = Math.max(0, s.buzz - 3);
   freshBriefs();
   bumpLayout();
@@ -1053,15 +1078,15 @@ export function currentGoal() {
 export interface Tip {
   icon: string; text: string;
   /** where tapping it should take the player */
-  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish' | 'show';
+  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish' | 'show' | 'learn';
   roomId?: string; staffId?: number; decorId?: string;
 }
 /** is there free wall or a free stand for any of these? */
-const spotsSomewhere = (list: OwnedPiece[]) => list.slice(0, 12).some(p => building().sections.some(sec => spotsForArt(sec.id, p.artId).length > 0));
+const spotsSomewhere = (list: OwnedPiece[]) => list.slice(0, 12).some(p => building().sections.some(sec => suggested(sec.id, p.artId).length > 0));
 let tipKey = '', tipNow: Tip | null = null;
 export function coachTip(): Tip | null {
   const s = S();
-  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}:${s.sales.length}:${s.donations.length}:${s.expeditions.length}:${s.briefs.length}:${s.show?.phase ?? ''}`;
+  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}:${s.sales.length}:${s.donations.length}:${s.expeditions.length}:${s.briefs.length}:${s.show?.phase ?? ''}:${s.techs.length}:${s.bring}:${learnable()?.id ?? ''}:${s.rival?.id ?? ''}`;
   if (key === tipKey) return tipNow;
   tipKey = key;
   return (tipNow = findTip());
@@ -1085,6 +1110,8 @@ function findTip(): Tip | null {
   if (stored.length && spotsSomewhere(stored)) {
     return { icon: '📦', go: 'collection', text: stored.length === 1 ? `${art(stored[0].artId).name} is still in storage. Put it on show.` : `${stored.length} pieces are still in storage. Put them on show.` };
   }
+  if (s.bring) return { icon: '🎒', go: 'learn', text: `Pick ${s.bring === 1 ? 'one more way' : 'two ways'} of hanging to bring with you, for nothing.` };
+  if (s.rival && !rivalOpen(s) && !s.show && s.briefs.length) return { icon: '⚔️', go: 'show', text: `${rivalName(s.rival.id)} opens a show in ${s.rival.from - s.day} day${s.rival.from - s.day === 1 ? '' : 's'}. Answer with a better one.` };
   if (s.briefs.length && !s.show && !s.review) return { icon: '🎭', go: 'show', text: 'Three ideas for a show are waiting. Pick one.' };
   // new art waiting to be had, the kind that will not wait first
   const back = s.expeditions.find(e => e.returnDay <= s.day);
@@ -1093,6 +1120,8 @@ function findTip(): Tip | null {
   if (donor) return { icon: '☕', go: 'donor', text: `${donor.donor} may give you ${art(donor.artId).name}. Ask them in for tea.` };
   const sale = openSale(s);
   if (sale && s.pieces.length < 6) return { icon: '🔨', go: 'auction', text: `${HOUSE_BY_ID[sale.houseId].name} is open. Bid for a new piece.` };
+  const lesson = learnable();
+  if (lesson) return { icon: lesson.icon, go: 'learn', text: `You have the Insight for a new way to hang: ${lesson.name}.` };
   const idle = s.staffers.find(m => ROLES[m.role].desk && !hasDesk(s, m));
   if (idle) {
     const desk = DECOR_BY_ID[ROLES[idle.role].desk!];
@@ -1605,8 +1634,8 @@ const EVENTS: Record<string, EventDef> = {
       const m = pick(pool);
       const wage = Math.round(m.wage * 1.15 / 5) * 5;
       return { key: 'raise', icon: ROLES[m.role].icon, title: `${m.name} asks for a raise`, data: { id: m.id, wage },
-        text: `"I have been here a while now, and I think I have earned it." ${m.name} the ${ROLES[m.role].name.toLowerCase()} would like ${fmt(wage)} a day instead of ${fmt(m.wage)}.`,
-        choices: [{ id: 'yes', label: `Agree to ${fmt(wage)} a day` }, { id: 'no', label: 'Not this year', note: 'They will not be pleased' }] };
+        text: `"I have been here a while now, and I think I have earned it." ${m.name} the ${ROLES[m.role].name.toLowerCase()} would like ${fmt(wage * crewAt(s.level))} a day instead of ${fmt(payOf(s, m))}${crewAt(s.level) > 1 ? ', for the whole team' : ''}.`,
+        choices: [{ id: 'yes', label: `Agree to ${fmt(wage * crewAt(s.level))} a day` }, { id: 'no', label: 'Not this year', note: 'They will not be pleased' }] };
     },
     choose(choice, e) {
       const m = staffer(Number(e.data?.id));
@@ -1788,12 +1817,12 @@ export function occupancy(roomId: string): Occupancy {
     const of = (roomId: string) => map[roomId] ?? (map[roomId] = { floor: new Set(), wall: new Set() });
     for (const p of s.pieces) {
       const pl = p.placement;
-      if (pl?.kind === 'wall') for (const e of spanEdges(pl.x, pl.z, pl.side!, pl.span)) of(pl.roomId).wall.add(wkey(e.x, e.z, pl.side!));
+      if (pl?.kind === 'wall') for (const e of spanEdges(pl.x, pl.z, pl.side!, pl.span)) of(pl.roomId).wall.add(wkey(e.x, e.z, pl.side!) + (pl.row ? UPPER : ''));
     }
     for (const d of s.decor) {
       const def = DECOR_BY_ID[d.decorId], pl = d.placement;
       if (!def) continue;
-      if (pl.kind === 'wall') for (const e of spanEdges(pl.x, pl.z, pl.side!)) of(pl.roomId).wall.add(wkey(e.x, e.z, pl.side!));
+      if (pl.kind === 'wall') for (const e of spanEdges(pl.x, pl.z, pl.side!)) for (const r of rowsOf(true)) of(pl.roomId).wall.add(wkey(e.x, e.z, pl.side!) + r);
       else for (const t of footprint(def, pl.x, pl.z, pl.rot)) of(pl.roomId).floor.add(tkey(t.x, t.z));
     }
     occCache = { v, map };
@@ -1805,7 +1834,7 @@ const dropOcc = () => { occCache = null; };
 /** a place something can go, as offered to the player */
 export type Spot =
   | { type: 'floor'; roomId: string; x: number; z: number; rot: number; w: number; d: number }
-  | { type: 'wall'; roomId: string; x: number; z: number; side: Side; span: number }
+  | { type: 'wall'; roomId: string; x: number; z: number; side: Side; span: number; row?: 1 }
   | { type: 'slot'; roomId: string; uid: number; slot: number };
 
 /** is this the right kind of room for it? Things from before rooms had uses may still stand among the art. */
@@ -1818,12 +1847,12 @@ function floorFits(roomId: string, def: DecorDef, x: number, z: number, rot: num
     return geo.tileSet.has(k) && !occ.floor.has(k) && !geo.doorFront.has(k);
   });
 }
-function wallFits(roomId: string, x: number, z: number, side: Side, span: number): boolean {
+function wallFits(roomId: string, x: number, z: number, side: Side, span: number, rows: string[]): boolean {
   if (!S().rooms[roomId]) return false;
   const occ = occupancy(roomId);
   return spanEdges(x, z, side, span).every(e => {
     const w = wallAt(roomId, e.x, e.z, side);
-    return w && !w.door && !occ.wall.has(wkey(e.x, e.z, side));
+    return w && !w.door && !rows.some(r => occ.wall.has(wkey(e.x, e.z, side) + r));
   });
 }
 /** why furniture cannot stand with its corner there, or null when it can */
@@ -1838,22 +1867,23 @@ function floorProblem(section: SectionDef, def: DecorDef, x: number, z: number, 
   return { roomId, why: null };
 }
 /** the same for something `span` metres wide on a wall; pictures (no `def`) hang in galleries only */
-function wallProblem(roomId: string, x: number, z: number, side: Side, span: number, def: DecorDef | null, old = false): string | null {
+function wallProblem(roomId: string, x: number, z: number, side: Side, span: number, def: DecorDef | null, old = false, row?: 1): string | null {
   const s = S(), room = s.rooms[roomId];
   if (!room) return 'That wall is not yours';
   if (def ? !suits(roomId, def, old) : room.purpose !== 'exhibit') return def ? `It does not belong in the ${roomName(roomId)}` : 'Art hangs in galleries';
   const occ = occupancy(roomId), edges = spanEdges(x, z, side, span), walls = edges.map(e => wallAt(roomId, e.x, e.z, side));
   if (walls.some(w => !w)) return 'The wall ends there';
   if (walls.some(w => w!.door)) return 'A doorway is there';
-  if (edges.some(e => occ.wall.has(wkey(e.x, e.z, side)))) return 'Something hangs there';
+  if (row && room.way !== 'salon') return 'Only a salon hang has a second row';
+  if (edges.some(e => rowsOf(!!def, row).some(r => occ.wall.has(wkey(e.x, e.z, side) + r)))) return 'Something hangs there';
   return null;
 }
 /** Look at a place for something held in the hand, whether or not it fits there. */
 export function tryFloor(section: SectionDef, def: DecorDef, x: number, z: number, rot: number, uid?: number) {
   return lifted({ uid }, old => floorProblem(section, def, x, z, rot, old));
 }
-export function tryWall(roomId: string, x: number, z: number, side: Side, span: number, def: DecorDef | null, up: Lifted = {}): string | null {
-  return lifted(up, old => wallProblem(roomId, x, z, side, span, def, old));
+export function tryWall(roomId: string, x: number, z: number, side: Side, span: number, def: DecorDef | null, up: Lifted = {}, row?: 1): string | null {
+  return lifted(up, old => wallProblem(roomId, x, z, side, span, def, old, row));
 }
 interface Lifted { uid?: number; artId?: string }
 /** do something as if this furniture or this piece had been picked up */
@@ -1894,7 +1924,9 @@ function wallSpotsRaw(sectionId: string, span: number, def?: DecorDef, old = fal
   for (const id of roomsIn(sectionId)) {
     if (def ? !suits(id, def, old) : S().rooms[id].purpose !== 'exhibit') continue;
     for (const w of roomGeo(id).walls) {
-      if (!w.door && wallFits(id, w.x, w.z, w.side, span)) out.push({ type: 'wall', roomId: id, x: w.x, z: w.z, side: w.side, span });
+      if (w.door) continue;
+      for (const row of def || S().rooms[id].way !== 'salon' ? [undefined] : [undefined, 1 as const])
+        if (wallFits(id, w.x, w.z, w.side, span, rowsOf(!!def, row))) out.push({ type: 'wall', roomId: id, x: w.x, z: w.z, side: w.side, span, ...(row ? { row } : {}) });
     }
   }
   return out;
@@ -1937,6 +1969,7 @@ export function needsStand(artId: string): boolean {
 /** put a piece on a spot: a run of wall, or a free place in a display stand */
 export function placePiece(artId: string, spot: Spot): boolean {
   if (!setPiece(artId, spot)) return false;
+  learnFrom(spot.roomId);
   bumpLayout();
   checkProgress();
   return true;
@@ -1951,8 +1984,9 @@ function setPiece(artId: string, spot: Spot): boolean {
   let ok = false;
   if (spot.type === 'wall' && placementKind(a) === 'wall') {
     const span = wallSpan(a);
-    if (s.rooms[spot.roomId]?.purpose === 'exhibit' && wallFits(spot.roomId, spot.x, spot.z, spot.side, span)) {
-      p.placement = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side, span };
+    const room = s.rooms[spot.roomId], row = spot.row && room?.way === 'salon' ? 1 : undefined;
+    if (room?.purpose === 'exhibit' && (!spot.row || row) && wallFits(spot.roomId, spot.x, spot.z, spot.side, span, rowsOf(false, row))) {
+      p.placement = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side, span, ...(row ? { row } : {}) };
       ok = true;
     }
   } else if (spot.type === 'slot' && placementKind(a) === 'slot') {
@@ -1972,7 +2006,9 @@ export function swapPieces(artId: string, other: string): boolean {
   const p = owned(artId), q = owned(other);
   if (!p || !q?.placement || !isHome(p, S().day) || !canSwap(artId, other)) return false;
   [p.placement, q.placement] = [q.placement, p.placement];
-  dropOcc(); bumpLayout(); checkProgress();
+  dropOcc();
+  for (const pl of [p.placement, q.placement]) if (pl) learnFrom(pl.roomId);
+  bumpLayout(); checkProgress();
   return true;
 }
 /** is one exactly as wide, or as big, as the other? */
@@ -1988,6 +2024,8 @@ export function storePiece(artId: string) {
 }
 
 /** put stored pieces up wherever they fit. With `buy`, plain stands are bought as needed (for tests and bots). */
+/** a darkened room has its one piece: nothing is hung there unasked */
+const suggested = (sectionId: string, artId: string) => spotsForArt(sectionId, artId).filter(q => S().rooms[q.roomId]?.way !== 'dark');
 export function autoPlace(sectionId: string, buy = false): number {
   const s = S();
   let n = 0;
@@ -1995,7 +2033,7 @@ export function autoPlace(sectionId: string, buy = false): number {
     .sort((a, b) => art(b.artId).score - art(a.artId).score);
   for (const p of stored) {
     const a = art(p.artId);
-    let spots = spotsForArt(sectionId, p.artId);
+    let spots = suggested(sectionId, p.artId);
     const stand = standFor(a);
     if (!spots.length && buy && placementKind(a) === 'slot' && s.money >= stand.cost * 2) {
       // keep rooms walkable: stands go against a wall, and never past a quarter of the floor
@@ -2005,7 +2043,7 @@ export function autoPlace(sectionId: string, buy = false): number {
         return occupancy(sp.roomId).floor.size + sp.w * sp.d * 4 <= g.area
           && g.walls.some(w => !w.door && w.x >= sp.x && w.x < sp.x + sp.w && w.z >= sp.z && w.z < sp.z + sp.d);
       });
-      if (where.length && buyDecor(stand.id, where[Math.floor(rnd() * Math.min(where.length, 8))])) spots = spotsForArt(sectionId, p.artId);
+      if (where.length && buyDecor(stand.id, where[Math.floor(rnd() * Math.min(where.length, 8))])) spots = suggested(sectionId, p.artId);
     }
     if (!spots.length) continue;
     if (placePiece(p.artId, spots[Math.floor(rnd() * Math.min(spots.length, 8))])) n++;
@@ -2022,7 +2060,7 @@ export function buyDecor(decorId: string, spot: Spot): boolean {
   let pl: Placement;
   if (spot.type === 'floor' && def.kind === 'floor' && floorFits(spot.roomId, def, spot.x, spot.z, spot.rot)) {
     pl = { roomId: spot.roomId, kind: 'floor', x: spot.x, z: spot.z, rot: spot.rot };
-  } else if (spot.type === 'wall' && def.kind === 'wall' && suits(spot.roomId, def) && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1)) {
+  } else if (spot.type === 'wall' && def.kind === 'wall' && suits(spot.roomId, def) && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1, rowsOf(true))) {
     pl = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side };
   } else return false;
   if (!spend(def.cost)) return false;
@@ -2043,7 +2081,7 @@ export function moveDecor(uid: number, spot: Spot): boolean {
   if (spot.type === 'floor' && def.kind === 'floor' && floorFits(spot.roomId, def, spot.x, spot.z, spot.rot, d.old)) {
     d.placement = { roomId: spot.roomId, kind: 'floor', x: spot.x, z: spot.z, rot: spot.rot };
     ok = true;
-  } else if (spot.type === 'wall' && def.kind === 'wall' && suits(spot.roomId, def, d.old) && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1)) {
+  } else if (spot.type === 'wall' && def.kind === 'wall' && suits(spot.roomId, def, d.old) && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1, rowsOf(true))) {
     d.placement = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side };
     ok = true;
   }
@@ -2137,7 +2175,8 @@ export function moveBuilding(buildingId: string): boolean {
   let refund = 0;
   for (const d of s.decor) refund += Math.round((DECOR_BY_ID[d.decorId]?.cost ?? 0) / 2);
   s.decor = [];
-  if (s.show) { s.show = null; news('info', 'The show came down with the move.', false); }
+  if (s.show) { dropLent(); s.show = null; news('info', 'The show came down with the move.', false); }
+  s.route = []; if (s.tour) s.tour.was = {};
   earn(refund);
   for (const p of s.pieces) p.placement = null;
   moveIn(s, buildingId);

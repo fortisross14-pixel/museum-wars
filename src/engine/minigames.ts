@@ -32,13 +32,15 @@ export const STAGE_TIME = 1.8;
 const usd = (n: number) => '$' + n.toLocaleString('en-US');
 const step = (bid: number) => Math.max(10, nice(bid * 0.09));
 
-export function makeLot(artId: string): Lot {
+/** `keen`: a museum with a show to fill, which will pay over the odds */
+export function makeLot(artId: string, keen: string | null = null): Lot {
   const value = artValue(art(artId));
   const names = [...BIDDER_NAMES].sort(() => rnd() - 0.5);
   const n = rnd() < 0.5 ? 2 : 3;
   const bidders: Bidder[] = [];
   for (let i = 0; i < n; i++) bidders.push({ name: names[i], ceiling: value * range(0.4, 1.08), out: false });
   if (rnd() < 0.15) bidders[0].ceiling *= 1.3;       // somebody really wants it
+  if (keen) bidders[0] = { name: keen, ceiling: value * range(0.95, 1.4), out: false };
   const open = Math.max(20, nice(value * 0.3));
   return {
     artId, value, bid: 0, ask: open, leader: -1, bidders,

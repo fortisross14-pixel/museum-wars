@@ -23,7 +23,7 @@ import { judgeRoom } from '../engine/gallery';
 import { canLease, lotRent } from '../engine/build';
 import { art, isHome, beat, rentedIds, working } from '../engine/econ';
 import { ROLES } from '../data/world';
-import { roomGeo, roomAt, roomsIn, lotGeo, lotAt, lotTilesOf, edgeKind, passable, sectionBounds, sectionEntry, tkey, CELL, cellOf, SX, SZ, DX, DZ, OPP, SIDES, roomName } from '../engine/layout';
+import { roomGeo, hangY, roomAt, roomsIn, lotGeo, lotAt, lotTilesOf, edgeKind, passable, sectionBounds, sectionEntry, tkey, CELL, cellOf, SX, SZ, DX, DZ, OPP, SIDES, roomName } from '../engine/layout';
 import type { Geo } from '../engine/layout';
 import { Builder, signSprite } from './builder';
 import { Hand } from './hand';
@@ -130,6 +130,9 @@ function paintingScale(obj: THREE.Object3D, span: number): number {
   const v = sizeOf(obj);
   return Math.min((span - 0.14) / Math.max(0.1, v.x), 1.8 / Math.max(0.1, v.y), 1.3 + 1.2 * Math.min(1.92, span - 1));
 }
+/** the same, but no taller than one row of a salon hang */
+const rowScale = (obj: THREE.Object3D, span: number, salon: boolean) => { const k = paintingScale(obj, span); return salon ? Math.min(k, 0.84 / Math.max(0.1, sizeOf(obj).y)) : k; };
+const salonIn = (roomId: string) => S().rooms[roomId]?.way === 'salon';
 /** a piece is sized to suit the stand it is on */
 function objectScale(obj: THREE.Object3D, standId: string): number {
   const v = sizeOf(obj);
@@ -180,6 +183,11 @@ const WALL_PLANE = new THREE.PlaneGeometry(1, 1);
 const BRASS_MAT = new THREE.MeshStandardMaterial({ color: 0xc79a3e, roughness: 0.35, metalness: 0.7 });
 const BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
 /** daylight from a window, lying across the floor */
+/** a darkened room: floor and walls take this tint */
+const DIM = '#3b3a58';
+const BEAM = new THREE.CylinderGeometry(0.16, 1.15, WALL_H + 0.5, 28, 1, true);
+const BEAM_MAT = new THREE.MeshBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+const FLOOR_POOL = new THREE.MeshBasicMaterial({ map: softBlob(), color: 0xffdc9a, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending });
 const SUN_PATCH = (() => {
   const p: number[] = [];
   for (const x0 of [-0.3, 0.03]) for (const [z0, z1] of [[0.35, 0.85], [0.92, 1.5]]) {
@@ -597,7 +605,7 @@ export class MuseumView {
       fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       fg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
       fg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      const sheet = new THREE.Mesh(fg, texMat(tex.map, ['#ececec', '#f7f7f5', '#ffffff'][rs?.lighting ?? 0] ?? '#ffffff'));
+      const sheet = new THREE.Mesh(fg, texMat(tex.map, rs?.way === 'dark' ? DIM : ['#ececec', '#f7f7f5', '#ffffff'][rs?.lighting ?? 0] ?? '#ffffff'));
       sheet.receiveShadow = true; sheet.userData.ownGeo = true;
       this.sec.add(sheet);
       for (const w of geo.walls) {
@@ -645,7 +653,7 @@ export class MuseumView {
     const stood = new Map<string, string>();
     /** remember where a thing is; if it was not there before, let it drop in */
     const settle = (key: string, o: THREE.Object3D, pl: Placement, dust: number) => {
-      const at = [pl.roomId, pl.x, pl.z, pl.side, pl.rot, pl.uid, pl.slot].join();
+      const at = [pl.roomId, pl.x, pl.z, pl.side, pl.rot, pl.uid, pl.slot, pl.row].join();
       stood.set(key, at);
       if (fresh || still() || this.stood.get(key) === at) return;
       this.drops.push({ o, t: 0, scale: o.scale.clone(), y: o.position.y, wall: pl.kind === 'wall', dust });
@@ -697,10 +705,10 @@ export class MuseumView {
       if (pl.kind === 'wall') {
         const obj = cached('w' + p.artId, () => buildWallArt(a));
         obj.userData.sel = sel;
-        this.hang(obj, pl, pl.span ?? 1, 1.4, paintingScale(obj, pl.span ?? 1));
+        this.hang(obj, pl, pl.span ?? 1, hangY(salonIn(pl.roomId), pl.row), rowScale(obj, pl.span ?? 1, salonIn(pl.roomId)));
         this.selIndex.set('a' + p.artId, obj);
         settle('a' + p.artId, obj, pl, 0);
-        this.lightPicture(pl, obj, s.rooms[pl.roomId].lighting);
+        if (s.rooms[pl.roomId].way === 'dark') this.spotlight(pl, obj); else if (!pl.row) this.lightPicture(pl, obj, salonIn(pl.roomId) ? Math.min(1, s.rooms[pl.roomId].lighting) : s.rooms[pl.roomId].lighting);
         if (a.score >= 100) this.sparkly.push({ o: obj, n: a.score >= 200 ? 2 : 1 });
       } else if (pl.kind === 'slot') {
         const st = stands.get(pl.uid!);
@@ -714,6 +722,7 @@ export class MuseumView {
         st.group.add(obj);
         this.selIndex.set('a' + p.artId, obj);
         settle('a' + p.artId, obj, pl, 3);
+        if (s.rooms[pl.roomId].way === 'dark') this.spotlight(pl, st.group);
         if (a.score >= 100) this.sparkly.push({ o: obj, n: a.score >= 200 ? 2 : 1 });
       }
     }
@@ -737,7 +746,7 @@ export class MuseumView {
   private buildWalls(section: SectionDef, geo: Geo, rs: RoomState | null, prevWall: Map<string, number>) {
     const roomId = geo.id;
     const wallColor = rs ? (WALL_BY_ID[rs.wall]?.color ?? '#e9e2d3') : '#737c88';
-    const inner = rs ? texMat(wallTexture(rs.wall in WALL_BY_ID ? rs.wall : 'plaster', wallColor)) : mat(wallColor), trim = mat(rs ? TRIM : '#858e9a');
+    const inner = rs ? texMat(wallTexture(rs.wall in WALL_BY_ID ? rs.wall : 'plaster', wallColor), rs.way === 'dark' ? DIM : undefined) : mat(wallColor), trim = mat(rs ? TRIM : '#858e9a');
     const dado = rs ? DADO[rs.wall] ?? 0 : 0;
     const rail = !rs ? trim : rs.wall === 'burgundy' || rs.wall === 'emerald' ? BRASS_MAT : trim;
     const own = new Set(geo.walls.map(w => w.x + ',' + w.z + ',' + w.side));
@@ -834,6 +843,14 @@ export class MuseumView {
     this.pickables.push(obj);
   }
 
+  /** the one lamp of a darkened room: a cone of light on the piece, and its pool on the floor */
+  private spotlight(pl: Placement, at: THREE.Object3D) {
+    const c = new THREE.Vector3(at.position.x, 0, at.position.z);
+    if (pl.kind === 'wall') { c.x -= DX[pl.side!] * 0.35; c.z -= DZ[pl.side!] * 0.35; }
+    const beam = new THREE.Mesh(BEAM, BEAM_MAT); beam.position.set(c.x, WALL_H / 2 + 0.25, c.z); beam.renderOrder = 6;
+    const pool = new THREE.Mesh(BLOB_PLANE, FLOOR_POOL); pool.position.set(c.x, 0.012, c.z); pool.scale.set(3.4, 1, 3.4); pool.renderOrder = 2;
+    this.sec.add(pool, beam);
+  }
   /** a lamp over a picture and the pool of light it throws, once the room has proper lighting */
   private lightPicture(pl: Placement, obj: THREE.Object3D, lighting: number) {
     const wall = this.wallOfEdge.get(pl.roomId + '|' + pl.x + ',' + pl.z + ',' + pl.side);
@@ -946,7 +963,7 @@ export class MuseumView {
       return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
     },
     sideRot: SIDE_ROT,
-    scaleFor: (o, artId, span) => { if (art(artId).type === 'Painting') o.scale.setScalar(paintingScale(o, span)); else o.scale.setScalar(objectScale(o, 'pedestal')); },
+    scaleFor: (o, artId, span, salon) => { if (placementKind(art(artId)) === 'wall') o.scale.setScalar(rowScale(o, span, salon)); else o.scale.setScalar(objectScale(o, 'pedestal')); },
     standing: uid => this.selIndex.get('d' + uid),
     hung: id => this.selIndex.get('a' + id),
   });
@@ -964,7 +981,7 @@ export class MuseumView {
     at: pl => {
       if (pl.kind === 'wall') {
         const out = new THREE.Vector3(-DX[pl.side!], 0, -DZ[pl.side!]);
-        return { p: this.wallPoint(pl.x, pl.z, pl.side!, pl.span ?? 1, 0.62).addScaledVector(out, 0.07), out };
+        return { p: this.wallPoint(pl.x, pl.z, pl.side!, pl.span ?? 1, !salonIn(pl.roomId) ? 0.62 : pl.row ? 1.34 : 0.4).addScaledVector(out, 0.07), out };
       }
       const p = this.hand.posed({ type: 'slot', roomId: pl.roomId, uid: pl.uid!, slot: pl.slot ?? 0 }, new THREE.Object3D()).position;
       return { p: p.setY(p.y + 0.05), out: null };

@@ -13,7 +13,7 @@ import type { Placing } from '../engine/store';
 import { canSwap, dims, floorSpots, footCenter, fmt, slotSpots, tryFloor, tryWall, wallSpots } from '../engine/game';
 import type { Spot } from '../engine/game';
 import { art, isHome } from '../engine/econ';
-import { CELL, alongX, roomAt, roomGeo, roomsIn, wallAt } from '../engine/layout';
+import { CELL, alongX, hangY, roomAt, roomGeo, roomsIn, wallAt } from '../engine/layout';
 import { buildArtObject, buildWallArt } from './models';
 import { STAND_TOP, buildFurniture } from './furniture';
 import { PLACES, PLACE_W, placeAt, practice } from '../engine/practice';
@@ -30,7 +30,7 @@ export interface HandHost {
   /** screen position of a point, in the same pixels as pointer events */
   screen(v: THREE.Vector3): { x: number; y: number };
   sideRot: Record<Side, number>;
-  scaleFor(o: THREE.Object3D, artId: string, span: number): void;
+  scaleFor(o: THREE.Object3D, artId: string, span: number, salon: boolean): void;
   /** the thing as it stands in the museum, while it is being moved */
   standing(uid: number): THREE.Object3D | undefined;
   hung(artId: string): THREE.Object3D | undefined;
@@ -53,6 +53,7 @@ const ARROW = (() => {
 const NEAR: [number, number][] = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 /** the side of the footprint a thing's back is on, for each quarter turn */
 const BACK: Side[] = ['N', 'W', 'S', 'E'];
+const salonIn = (roomId: string) => S().rooms[roomId]?.way === 'salon';
 const snap = (v: number) => Math.round(v / CELL) * CELL;
 
 /** things with a front that belong against a wall */
@@ -132,7 +133,7 @@ export class Hand {
         this.kind = placementKind(a);
         this.span = this.kind !== 'wall' ? 1 : practice() ? PLACE_W : wallSpan(a);
         this.model = this.kind === 'wall' ? buildWallArt(a) : buildArtObject(a);
-        this.host.scaleFor(this.model, pl.artId, this.span);
+        this.host.scaleFor(this.model, pl.artId, this.span, false);
       } else if (this.def) {
         this.kind = this.def.kind; this.span = 1;
         this.model = buildFurniture(this.def);
@@ -177,7 +178,7 @@ export class Hand {
     return s.pieces.flatMap(p => {
       const pl = p.placement;
       if (!pl || s.rooms[pl.roomId]?.section !== ui.sectionId || !isHome(p, s.day) || !canSwap(held, p.artId)) return [];
-      if (pl.kind === 'wall') return this.host.wallUp(pl.roomId, pl.x, pl.z, pl.side!) ? [{ id: p.artId, sp: { type: 'wall', roomId: pl.roomId, x: pl.x, z: pl.z, side: pl.side!, span: pl.span ?? 1 } as Spot }] : [];
+      if (pl.kind === 'wall') return this.host.wallUp(pl.roomId, pl.x, pl.z, pl.side!) ? [{ id: p.artId, sp: { type: 'wall', roomId: pl.roomId, x: pl.x, z: pl.z, side: pl.side!, span: pl.span ?? 1, row: pl.row } as Spot }] : [];
       return [{ id: p.artId, sp: { type: 'slot', roomId: pl.roomId, uid: pl.uid!, slot: pl.slot! } as Spot }];
     });
   }
@@ -197,7 +198,7 @@ export class Hand {
     // a piece already on show starts from where it is
     const own = this.pl?.what === 'art' ? S().pieces.find(p => p.artId === this.pl!.artId)?.placement : null;
     if (own && !this.at && S().rooms[own.roomId]?.section === ui.sectionId && (own.kind !== 'wall' || this.host.wallUp(own.roomId, own.x, own.z, own.side!))) {
-      this.put(own.kind === 'wall' ? { type: 'wall', roomId: own.roomId, x: own.x, z: own.z, side: own.side!, span: own.span ?? 1 } : { type: 'slot', roomId: own.roomId, uid: own.uid!, slot: own.slot! }, null);
+      this.put(own.kind === 'wall' ? { type: 'wall', roomId: own.roomId, x: own.x, z: own.z, side: own.side!, span: own.span ?? 1, row: own.row } : { type: 'slot', roomId: own.roomId, uid: own.uid!, slot: own.slot! }, null);
       return;
     }
     const from = this.at;
@@ -254,20 +255,21 @@ export class Hand {
     if (first) this.put(first.sp, first.why);
   }
   /** hang a wall thing with its middle as near that point as the wall allows */
-  private wallTo(roomId: string, side: Side, p: Point) {
-    const ax = alongX(side), l = this.lift();
+  private wallTo(roomId: string, side: Side, p: THREE.Vector3) {
+    // in a salon hang the height of the tap says which row
+    const ax = alongX(side), l = this.lift(), row = !this.def && salonIn(roomId) && p.y > 1.24 ? 1 as const : undefined;
     // the cell on the room's side of the wall
     const line = ax ? snap(p.z) - (side === 'S' ? CELL : 0) : snap(p.x) - (side === 'E' ? CELL : 0);
     const start = snap((ax ? p.x : p.z) - this.span / 2);
     // right on a picture of the same width: the two change places
-    const on = this.swaps().find(q => q.sp.type === 'wall' && q.sp.roomId === roomId && q.sp.side === side && (ax ? q.sp.z : q.sp.x) === line
+    const on = this.swaps().find(q => q.sp.type === 'wall' && q.sp.roomId === roomId && q.sp.side === side && q.sp.row === row && (ax ? q.sp.z : q.sp.x) === line
       && (ax ? p.x : p.z) > (ax ? q.sp.x : q.sp.z) + 0.12 && (ax ? p.x : p.z) < (ax ? q.sp.x : q.sp.z) + q.sp.span - 0.12);
     if (on) { this.put(on.sp, null, on.id); return; }
     let first: { sp: Spot; why: string | null } | null = null;
     for (const n of [0, 1, -1, 2, -2]) {
       const v = start + n * CELL, x = ax ? v : line, z = ax ? line : v;
-      const why = tryWall(roomId, x, z, side, this.span, this.def, l);
-      const sp: Spot = { type: 'wall', roomId, x, z, side, span: this.span };
+      const why = tryWall(roomId, x, z, side, this.span, this.def, l, row);
+      const sp: Spot = { type: 'wall', roomId, x, z, side, span: this.span, row };
       first ??= { sp, why };
       if (!why) { this.put(sp, null); return; }
     }
@@ -321,7 +323,7 @@ export class Hand {
       out.position.set(sp.x + sp.w / 2, y, sp.z + sp.d / 2);
       out.rotation.y = sp.rot * Math.PI / 2;
     } else if (sp.type === 'wall') {
-      this.host.wallPoint(sp.x, sp.z, sp.side, sp.span, this.def ? 1.35 : 1.4, out.position);
+      this.host.wallPoint(sp.x, sp.z, sp.side, sp.span, this.def ? 1.35 : hangY(!practice() && salonIn(sp.roomId), sp.row), out.position);
       out.rotation.y = this.host.sideRot[sp.side];
     } else {
       const d = S().decor.find(x => x.uid === sp.uid), def = d && DECOR_BY_ID[d.decorId];
@@ -340,6 +342,7 @@ export class Hand {
     const m = this.model;
     if (!m) return;
     m.visible = true;
+    if (sp.type === 'wall' && this.pl?.artId && !practice()) this.host.scaleFor(m, this.pl.artId, this.span, salonIn(sp.roomId));
     this.posed(sp, m);
     this.at = m.position.clone();
     for (const [mesh, own] of this.worn) mesh.material = why ? RED : own;
@@ -374,7 +377,7 @@ export class Hand {
   private placed(): Placement | undefined {
     const sp = this.spot;
     if (this.pl?.what !== 'art' || !sp || practice()) return undefined;
-    if (sp.type === 'wall') return { roomId: sp.roomId, kind: 'wall', x: sp.x, z: sp.z, side: sp.side, span: sp.span };
+    if (sp.type === 'wall') return { roomId: sp.roomId, kind: 'wall', x: sp.x, z: sp.z, side: sp.side, span: sp.span, ...(sp.row ? { row: sp.row } : {}) };
     const d = sp.type === 'slot' ? S().decor.find(q => q.uid === sp.uid) : undefined;
     return d && sp.type === 'slot' ? { roomId: sp.roomId, kind: 'slot', x: d.placement.x, z: d.placement.z, uid: sp.uid, slot: sp.slot } : undefined;
   }

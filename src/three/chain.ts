@@ -14,6 +14,7 @@ export const LINK_LOOK: Record<LinkKind, { icon: string; color: string; name: st
   maker: { icon: '✍️', color: '#ffc233', name: 'Same maker' },
   era: { icon: '🕰️', color: '#b98cff', name: 'Same time' },
   tradition: { icon: '🎨', color: '#3fd0b6', name: 'Same tradition' },
+  opposites: { icon: '🌗', color: '#ff8fb8', name: 'Opposites' },
 };
 export interface ChainHost {
   /** the middle of a place, just proud of the wall, at that height */
@@ -40,6 +41,7 @@ export const cords: Record<LinkKind, THREE.MeshBasicMaterial> = {
   maker: new THREE.MeshBasicMaterial({ color: LINK_LOOK.maker.color, toneMapped: false }),
   era: new THREE.MeshBasicMaterial({ color: LINK_LOOK.era.color, toneMapped: false }),
   tradition: new THREE.MeshBasicMaterial({ color: LINK_LOOK.tradition.color, toneMapped: false }),
+  opposites: new THREE.MeshBasicMaterial({ color: LINK_LOOK.opposites.color, toneMapped: false }),
 };
 
 /** a coloured pill with a few characters in it, always facing the viewer */

@@ -3,16 +3,20 @@
    reading the review.
    ============================================================ */
 import { memo, useEffect, useState } from 'react';
-import type { Brief, Placement, Show } from '../data/types';
+import type { Brief, Placement, Show, Way } from '../data/types';
 import { S, ui, setUi, fx } from '../engine/store';
 import {
   ackReview, briefsIn, callOffShow, chooseBrief, clearShowRooms, delayShow, fmt, hasMoved, needsStand, openShow, otherBriefs,
-  posterCost, setShowRoom, setSpeed, spotsForArt, storePiece,
+  launchCost, setShowRoom, stats, setSpeed, spotsForArt, storePiece,
 } from '../engine/game';
 import { art, isHome } from '../engine/econ';
 import { judgeRoom } from '../engine/gallery';
-import { CENTRE_NEEDS, linkOf, pull, yearOf } from '../engine/hang';
-import { DOORS, OPEN_DAYS, ROOM_NEEDS, SHOW_LEVEL, STARS_AT, gripe, judgeShow, missing, showDue, starsAt, wantText } from '../engine/shows';
+import { CENTRE_NEEDS, linkIn, pull, yearOf } from '../engine/hang';
+import { linkKey, NEW_LINK, PRICE, swapBrief } from '../engine/circuit';
+import { WAYS, TECH_BY_ID } from '../data/techniques';
+import type { TourDef } from '../data/techniques';
+import type { Launch } from '../engine/game';
+import { DOORS, OPEN_DAYS, ROOM_NEEDS, SHOW_LEVEL, STARS_AT, gripe, judgeShow, missing, showDue, rivalName, starsAt, wantText } from '../engine/shows';
 import type { Door, ShowView } from '../engine/shows';
 import { roomGeo, roomName } from '../engine/layout';
 import { STYLES, TYPE_ICON, placementKind } from '../data/styles';
@@ -23,6 +27,7 @@ import { ArtThumb, Bar, Modal } from './common';
 import { Lesson } from './lessons';
 import { lessonSeen } from './calm';
 import { Letters, Num } from './motion';
+import { Borrow, OwnIdea, Purse, RivalCard, TourCard, TourChoice, WayPick } from './circuit';
 import { startBuild } from './actions';
 
 const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
@@ -52,14 +57,16 @@ export function HangChips({ id }: { id: string }) {
   const s = S(), at = ui.aim?.at;
   if (!at) return null;
   const change = trying(), h = judgeRoom(s, at.roomId, change), now = judgeRoom(s, at.roomId);
+  const way = s.rooms[at.roomId]?.way;
+  if (way === 'dark') return <span className="hang-chips" aria-live="polite">{h.n > 1 ? <i style={{ background: '#ffb4a8' }}>🔦 Only one piece may be in here</i> : <i style={{ background: '#ffe9a8' }}>🔦 Alone in the dark ×{h.times}</i>}</span>;
   const links = h.ties.filter(t => t.a === id || t.b === id), centre = h.centre === id;
   const robs = !centre && now.centre && now.centre !== id && h.centre !== now.centre;
   return (
     <span className="hang-chips" aria-live="polite">
       {centre && <i style={{ background: '#ffe9a8' }}>👑 Centrepiece ×{h.times}</i>}
-      {links.map(t => <i key={t.a + t.b} style={{ background: LINK_LOOK[t.kind].color }}>{LINK_LOOK[t.kind].icon} {LINK_LOOK[t.kind].name} +{t.worth}</i>)}
+      {links.map(t => <i key={t.a + t.b} style={{ background: LINK_LOOK[t.kind].color }}>{LINK_LOOK[t.kind].icon} {LINK_LOOK[t.kind].name} +{t.worth}{s.known.includes(linkKey(t.a, t.b, t.kind)) ? '' : <em>new +{NEW_LINK[t.kind]} 💡</em>}</i>)}
       {robs && <i style={{ background: '#ffb4a8' }}>👑 Crowds the centrepiece</i>}
-      {!centre && !links.length && !robs && <small>{h.n < CENTRE_NEEDS && h.n > 1 ? `Nothing in common nearby. ${CENTRE_NEEDS - h.n} more up and one can be the centrepiece.` : 'Nothing in common with anything within a metre.'}</small>}
+      {!centre && !links.length && !robs && <small>{way !== 'salon' && h.n < CENTRE_NEEDS && h.n > 1 ? `Nothing in common nearby. ${CENTRE_NEEDS - h.n} more up and one can be the centrepiece.` : 'Nothing in common with anything within a metre.'}</small>}
     </span>
   );
 }
@@ -101,6 +108,7 @@ export function HangScreen() {
         <Marks v={v.score} ghost={next?.score} />
         <button className="hang-x" aria-label="How it works" onClick={() => setHelp(true)}>?</button>
         <Wants v={v} next={next} />
+        <span className="hang-crowd" title="A bare museum draws fewer people">👥 <b><Num value={Math.round(stats().visitors)} format={q => q.toLocaleString('en-US')} delta /></b> a day</span>
       </div>
       <div className="hang-bottom">
         {held ? <InHand id={held} by={next ? Math.round(next.score) - Math.round(v.score) : 0} /> : <Prompt v={v} />}
@@ -112,8 +120,9 @@ export function HangScreen() {
 }
 
 function Prompt({ v }: { v: ShowView }) {
-  const s = S(), w = s.show!, thin = v.thin[0], n = v.pieces;
-  const short = thin ? ROOM_NEEDS - Object.keys(v.hangs[thin].each).length : 0;
+  const s = S(), w = s.show!, thin = v.thin[0], n = v.pieces, [ways, setWays] = useState(false);
+  const short = thin ? (s.rooms[thin].way === 'dark' ? 1 : ROOM_NEEDS) - Object.keys(v.hangs[thin].each).length : 0;
+  const here = s.rooms[ui.focusRoom], able = here?.purpose === 'exhibit' && WAYS.some(id => s.techs.includes(id));
   return (
     <div className="hang-hand">
       <div className="hang-say">
@@ -121,6 +130,8 @@ function Prompt({ v }: { v: ShowView }) {
         <small>{short ? `${roomName(thin)} needs ${short} more piece${short > 1 ? 's' : ''}.` : v.stars === 3 ? 'Three stars as it hangs.' : gripe(v)}</small>
       </div>
       <div className="held-keys">
+        {able && <button className="btn" aria-label="How this room hangs" onClick={() => setWays(true)}>{here.way ? `${TECH_BY_ID[here.way].icon} ${TECH_BY_ID[here.way].name}` : '🖼️ As usual'}</button>}
+        {ways && <Modal onClose={() => setWays(false)}><h2>{roomName(ui.focusRoom)}</h2><WayPick roomId={ui.focusRoom} done={() => setWays(false)} /></Modal>}
         {w.rooms.length > 1 && <button className="btn" onClick={() => goHang(w.rooms[(w.rooms.indexOf(ui.focusRoom) + 1) % w.rooms.length])}>Next room</button>}
         {w.phase === 'prepare' && n > 0 && <button className="btn" onClick={() => { clearShowRooms(); fx.sound?.('tick'); }}>Bare walls</button>}
         {w.phase === 'prepare'
@@ -132,7 +143,7 @@ function Prompt({ v }: { v: ShowView }) {
 }
 
 const samePlace = (a: Placement | null | undefined, b: Placement | null | undefined) =>
-  !!a && !!b && a.roomId === b.roomId && a.kind === b.kind && (a.kind === 'wall' ? a.x === b.x && a.z === b.z && a.side === b.side : a.uid === b.uid && a.slot === b.slot);
+  !!a && !!b && a.roomId === b.roomId && a.kind === b.kind && (a.kind === 'wall' ? a.x === b.x && a.z === b.z && a.side === b.side && a.row === b.row : a.uid === b.uid && a.slot === b.slot);
 
 function InHand({ id, by }: { id: string; by: number }) {
   const a = art(id), was = S().pieces.find(p => p.artId === id)?.placement ?? null, aim = ui.aim, same = samePlace(was, aim?.at);
@@ -176,7 +187,7 @@ function Tray({ held, v }: { held?: string; v: ShowView }) {
   const near = all.filter((p, i) => i < MOST_CARDS || p.id === held);
   return (
     <div className="hang-tray">
-      {near.map(p => <Card key={p.id} id={p.id} held={held} hung={up.has(p.id)} from={p.room && !up.has(p.id) ? p.room : null} fit={p.fit > 0} tired={s.tired.includes(p.id)} />)}
+      {near.map(p => <Card key={p.id} id={p.id} held={held} hung={up.has(p.id)} from={p.room && !up.has(p.id) ? p.room : null} fit={p.fit > 0} tired={s.tired.includes(p.id)} way={s.rooms[ui.focusRoom]?.way} />)}
       {!near.length && <span className="hang-none">Every piece you own is away.</span>}
     </div>
   );
@@ -186,8 +197,8 @@ function hold(id: string) {
   fx.sound?.('tick');
   setUi({ placing: { what: 'art', kind: placementKind(art(id)) === 'wall' ? 'wall' : 'floor', artId: id } });
 }
-const Card = memo(function Card({ id, held, hung, from, fit, tired }: { id: string; held?: string; hung: boolean; from: string | null; fit: boolean; tired: boolean }) {
-  const a = art(id), st = STYLES[a.style], kind = held && held !== id ? linkOf(art(held), a) : null, look = kind && LINK_LOOK[kind];
+const Card = memo(function Card({ id, held, hung, from, fit, tired, way }: { id: string; way?: Way; held?: string; hung: boolean; from: string | null; fit: boolean; tired: boolean }) {
+  const a = art(id), st = STYLES[a.style], kind = held && held !== id ? linkIn(way, art(held), a) : null, look = kind && LINK_LOOK[kind];
   const year = yearOf(a);
   return (
     <button className={'hang-card' + (hung ? ' hung' : '') + (held === id ? ' on' : '')} onClick={() => hold(id)}
@@ -213,7 +224,9 @@ export function Shows() {
   if (s.level < SHOW_LEVEL && !w && !s.briefs.length) return <div className="empty">Shows open at level {SHOW_LEVEL}. Someone from the paper will come and see you.</div>;
   return (
     <>
+      <Purse />
       {w && <Running w={w} />}
+      <RivalCard /><TourCard />
       {(!w || w.phase === 'held') && (s.briefs.length ? <Ideas /> : <div className="empty">Hang {ROOM_NEEDS} pieces and the first ideas will come.</div>)}
       <div className="row gap8 wrap">
         <button className="link" onClick={() => setHelp(true)}>How shows work</button>
@@ -226,7 +239,7 @@ export function Shows() {
 }
 
 function Ideas() {
-  const s = S(), [pick, setPick] = useState<number | null>(null), wait = briefsIn(), rooms = galleries().length;
+  const s = S(), [own, setOwn] = useState(false), [pick, setPick] = useState<number | null>(null), wait = briefsIn(), rooms = galleries().length;
   return (
     <>
       <p className="lead"><b>Pick your next show</b></p>
@@ -245,17 +258,20 @@ function Ideas() {
               {need.map(([, t]) => <div key={t} className="note">You need {t}. {b.stretch ? 'Someone may offer it once word gets round.' : ''}</div>)}
               {no ? <button className="btn big" onClick={() => startBuild('exhibit')}>Build another gallery first</button>
                 : <button className="btn big primary" onClick={() => { if (chooseBrief(i)) { fx.sound?.('place'); setPick(null); } }}>Choose this show</button>}
+              <button className="link" disabled={s.favour < PRICE.swap} onClick={() => { if (swapBrief(i)) setPick(null); }}>Swap this idea · {PRICE.swap} 🤝</button>
             </>}
           </div>
         );
       })}
+      {s.shows.length > 0 && <button className="btn wide" onClick={() => setOwn(true)}>🖋️ An idea of your own</button>}
+      {own && <OwnIdea close={() => setOwn(false)} />}
       <button className="link" disabled={wait > 0} onClick={otherBriefs}>{wait ? `Other ideas in ${days(wait)}` : 'Ask for other ideas'}</button>
     </>
   );
 }
 
 function Running({ w }: { w: Show }) {
-  const s = S(), v = judgeShow(s, w), b = w.brief, left = Math.max(0, (w.phase === 'prepare' ? w.opens : w.ends) - s.day), [more, setMore] = useState(false);
+  const s = S(), v = judgeShow(s, w), b = w.brief, left = Math.max(0, (w.phase === 'prepare' ? w.opens : w.ends) - s.day), [more, setMore] = useState(false), [ask, setAsk] = useState(false);
   const avg = w.evenings ? w.marks / w.evenings : v.score;
   if (w.phase === 'held') return <div className="card"><b>{b.icon} {b.title}</b><small className="muted">Kept up for {days(left)} more. It still draws half its crowd.</small></div>;
   const offers = s.donations.filter(d => d.forShow).length;
@@ -273,6 +289,9 @@ function Running({ w }: { w: Show }) {
         </div>
         <small className="muted">{w.rooms.length < b.rooms ? `Pick ${b.rooms} rooms.` : 'Small rooms are easiest: every piece counts for more.'}</small>
         {offers > 0 && <button className="note linky" onClick={() => setUi({ panel: 'acquire', tab: 'donor' })}>🎁 {offers === 1 ? 'Someone has' : `${offers} people have`} just the thing. Win them over ›</button>}
+        {w.lent ? <div className="note good">🤝 On loan for this show: <b>{art(w.lent).name}</b></div>
+          : <button className="btn wide" onClick={() => setAsk(true)}>Borrow a masterpiece · {PRICE.borrow} 🤝</button>}
+        {ask && <Borrow close={() => setAsk(false)} />}
         <button className="btn big primary" onClick={() => goHang()}>Hang it</button>
         <div className="row gap8">
           <button className="btn grow" disabled={!v.ready} onClick={() => setUi({ modal: { type: 'opening' } })}>Open the doors</button>
@@ -318,16 +337,21 @@ export function ShowChip() {
 /* ------------------------------------------------------------
    OPENING DAY AND THE REVIEW
    ------------------------------------------------------------ */
+const LAUNCH: Record<Launch, [string, string, string]> = {
+  quiet: ['🌙', 'Quiet', 'The doors open, and that is that.'],
+  posters: ['📌', 'Posters', `+30% visitors for ${OPEN_DAYS} days.`],
+  gala: ['🥂', 'Gala', `+30% visitors for ${OPEN_DAYS} days, and +1 Favour if it earns 2 stars.`],
+};
 export function Opening({ close }: { close: () => void }) {
   const s = S(), w = s.show;
-  const [door, setDoor] = useState<Door>('usual'), [posters, setPosters] = useState(false);
+  const [door, setDoor] = useState<Door>('usual'), [launch, setLaunch] = useState<Launch>('quiet');
   if (w?.phase !== 'prepare') return null;
-  const v = judgeShow(s, w), cost = posterCost(), up = s.marketingDays > 0, thin = v.thin[0];
+  const v = judgeShow(s, w), up = s.marketingDays > 0, thin = v.thin[0];
   if (!v.ready) return (
     <Modal onClose={close}>
       <div className="event-ico">{w.brief.icon}</div>
       <h2>Not ready to open</h2>
-      <p>{thin ? `${roomName(thin)} needs at least ${ROOM_NEEDS} pieces.` : `Pick ${w.brief.rooms} room${w.brief.rooms > 1 ? 's' : ''} for it first.`}</p>
+      <p>{thin ? s.rooms[thin].way === 'dark' ? `${roomName(thin)} is dark and empty. It needs its one piece.` : `${roomName(thin)} needs at least ${ROOM_NEEDS} pieces.` : `Pick ${w.brief.rooms} room${w.brief.rooms > 1 ? 's' : ''} for it first.`}</p>
       <div className="col gap8">
         {thin ? <button className="btn big primary" onClick={() => goHang(thin)}>Hang it now</button> : <button className="btn big primary" onClick={() => { close(); setUi({ panel: 'show' }); }}>Pick the rooms</button>}
         <Later close={close} />
@@ -347,12 +371,17 @@ export function Opening({ close }: { close: () => void }) {
         ))}
       </div>
       <p className="muted small door-line">{DOORS[door].line}</p>
-      <button className={'toggle' + (posters || up ? ' on' : '')} disabled={up || s.money < cost} onClick={() => setPosters(!posters)}>
-        <i />{up ? `Posters are up for ${days(s.marketingDays)}` : `Posters: +30% visitors for ${days(OPEN_DAYS)} · ${fmt(cost)}`}
-      </button>
+      <div className="doors" role="radiogroup" aria-label="Opening night">
+        {(['quiet', 'posters', 'gala'] as Launch[]).map(l => (
+          <button key={l} role="radio" aria-checked={launch === l} className={launch === l ? 'on' : ''} disabled={(l === 'posters' && up) || s.money < launchCost(l)} onClick={() => setLaunch(l)}>
+            <span>{LAUNCH[l][0]}</span><b>{LAUNCH[l][1]}</b><small>{l === 'posters' && up ? 'Already up' : l === 'quiet' ? 'Free' : fmt(launchCost(l))}</small>
+          </button>
+        ))}
+      </div>
+      <p className="muted small door-line">{LAUNCH[launch][2]}</p>
       <div className="col gap8">
         <button className="btn big primary" onClick={() => {
-          if (!openShow(door, posters && !up)) return;
+          if (!openShow(door, launch)) return;
           setUi({ modal: null, hang: false, panel: null, placing: null, selected: null, sectionId: s.rooms[w.rooms[0]].section, focusRoom: w.rooms[0] });
           if (S().speed === 0) setSpeed(1);
           getView()?.focus(w.rooms[0]);
@@ -370,7 +399,7 @@ export function ReviewCard() {
     if (r.stars >= 2) t.push(setTimeout(() => { fx.sound?.('cheer'); getView()?.celebrate(r.stars * 14); }, 500 + r.stars * 450));
     return () => t.forEach(clearTimeout);
   }, [r.stars, r.day]);
-  const next = (how: 'hold' | 'back' | 'leave') => { ackReview(how); setUi({ panel: 'show', hang: false, selected: null, placing: null, modal: null }); };
+  const next = (how: 'hold' | 'back' | 'leave' | TourDef['id']) => { ackReview(how); setUi({ panel: 'show', hang: false, selected: null, placing: null, modal: null }); };
   return (
     <Modal>
       <div className="review-head"><small>The review · {r.who}</small></div>
@@ -387,11 +416,14 @@ export function ReviewCard() {
         <div><b className="big">{fmt(r.takings)}</b><div className="small muted">at the door</div></div>
       </div>
       <div className={'event-money ' + (r.stars ? 'good' : 'bad')}>{r.money ? `+${fmt(r.money)} · ` : ''}{r.buzz > 0 ? '+' : '−'}{Math.abs(r.buzz)} word of mouth</div>
+      {(!!r.favour || !!r.insight) && <div className="note good earned">{!!r.favour && <span>🤝 <b>+{r.favour} Favour</b></span>}{!!r.insight && <span>💡 <b>+{r.insight} Insight</b></span>}</div>}
+      {r.versus && <div className={'note' + (r.versus.won ? ' good' : '')}>⚔️ {rivalName(r.versus.id)} had {r.versus.mark} marks, you had {r.versus.mine}. {r.versus.won ? 'Their crowd was yours.' : 'They kept the crowd this time.'}</div>}
       {r.guest && <div className="note good">🎁 {r.guest.donor} loved it, and offers you {art(r.guest.artId).name}.</div>}
       {r.star && <small className="muted">“{art(r.star).name}” was the centrepiece. It needs a rest: next time it counts ×2, not ×4.</small>}
       <div className="col gap8">
         {moved && <button className="btn big primary choice" onClick={() => next('back')}><span>Put the old hang back</span><small>Everything returns to where it was</small></button>}
         <button className={'btn big choice' + (moved ? '' : ' primary')} onClick={() => next('leave')}><span>Leave it as it hangs</span><small>And pick the next show</small></button>
+        <TourChoice go={next} />
         <button className="btn big choice" onClick={() => next('hold')}><span>Keep it up another week</span><small>It still draws half its crowd</small></button>
       </div>
     </Modal>

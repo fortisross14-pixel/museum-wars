@@ -25,11 +25,13 @@ const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 const starText = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1)) + '★';
 const TALLY: Record<string, [string, string]> = {
   auctionsWon: ['Win', 'auction lot'], donors: ['Win over', 'donor'],
-  relics: ['Bring home', 'expedition relic'], loansOut: ['Rent out', 'piece'],
+  relics: ['Bring home', 'expedition relic'], loansOut: ['Rent out', 'piece'], outdone: ['Outdo', 'rival show'],
 };
 
 /** pieces a gallery needs before it counts as one */
 const SHOW_MIN = 3;
+/** a gallery counts once there is a show in it; a darkened room shows just the one */
+const isOpen = (s: GameState, st: MuseumStats, id: string) => (st.rooms[id]?.pieces ?? 0) >= (s.rooms[id]?.way === 'dark' ? 1 : SHOW_MIN);
 /** furniture that is there to be enjoyed: not display stands, tills or workplaces */
 export const decorCount = (s: GameState) => s.decor.filter(d => {
   const c = DECOR_BY_ID[d.decorId]?.cat;
@@ -92,6 +94,7 @@ export function objectiveText(o: Objective): string {
       ? `Give ${o.wings} floors or wings (${o.rooms}+ galleries each) a theme of their own`
       : `Give a whole floor or wing (${o.rooms}+ galleries) one theme`;
     case 'tally': return `${TALLY[o.what][0]} ${o.count} ${TALLY[o.what][1]}${o.count > 1 ? 's' : ''}`;
+    case 'shows': return `Put on ${o.count > 1 ? `${o.count} shows` : 'a show'} worth ${o.stars}★${o.stars < 3 ? ' or more' : ''}`;
   }
 }
 
@@ -122,7 +125,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
     case 'displayed': {
       let n = 0;
       for (const p of s.pieces) {
-        if (!p.placement || !isHome(p, s.day)) continue;
+        if (!p.placement || !isHome(p, s.day) || p.artId === s.show?.lent) continue;    // borrowed for a week is not the same as having it
         const a = art(p.artId);
         if (o.style && a.style !== o.style) continue;
         if (o.minRarity != null && rarityIndex(a) < o.minRarity) continue;
@@ -136,7 +139,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
       for (const p of s.pieces) if (p.placement && isHome(p, s.day)) set.add(art(p.artId).style);
       return ratio(set.size, o.count);
     }
-    case 'rooms': return ratio(Object.values(st.rooms).filter(r => r.pieces >= SHOW_MIN).length, o.count);
+    case 'rooms': return ratio(Object.keys(st.rooms).filter(id => isOpen(s, st, id)).length, o.count);
     case 'decor': return ratio(decorCount(s), o.count);
     case 'prestige': return ratio(st.prestige, o.amount);
     case 'buzz': return ratio(s.buzz, o.amount);
@@ -156,8 +159,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
       let best = 0, wings = 0;
       const used = new Set<string>();
       for (const sec of b.sections) {
-        // a gallery counts once there is a show in it
-        const rented = roomsIn(sec.id).filter(id => s.rooms[id].purpose === 'exhibit' && (st.rooms[id]?.pieces ?? 0) >= SHOW_MIN);
+        const rented = roomsIn(sec.id).filter(id => s.rooms[id].purpose === 'exhibit' && isOpen(s, st, id));
         const counts: Record<string, number> = {};
         for (const id of rented) { const t = s.rooms[id].theme; if (t) counts[t] = (counts[t] ?? 0) + 1; }
         const top = Object.entries(counts).sort((x, y) => y[1] - x[1])[0];
@@ -171,6 +173,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
         : { progress: met ? 1 : Math.min(0.95, best / o.rooms), now: `${best} of ${o.rooms} galleries`, met };
     }
     case 'tally': return ratio(s.counters[o.what] ?? 0, o.count);
+    case 'shows': return ratio(s.shows.filter(q => q.stars >= o.stars).length, o.count);
   }
 }
 

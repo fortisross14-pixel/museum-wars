@@ -396,7 +396,7 @@ export function setPurpose(roomId: string, p: Purpose): boolean {
   const k = snap('the change of use');
   const first = r.purpose === null;
   r.purpose = p;
-  if (p !== 'exhibit') r.theme = null;
+  if (p !== 'exhibit') { r.theme = null; delete r.way; }
   // a space keeps the name it came with when it becomes a gallery; anything else is named for what it is
   if (!r.named && !(p === 'exhibit' && first && r.name !== 'New room')) r.name = freeName(s, PURPOSES[p].name, roomId);
   tellTidied(reshape(s));

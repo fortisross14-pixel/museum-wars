@@ -26,6 +26,10 @@ export function spanEdges(x: number, z: number, side: Side, span = 1): { x: numb
   return Array.from({ length: span / CELL }, (_, i) => ({ x: along ? x + i * CELL : x, z: along ? z : z + i * CELL }));
 }
 
+/** the rows of a wall a thing takes up, as endings for a wall key: furniture takes the whole height */
+export const rowsOf = (furniture: boolean, row?: 1): string[] => (furniture ? ['', UPPER] : [row ? UPPER : '']);
+export const UPPER = '^';
+
 /** what was put away because it had nowhere to be */
 export interface Tidied { stored: string[]; packed: string[]; refund: number; }
 
@@ -39,18 +43,19 @@ export function tidy(s: GameState, sectionOf: (roomId: string) => string | undef
     const sec = sectionById(sectionOf(pl.roomId) ?? '');
     return sec ? roomAt(sec, pl.x, pl.z) : null;
   };
-  const wallOk = (roomId: string, x: number, z: number, side: Side | undefined, span: number) => {
+  /** `rows`: which rows of the wall it takes up. Only pictures in a salon hang share a wall, one row above the other. */
+  const wallOk = (roomId: string, x: number, z: number, side: Side | undefined, span: number, rows: string[]) => {
     if (!side) return false;
     const edges = spanEdges(x, z, side, span);
-    if (!edges.every(e => { const w = wallAt(roomId, e.x, e.z, side); return w && !w.door && !wallUsed.has(roomId + '|' + wkey(e.x, e.z, side)); })) return false;
-    for (const e of edges) wallUsed.add(roomId + '|' + wkey(e.x, e.z, side));
+    if (!edges.every(e => { const w = wallAt(roomId, e.x, e.z, side); return w && !w.door && !rows.some(r => wallUsed.has(roomId + '|' + wkey(e.x, e.z, side) + r)); })) return false;
+    for (const e of edges) for (const r of rows) wallUsed.add(roomId + '|' + wkey(e.x, e.z, side) + r);
     return true;
   };
   s.decor = s.decor.filter(d => {
     const def = DECOR_BY_ID[d.decorId], pl = d.placement, room = home(pl);
     const ok = (() => {
       if (!room || !fitsRoom(def, s.rooms[room].purpose, d.old)) return false;
-      if (def.kind === 'wall') return pl.kind === 'wall' && wallOk(room, pl.x, pl.z, pl.side, 1);
+      if (def.kind === 'wall') return pl.kind === 'wall' && wallOk(room, pl.x, pl.z, pl.side, 1, rowsOf(true));
       if (pl.kind !== 'floor') return false;
       const geo = roomGeo(room);
       const tiles = footprint(def, pl.x, pl.z, pl.rot);
@@ -70,7 +75,7 @@ export function tidy(s: GameState, sectionOf: (roomId: string) => string | undef
     let ok = false;
     if (pl.kind === 'wall' && placementKind(a) === 'wall') {
       const room = home(pl);
-      ok = !!room && s.rooms[room].purpose === 'exhibit' && wallOk(room, pl.x, pl.z, pl.side, wallSpan(a));
+      ok = !!room && s.rooms[room].purpose === 'exhibit' && (!pl.row || s.rooms[room].way === 'salon') && wallOk(room, pl.x, pl.z, pl.side, wallSpan(a), rowsOf(false, pl.row));
       if (ok) { pl.span = wallSpan(a); pl.roomId = room!; }
     } else if (pl.kind === 'slot' && placementKind(a) === 'slot') {
       const d = byUid.get(pl.uid!), def = d && DECOR_BY_ID[d.decorId], key = pl.uid + ':' + pl.slot;
@@ -93,7 +98,7 @@ export function reshape(s: GameState): Tidied & { born: string[] } {
   for (const g of gone) {
     const into = g.into ? s.rooms[g.into] : null;
     if (into && !into.purpose && g.room.purpose) {
-      Object.assign(into, { name: g.room.name, named: g.room.named, purpose: g.room.purpose, theme: g.room.theme, floor: g.room.floor, wall: g.room.wall, lighting: g.room.lighting });
+      Object.assign(into, { name: g.room.name, named: g.room.named, purpose: g.room.purpose, theme: g.room.theme, floor: g.room.floor, wall: g.room.wall, lighting: g.room.lighting, way: g.room.way });
     }
   }
   // a room cut out of another starts empty and undecided, unless there is something in it already
@@ -103,9 +108,11 @@ export function reshape(s: GameState): Tidied & { born: string[] } {
     const g = roomGeo(b.id), here = (pl: Placement | null) => !!pl && was.get(pl.roomId) === room.section && g.tileSet.has(tkey(pl.x, pl.z));
     if (s.pieces.some(p => here(p.placement)) || s.decor.some(d => DECOR_BY_ID[d.decorId].rooms && here(d.placement))) {
       room.purpose = from.purpose; room.theme = from.theme;
+      if (from.way && from.way !== 'dark') room.way = from.way;
       room.name = freeName(s, from.purpose === 'exhibit' ? 'Gallery' : from.name.replace(/ \d+$/, ''), b.id);
     }
   }
+  s.route = (s.route ?? []).filter(id => s.rooms[id]?.purpose === 'exhibit');
   const t = tidy(s, id => s.rooms[id]?.section ?? was.get(id));
   const now = (id: string) => (s.rooms[id] ? id : gone.find(g => g.room.id === id)?.into ?? null);
   for (const m of s.staffers) {

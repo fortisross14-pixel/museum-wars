@@ -19,7 +19,7 @@ export function levelFor(prestige: number): number {
 /** what each level unlocks, shown on level-up */
 export const LEVEL_UNLOCKS: Record<number, string[]> = {
   2: ['Shows: pick an idea, hang it, read the review', 'Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'New room: bathroom'],
-  3: ['Expeditions', 'The County Saleroom', 'New rooms: gift shop, staff room and research room', 'Researchers, who find better furniture for every room', 'Island cases', 'Security cameras'],
+  3: ['Expeditions', 'The County Saleroom', 'Rival shows: other museums compete for your crowd', 'New rooms: gift shop, staff room and research room', 'Researchers, who find better furniture for every room', 'Island cases', 'Security cameras'],
   4: ['The Artists\u2019 Loft', 'New rooms: café and workshop', 'Curators and restorers', 'Whole-floor themes'],
   5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Alarm systems'],
   6: ['Dockside Warehouse', 'New rooms: learning room and security office', 'Grand expeditions'],
@@ -58,8 +58,11 @@ export const ROLES: Record<'janitor' | 'guard' | 'restorer' | 'curator' | 'resea
   restorer: { name: 'Restorer', plural: 'Restorers', icon: '🎨', level: 4, wages: [90, 120, 160], desk: 'restore_desk', perDesk: 1,
     does: 'Repairs worn and damaged pieces.' },
   researcher: { name: 'Researcher', plural: 'Researchers', icon: '🔬', level: 3, wages: [80, 120, 170], desk: 'research_desk', perDesk: 2,
-    does: 'Discovers better furniture for your rooms.' },
+    does: 'Brings in Insight, which pays for techniques and better furniture.' },
 };
+/** Everyone on the staff leads a team, and the teams grow with the museum: this many people, each paid the same. */
+export const CREW = [1, 1, 1, 1, 1, 2, 4, 9, 30, 75, 160];
+export const crewAt = (level: number) => CREW[Math.min(CREW.length - 1, Math.max(0, level))];
 export const STAFF_NAMES = [
   'Odette', 'Ines', 'Tobias', 'Wren', 'Mateo', 'Priya', 'Kofi', 'Elin', 'Hugo', 'Saoirse', 'Dmitri', 'Yuki', 'Amara', 'Lucien',
   'Greta', 'Nadia', 'Jonas', 'Marisol', 'Edgar', 'Zofia', 'Idris', 'Colette', 'Rafael', 'Hattie', 'Anselm', 'Beatrix', 'Cyrus', 'Leona', 'Osric',

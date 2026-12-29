@@ -167,6 +167,8 @@ export interface Replanned {
   /** rooms that are no more, and the one that swallowed them */
   gone: { room: RoomState; into: string | null }[];
 }
+/** how high the middle of a picture hangs: a salon hang has two rows */
+export const hangY = (salon: boolean, row?: 1) => (!salon ? 1.4 : row ? 1.72 : 0.78);
 const nobody = (): RoomState => ({ id: '', section: '', name: 'New room', purpose: null, at: { x: 0, z: 0 }, theme: null, floor: 'concrete', wall: 'plaster', lighting: 0, dirt: 0 });
 
 /** Work the rooms out afresh from the walls. A room keeps its identity (use, theme, paint) on the

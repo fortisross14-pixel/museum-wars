@@ -8,8 +8,8 @@
 import * as THREE from 'three';
 import type { Placement } from '../data/types';
 import { S, ui, fx, getLayoutVersion } from '../engine/store';
-import { alongX, roomSection } from '../engine/layout';
-import { judgeRoom } from '../engine/gallery';
+import { alongX, roomGeo, roomSection } from '../engine/layout';
+import { judgeRoom, routeSteps } from '../engine/gallery';
 import type { Try } from '../engine/gallery';
 import { practice } from '../engine/practice';
 import { LINK_LOOK, cords, pill } from './chain';
@@ -23,6 +23,7 @@ export interface CordHost {
   pixel(): number;
   still(): boolean;
 }
+const BROKEN = new THREE.MeshBasicMaterial({ color: '#8b8794', transparent: true, opacity: 0.6, toneMapped: false });
 interface Part { o: THREE.Object3D; size: THREE.Vector3; delay: number; age: number; note: number }
 
 /** what is in the hand, as if it were already placed */
@@ -52,10 +53,10 @@ export class Cords {
 
   /** `walls`: anything that changes when a wall goes up or down */
   sync(walls: string) {
-    const rooms = onView();
-    if (!rooms.length) { if (this.key) { this.clear(); this.key = ''; this.had.clear(); } return; }
+    const rooms = onView(), route = practice() || ui.build || !(ui.hang || ui.links || ui.route) ? [] : S().route.filter(id => S().rooms[id] && roomSection(id).id === ui.sectionId);
+    if (!rooms.length && !route.length) { if (this.key) { this.clear(); this.key = ''; this.had.clear(); } return; }
     const held = ui.placing?.artId, change = trying();
-    const key = [getLayoutVersion(), walls, rooms.join(), held ?? '', JSON.stringify(change)].join('|');
+    const key = [getLayoutVersion(), walls, rooms.join(), route.join(), held ?? '', JSON.stringify(change)].join('|');
     if (key === this.key) return;
     const first = !this.key;
     this.key = key;
@@ -103,6 +104,22 @@ export class Cords {
       }
     }
     if (!held) this.had = now;
+    this.path(route, change);
+  }
+  /** the guided route: a number over each room, and a path between them, coloured where one leads to the next */
+  private path(route: string[], change: Try) {
+    const s = S(), steps = routeSteps(s, change);
+    for (const id of route) {
+      const g = roomGeo(id), tag = pill(`${s.route.indexOf(id) + 1}`, '#ffffff', 0.5);
+      tag.position.set(g.cx, 0.6, g.cz);
+      this.add(tag, 0, -1);
+      const step = steps.find(q => q.from === id);
+      if (!step || !route.includes(step.to)) continue;
+      const h = roomGeo(step.to), a = new THREE.Vector3(g.cx, 0.06, g.cz), b = new THREE.Vector3(h.cx, 0.06, h.cz);
+      const line = new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, 0.05, 6), step.kind ? cords[step.kind] : BROKEN);
+      line.userData.ownGeo = true; line.renderOrder = 3;
+      this.add(line, 0, -1);
+    }
   }
   private add(o: THREE.Object3D, delay: number, note: number) {
     this.group.add(o);

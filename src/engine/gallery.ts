@@ -10,13 +10,16 @@ import type { Artifact, GameState, Placement, Side } from '../data/types';
 import { ARTIFACT_BY_ID } from '../data/artifacts/index';
 import { DECOR_BY_ID, slotOffsets } from '../data/decor';
 import { CELL, alongX, roomGeo } from './layout';
-import { CENTRE_NEEDS, CENTRE_TIMES, LINK_BONUS, linkOf, pull } from './hang';
+import { CENTRE_NEEDS, CENTRE_TIMES, LINK_BONUS, linkIn, linkOf, pull } from './hang';
 import type { LinkKind } from './hang';
 
 /** how near two pieces must be to speak to each other, and how much clear space a centrepiece wants */
 export const REACH = 1;
 /** a piece speaks to two others at most */
-const MOST_LINKS = 2;
+const MOST_LINKS = 2, SALON_LINKS = 3;
+/** how much one piece draws, alone in a darkened room; and the least floor such a room needs */
+export const DARK_TIMES = 4;
+export const DARK_AREA = 12;
 /** a centrepiece people have only just seen draws less */
 export const TIRED_TIMES = 2;
 
@@ -69,6 +72,15 @@ export function judgeRoom(s: GameState, roomId: string, change: Try = {}): RoomH
     if (h) list.push(h);
   }
   if (!list.length) return NO_HANG;
+  const way = s.rooms[roomId]?.way;
+  if (way === 'dark') {
+    // one lamp, one piece: a second one spoils it, and nothing speaks to anything
+    const each = Object.fromEntries(list.map(h => [h.id, pull(h.a)])), plain = Object.values(each).reduce((n, v) => n + v, 0);
+    if (list.length > 1) return { total: plain, plain, n: list.length, ties: [], centre: null, times: DARK_TIMES, each };
+    const id = list[0].id, times = s.tired?.includes(id) ? TIRED_TIMES : DARK_TIMES;
+    return { total: plain * times, plain, n: 1, ties: [], centre: id, times, each: { [id]: plain * times } };
+  }
+  const most = way === 'salon' ? SALON_LINKS : MOST_LINKS;
   const each: Record<string, number> = {}, near: Record<string, number> = {};
   let plain = 0;
   for (const h of list) { each[h.id] = pull(h.a); plain += each[h.id]; near[h.id] = Infinity; }
@@ -80,29 +92,33 @@ export function judgeRoom(s: GameState, roomId: string, change: Try = {}): RoomH
     near[p.id] = Math.min(near[p.id], g); near[q.id] = Math.min(near[q.id], g);
     if (g > REACH + 1e-6) continue;
     // on one wall, only the next one along: nobody speaks past a third
-    if (sameWall(p, q)) {
+    if (sameWall(p, q) && p.at.row !== q.at.row) {
+      // one above the other: they must overlap to speak
+      const ax = alongX(p.side!);
+      if (ax ? Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0) < CELL : Math.min(p.z1, q.z1) - Math.max(p.z0, q.z0) < CELL) continue;
+    } else if (sameWall(p, q)) {
       const ax = alongX(p.side!), at = (h: Hung) => (ax ? h.x0 + h.x1 : h.z0 + h.z1) / 2, lo = Math.min(at(p), at(q)), hi = Math.max(at(p), at(q));
-      if (list.some(r => r !== p && r !== q && sameWall(r, p) && at(r) > lo && at(r) < hi)) continue;
+      if (list.some(r => r !== p && r !== q && sameWall(r, p) && r.at.row === p.at.row && at(r) > lo && at(r) < hi)) continue;
     }
-    const kind = linkOf(p.a, q.a);
+    const kind = linkIn(way, p.a, q.a);
     if (kind) pairs.push({ a: p.id, b: q.id, kind, gap: g, worth: Math.round(pull(p.a) * LINK_BONUS[kind]) + Math.round(pull(q.a) * LINK_BONUS[kind]) });
   }
   pairs.sort((x, y) => y.worth - x.worth || x.gap - y.gap || (x.a + x.b < y.a + y.b ? -1 : 1));
   const used: Record<string, number> = {}, ties: Tie[] = [];
   for (const { a, b, kind, worth } of pairs) {
-    if ((used[a] ?? 0) >= MOST_LINKS || (used[b] ?? 0) >= MOST_LINKS) continue;
+    if ((used[a] ?? 0) >= most || (used[b] ?? 0) >= most) continue;
     used[a] = (used[a] ?? 0) + 1; used[b] = (used[b] ?? 0) + 1;
     each[a] += Math.round(pull(ARTIFACT_BY_ID[a]) * LINK_BONUS[kind]); each[b] += Math.round(pull(ARTIFACT_BY_ID[b]) * LINK_BONUS[kind]);
     ties.push({ a, b, kind, worth });
   }
   // the centrepiece: whichever draws most of those standing clear
   let centre: string | null = null, times = CENTRE_TIMES;
-  if (list.length >= CENTRE_NEEDS) {
-    let most = 0;
+  if (list.length >= CENTRE_NEEDS && way !== 'salon') {
+    let top = 0;
     for (const h of list) {
       if (near[h.id] <= REACH + 1e-6 || !roomBeside(roomId, h)) continue;
       const t = s.tired?.includes(h.id) ? TIRED_TIMES : CENTRE_TIMES, v = pull(h.a) * t;
-      if (v > most) { most = v; centre = h.id; times = t; }
+      if (v > top) { top = v; centre = h.id; times = t; }
     }
     if (centre) each[centre] *= times;
   }
@@ -121,3 +137,28 @@ export const strength = (h: RoomHang) => (h.plain ? h.total / h.plain : 1);
 /** what that does to the pull of the room. An ordinary hang changes nothing. */
 export const ORDINARY = 1.14;
 export const hangFactor = (h: RoomHang) => (h.n < 2 ? 1 : Math.min(1.3, Math.max(0.96, 1 + 0.35 * (strength(h) - ORDINARY))));
+
+/* --- the guided route: how one room leads to the next -------------------- */
+export const ROUTE_MOST = 5;
+/** what a step that leads on does for the rooms at both ends of it, and one that does not */
+export const STEP_UP = 0.1, STEP_DOWN = -0.05;
+/** what people remember a room for: its centrepiece, or the piece that draws most */
+export function starOf(h: RoomHang): string | null {
+  if (h.centre) return h.centre;
+  let best: string | null = null;
+  for (const id of Object.keys(h.each)) if (!best || ARTIFACT_BY_ID[id].score > ARTIFACT_BY_ID[best].score) best = id;
+  return best;
+}
+export interface Step { from: string; to: string; kind: LinkKind | null }
+/** the steps of the route, as the rooms hang now; empty rooms are walked past */
+export function routeSteps(s: GameState, change: Try = {}): Step[] {
+  const stops = (s.route ?? []).filter(id => s.rooms[id]?.purpose === 'exhibit').map(id => ({ id, star: starOf(judgeRoom(s, id, change)) })).filter(q => q.star);
+  return stops.slice(1).map((q, i) => ({ from: stops[i].id, to: q.id, kind: linkOf(ARTIFACT_BY_ID[stops[i].star!], ARTIFACT_BY_ID[q.star!]) }));
+}
+/** what the route does for each room on it */
+export function routeLift(s: GameState): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!s.route?.length) return out;
+  for (const q of routeSteps(s)) for (const id of [q.from, q.to]) out[id] = (out[id] ?? 1) + (q.kind ? STEP_UP : STEP_DOWN);
+  return out;
+}

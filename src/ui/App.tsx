@@ -12,7 +12,7 @@ import {
   staffer, staffTrouble, staffPlace, toggleStaffRoom, clearStaffRooms, fireStaff,
 } from '../engine/game';
 import type { Tip } from '../engine/game';
-import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor, rentedIds, canSell } from '../engine/econ';
+import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor, rentedIds, canSell, payOf } from '../engine/econ';
 import * as Game from '../engine/game';
 import { ARTIFACTS } from '../data/artifacts';
 import { roomName, roomsIn } from '../engine/layout';
@@ -523,6 +523,7 @@ function followTip(tip: Tip) {
   else if (tip.go === 'purpose' && tip.roomId) setUi({ ...base, focusRoom: tip.roomId, sectionId: S().rooms[tip.roomId].section, modal: { type: 'purpose', roomId: tip.roomId } });
   else if (tip.go === 'furnish' && tip.roomId) furnish(tip.roomId);
   else if (tip.go === 'auction' || tip.go === 'donor' || tip.go === 'dig') setUi({ ...base, panel: 'acquire', tab: tip.go });
+  else if (tip.go === 'learn') setUi({ ...base, panel: 'museum', tab: 'research' });
   else if (tip.go === 'show') setUi({ ...base, panel: 'show' });
   else if (tip.go === 'collection') setUi({ ...base, panel: 'collection' });
   else if (tip.go === 'desk') placeFor(tip.decorId ?? 'curator_desk');
@@ -784,7 +785,7 @@ function StaffCard({ id, close }: { id: number; close: () => void }) {
         <span className="staff-face">{def.icon}</span>
         <div className="grow">
           <b className="sel-name">{m.name}</b>
-          <div className="small row gap6 wrap"><span>{def.name}</span><SkillDots n={m.skill} /><span className="muted">{fmt(m.wage)} a day</span></div>
+          <div className="small row gap6 wrap"><span>{def.name}</span><SkillDots n={m.skill} /><span className="muted">{fmt(payOf(s, m))} a day</span></div>
           <div className="muted small">{m.trait} · {def.does}</div>
           <div className={'cond' + (m.morale < 40 ? ' low' : '')}><span>Mood: {mood}</span><Bar value={m.morale / 100} color={m.morale < 40 ? '#d8453f' : m.morale < 55 ? '#f0b23c' : '#2f9e63'} /></div>
         </div>
@@ -1133,6 +1134,9 @@ function HowTo() {
       <p><b>Theme a room.</b> Matching pieces earn +50%, others lose a quarter.</p>
       <p><b>Shows.</b> Pick an idea, hang it in five days, open for a week, read the review. Your museum runs on without one, but shows bring crowds, money and offers.</p>
       <p><b>Hanging.</b> Within a metre, pieces that share a maker, a time or a tradition lift each other. With five up, one with over a metre clear all round is the centrepiece.</p>
+      <p><b>Favour.</b> Good reviews earn it. It borrows a masterpiece for one show, buys a lot before the sale, or swaps an idea.</p>
+      <p><b>Insight.</b> Shows and researchers bring it in, and so does every kind of link you make for the first time. It pays for new ways to hang, better furniture and ideas of your own.</p>
+      <p><b>Rivals.</b> Their shows draw your crowd away, unless yours is the better one.</p>
       <p><b>Staff are people.</b> Tap one to see them. Drag a janitor to a dirty room, or give each their usual rooms.</p>
       <p><b>Security.</b> The more a room's art is worth, the more watching it needs: guards, cameras, an alarm. Thieves try the valuable and the unwatched.</p>
       <p><b>Selling.</b> Only pieces bought at auction can be sold. Gifts and finds are held in trust.</p>
