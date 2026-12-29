@@ -11,7 +11,7 @@ import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING } from '../data/decor';
 import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { RARITY_BANDS, rarityIndex, rarityOf, placementKind, STYLES, STYLE_IDS, wallSpan, floorSize } from '../data/styles';
 import {
-  HOUSES, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
+  HOUSES, HOUSE_BY_ID, DONOR_NAMES, DONOR_MOODS, MUSEUM_BORROWERS, DIG_TIERS, SITE_BY_ID, LEVEL_NAMES,
   LEVEL_UNLOCKS, LEVEL_REQS, LEVELS, UNLOCK, RIVALS, STORY, OPENING, ROLES, STAFF_NAMES, STAFF_TRAITS, RESEARCH, SETTING_RESEARCH_COST,
 } from '../data/world';
 import type { ResearchDef } from '../data/world';
@@ -903,13 +903,13 @@ export function currentGoal() {
 export interface Tip {
   icon: string; text: string;
   /** where tapping it should take the player */
-  go: 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk';
+  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk';
   roomId?: string; staffId?: number;
 }
 let tipKey = '', tipNow: Tip | null = null;
 export function coachTip(): Tip | null {
   const s = S();
-  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}`;
+  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}:${s.sales.length}:${s.donations.length}:${s.expeditions.length}`;
   if (key === tipKey) return tipNow;
   tipKey = key;
   return (tipNow = findTip());
@@ -926,6 +926,13 @@ function findTip(): Tip | null {
   if (stored.length) {
     return { icon: '📦', go: 'collection', text: stored.length === 1 ? `${art(stored[0].artId).name} is still in storage. Put it on show.` : `${stored.length} pieces are still in storage. Put them on show.` };
   }
+  // new art waiting to be had, the kind that will not wait first
+  const back = s.expeditions.find(e => e.returnDay <= s.day);
+  if (back) return { icon: '⛏️', go: 'dig', text: `The ${SITE_BY_ID[back.siteId].name} team is in place. Dig for the relic.` };
+  const donor = s.donations[0];
+  if (donor) return { icon: '☕', go: 'donor', text: `${donor.donor} may give you ${art(donor.artId).name}. Ask them in for tea.` };
+  const sale = openSale(s);
+  if (sale && s.pieces.length < 6) return { icon: '🔨', go: 'auction', text: `${HOUSE_BY_ID[sale.houseId].name} is open. Bid for a new piece.` };
   const idle = s.staffers.find(m => ROLES[m.role].desk && !hasDesk(s, m));
   if (idle) {
     const desk = DECOR_BY_ID[ROLES[idle.role].desk!];
@@ -961,7 +968,17 @@ function findTip(): Tip | null {
   if (s.day > 3 && st.displayed > 0 && !rulesOf(s)?.freeEntry && s.ticket < fairTicket() * 0.6) {
     return { icon: '🎟', go: 'money', text: `Tickets are ${fmt(s.ticket)}, but visitors would happily pay about ${fmt(fairTicket())}. You set the price.` };
   }
+  if (sale) return { icon: '🔨', go: 'auction', text: `${HOUSE_BY_ID[sale.houseId].name} is open. Bid for a new piece.` };
   return null;
+}
+/** what donors tend to bring, by museum level (one weight for each rarity) */
+export function donorOdds(level: number) {
+  const lv = Math.min(level, 9);
+  return [Math.max(0, 70 - lv * 14), 30, Math.max(0, lv * 9 - 10), Math.max(0, lv * 5 - 14), Math.max(0, lv * 2 - 10), 0];
+}
+/** the best sale open now that the museum can afford to walk into and bid at */
+export function openSale(s = S()) {
+  return [...s.sales].reverse().find(x => x.lots.some(id => !owned(id) && artValue(art(id)) * 0.45 + HOUSE_BY_ID[x.houseId].fee <= s.money));
 }
 
 /* ============================================================
@@ -992,7 +1009,7 @@ function rollMarket(first: boolean) {
   if (!first && s.day >= 3 && s.donations.length < 2 && rnd() < 0.2 * (rules?.donorRate ?? 1) * (s.research.done.includes('provenance') ? 1.5 : 1)) {
     const lv = Math.min(level, 9);
     // donors offer pieces around your level
-    const w = [Math.max(0, 70 - lv * 14), 30, Math.max(0, lv * 9 - 10), Math.max(0, lv * 5 - 14), Math.max(0, lv * 2 - 10), 0];
+    const w = donorOdds(lv);
     const a = pickArt(w);
     if (a) {
       const donor = pick(DONOR_NAMES);

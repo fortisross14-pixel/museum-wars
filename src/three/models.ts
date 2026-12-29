@@ -61,7 +61,8 @@ function tint(m: Mat, amt: number, k: Kind = m.k): Mat {
 
 /* the real, shared render materials */
 const MAT_MATTE = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-const MAT_SHINY = new THREE.MeshPhongMaterial({ vertexColors: true, flatShading: true, shininess: 55, specular: 0x777777 });
+/** gilt, bronze and glaze: these reflect the soft studio light set as the scene's environment */
+const MAT_SHINY = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.38, metalness: 0.5, envMapIntensity: 1.15 });
 const MAT_GLOW = new THREE.MeshBasicMaterial({ vertexColors: true });
 const MAT_GLASS = new THREE.MeshLambertMaterial({ color: 0xcfe8f0, transparent: true, opacity: 0.22, depthWrite: false });
 const RENDER_MAT: Record<Kind, THREE.Material> = { matte: MAT_MATTE, shiny: MAT_SHINY, glow: MAT_GLOW, glass: MAT_GLASS };
@@ -2965,7 +2966,13 @@ const SHIRTS = [0xe8504a, 0x3f8fd0, 0x5fa35a, 0xf2c21e, 0xa060d8, 0xf08a2a, 0x2a
 const PANTS = [0x3a4a6a, 0x4a4a52, 0x7a5a3c, 0x2f4f4a, 0xb9b4aa, 0x5a3a52, 0x1f2a3a];
 const HAIRS = [0x2a1c14, 0x5a3a1c, 0x8a5a26, 0xd9b45a, 0xc9502a, 0x9a9a9a, 0x151515];
 const VISITOR_LOOKS = 211;
-interface VisitorParts { body: Part[]; leg: Part[]; scale: number; hipX: number }
+interface VisitorParts { body: Part[]; head: Part[]; arm: Part[]; leg: Part[]; scale: number; hipX: number; armX: number; kid: boolean }
+/** where the head turns and the arms swing from */
+export const NECK_Y = 0.42, SHOULDER_Y = 0.39;
+export interface Walker {
+  group: THREE.Group; body: THREE.Object3D; head: THREE.Object3D;
+  legL: THREE.Object3D; legR: THREE.Object3D; armL: THREE.Object3D; armR: THREE.Object3D;
+}
 const visitorCache = new Map<number, VisitorParts>();
 function visitorParts(look: number): VisitorParts {
   let v = visitorCache.get(look);
@@ -2983,24 +2990,24 @@ function visitorParts(look: number): VisitorParts {
   if (style === 1) box(body, 0.2 * wide, 0.04, 0.154, tint(shirt, -0.25), 0, 0.3);       // stripe
   else if (style === 2) box(body, 0.06, 0.2, 0.012, tint(shirt, 0.5), 0, 0.21, 0.074);   // zip / tie
   else if (style === 3) for (const k of [-1, 1]) box(body, 0.03, 0.22, 0.158, tint(pants, 0.1), k * 0.06 * wide, 0.2); // dungarees
-  for (const k of [-1, 1]) {
-    limb(body, [k * 0.115 * wide, 0.39, 0], [k * 0.14 * wide, 0.24, 0.015], 0.036, 0.03, shirt, 5);
-    ball(body, 0.03, skin, k * 0.142 * wide, 0.225, 0.018);
-  }
+  const arm = new THREE.Group();
+  limb(arm, [0, 0, 0], [0, -0.15, 0.012], 0.036, 0.03, shirt, 5);
+  ball(arm, 0.03, skin, 0, -0.168, 0.016);
   // head
-  const hy = 0.52, hr = 0.105;
-  cyl(body, 0.035, 0.04, 0.03, skin, 0, 0.415, 0, 6);
-  ball(body, hr, skin, 0, hy, 0, 0.98);
-  for (const k of [-1, 1]) box(body, 0.02, 0.026, 0.012, C.ink, k * 0.04, hy - 0.005, hr * 0.93);
-  if (r() < 0.25) { for (const k of [-1, 1]) torus(body, 0.024, 0.005, C.ink, k * 0.04, hy + 0.006, hr * 0.97, TAU, 8, 3); box(body, 0.03, 0.006, 0.006, C.ink, 0, hy + 0.008, hr * 0.99); }
+  const head = new THREE.Group();
+  const hy = 0.52 - NECK_Y, hr = 0.105;
+  cyl(head, 0.035, 0.04, 0.03, skin, 0, 0.415 - NECK_Y, 0, 6);
+  ball(head, hr, skin, 0, hy, 0, 0.98);
+  for (const k of [-1, 1]) box(head, 0.02, 0.026, 0.012, C.ink, k * 0.04, hy - 0.005, hr * 0.93);
+  if (r() < 0.25) { for (const k of [-1, 1]) torus(head, 0.024, 0.005, C.ink, k * 0.04, hy + 0.006, hr * 0.97, TAU, 8, 3); box(head, 0.03, 0.006, 0.006, C.ink, 0, hy + 0.008, hr * 0.99); }
   const hs = ri(r, 0, 7);
-  if (hs === 0) ball(body, hr * 1.04, hair, 0, hy + 0.03, -0.012, 0.86);                                    // short
-  else if (hs === 1) { ball(body, hr * 1.06, hair, 0, hy + 0.028, -0.014, 0.9); box(body, hr * 1.9, 0.15, hr * 1.1, hair, 0, hy - 0.13, -0.05); } // long bob
-  else if (hs === 2) { ball(body, hr * 1.04, hair, 0, hy + 0.03, -0.012, 0.86); ball(body, 0.05, hair, 0, hy + 0.13, -0.02); }  // bun
-  else if (hs === 3) { const cap = M(pick(r, SHIRTS)); ball(body, hr * 1.05, cap, 0, hy + 0.035, -0.006, 0.8); box(body, 0.15, 0.016, 0.09, cap, 0, hy + 0.045, 0.1); } // cap
-  else if (hs === 4) { const hat = M(pick(r, [0xe8dcc0, 0x5a4a3a, 0xd9a273])); cyl(body, 0.17, 0.17, 0.014, hat, 0, hy + 0.06, 0, 10); cyl(body, 0.085, 0.1, 0.07, hat, 0, hy + 0.07, 0, 8); box(body, 0.001, 0.001, 0.001, hair); } // sun hat
-  else if (hs === 5) { ball(body, hr * 1.05, hair, 0, hy + 0.028, -0.014, 0.9); for (const k of [-1, 1]) ball(body, 0.045, hair, k * 0.1, hy - 0.04, -0.03, 1.5); } // pigtails
-  else if (hs === 6) { for (let i = 0; i < 5; i++) ball(body, 0.05, hair, (i - 2) * 0.04, hy + 0.075 - Math.abs(i - 2) * 0.016, -0.01, 1, 1, 0); ball(body, hr * 1.02, hair, 0, hy + 0.02, -0.03, 0.9); } // curls
+  if (hs === 0) ball(head, hr * 1.04, hair, 0, hy + 0.03, -0.012, 0.86);                                    // short
+  else if (hs === 1) { ball(head, hr * 1.06, hair, 0, hy + 0.028, -0.014, 0.9); box(head, hr * 1.9, 0.15, hr * 1.1, hair, 0, hy - 0.13, -0.05); } // long bob
+  else if (hs === 2) { ball(head, hr * 1.04, hair, 0, hy + 0.03, -0.012, 0.86); ball(head, 0.05, hair, 0, hy + 0.13, -0.02); }  // bun
+  else if (hs === 3) { const cap = M(pick(r, SHIRTS)); ball(head, hr * 1.05, cap, 0, hy + 0.035, -0.006, 0.8); box(head, 0.15, 0.016, 0.09, cap, 0, hy + 0.045, 0.1); } // cap
+  else if (hs === 4) { const hat = M(pick(r, [0xe8dcc0, 0x5a4a3a, 0xd9a273])); cyl(head, 0.17, 0.17, 0.014, hat, 0, hy + 0.06, 0, 10); cyl(head, 0.085, 0.1, 0.07, hat, 0, hy + 0.07, 0, 8); box(head, 0.001, 0.001, 0.001, hair); } // sun hat
+  else if (hs === 5) { ball(head, hr * 1.05, hair, 0, hy + 0.028, -0.014, 0.9); for (const k of [-1, 1]) ball(head, 0.045, hair, k * 0.1, hy - 0.04, -0.03, 1.5); } // pigtails
+  else if (hs === 6) { for (let i = 0; i < 5; i++) ball(head, 0.05, hair, (i - 2) * 0.04, hy + 0.075 - Math.abs(i - 2) * 0.016, -0.01, 1, 1, 0); ball(head, hr * 1.02, hair, 0, hy + 0.02, -0.03, 0.9); } // curls
   /* hs 7: bald */
   const acc = ri(r, 0, 5);
   if (acc === 0) { const bag = M(pick(r, [0x7a5a3c, 0xd4382a, 0x2f6fc0])); box(body, 0.05, 0.11, 0.12, bag, 0.13 * wide, 0.2, 0); limb(body, [0.1 * wide, 0.4, 0], [-0.08 * wide, 0.24, 0.076], 0.008, 0.008, bag, 3); }
@@ -3011,21 +3018,27 @@ function visitorParts(look: number): VisitorParts {
   const leg = new THREE.Group();
   if (skirt) { box(leg, 0.05, 0.14, 0.055, skin, 0, -0.17); } else box(leg, 0.078, 0.17, 0.09, pants, 0, -0.17);
   box(leg, 0.08, 0.04, 0.12, M(pick(r, [0x2a2a30, 0xf4f0e6, 0x7a5a3c, 0xd4382a])), 0, -0.2, 0.014);
-  v = { body: bakeParts(body), leg: bakeParts(leg), scale: (kid ? 0.72 : 1) * rr(r, 0.94, 1.06), hipX: 0.052 * wide };
+  v = { body: bakeParts(body), head: bakeParts(head), arm: bakeParts(arm), leg: bakeParts(leg), scale: (kid ? 0.72 : 1) * rr(r, 0.94, 1.06), hipX: 0.052 * wide, armX: 0.125 * wide, kid };
   visitorCache.set(look, v);
   return v;
 }
-/** A little visitor (~0.62 tall, facing +Z). Legs pivot at the hip; bob `body`. */
-export function buildVisitor(seed: number): { group: THREE.Group; legL: THREE.Object3D; legR: THREE.Object3D; body: THREE.Object3D } {
+/** A little visitor (~0.62 tall, facing +Z). Legs pivot at the hip, arms at the shoulder, the head at the neck. */
+export function buildVisitor(seed: number): Walker {
   const look = ((Math.floor(seed) % VISITOR_LOOKS) + VISITOR_LOOKS) % VISITOR_LOOKS;
   const v = visitorParts(look);
   const group = new THREE.Group();
-  const body = instantiate(v.body);
-  const legL = instantiate(v.leg), legR = instantiate(v.leg);
+  const body = instantiate(v.body), head = instantiate(v.head);
+  const legL = instantiate(v.leg), legR = instantiate(v.leg), armL = instantiate(v.arm), armR = instantiate(v.arm);
   legL.position.set(-v.hipX, 0.2, 0); legR.position.set(v.hipX, 0.2, 0);
+  armL.position.set(-v.armX, SHOULDER_Y, 0); armR.position.set(v.armX, SHOULDER_Y, 0);
+  armL.rotation.z = -0.12; armR.rotation.z = 0.12;
+  head.position.y = NECK_Y;
+  // children have big heads and short legs
+  if (v.kid) head.scale.setScalar(1.22);
+  body.add(head, armL, armR);
   group.add(body, legL, legR);
   group.scale.setScalar(v.scale);
-  return { group, legL, legR, body };
+  return { group, legL, legR, body, head, armL, armR };
 }
 
 /* ============================================================

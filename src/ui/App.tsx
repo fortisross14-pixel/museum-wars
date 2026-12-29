@@ -3,12 +3,12 @@
    ============================================================ */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, toast, readProgress, endCheer,
+  S, hasState, ui, setUi, fx, dismissToast, expireToasts, setState, saveGame, saveNow, saveOnLeave, toast, readProgress, endCheer,
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
   dismissEvent, chooseEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, standContents, standFor,
-  loanOut, sellDecor, rotateDecor, owned, loadGame, rentNow, roomRent, newScenario, ackWin, needsStand, coachTip,
+  loanOut, sellDecor, rotateDecor, owned, loadGame, rentNow, roomRent, newScenario, ackWin, coachTip,
   staffer, staffTrouble, staffPlace, toggleStaffRoom, clearStaffRooms, fireStaff,
 } from '../engine/game';
 import type { Tip } from '../engine/game';
@@ -29,6 +29,12 @@ import { ArtThumb, RarityTag, StyleTag, Stars, Bar, Modal, DecorThumb } from './
 import { useGame } from './useGame';
 import { Panel, SkillDots } from './panels';
 import { AuctionGame, CharmGame, DigGame } from './minigames';
+import { SaveBox, VersionBox, VaultDoor, SaveTrouble } from './savebox';
+import { vault, openVault } from '../engine/vault';
+import { Reveal } from './reveal';
+import { EventScene } from './eventscene';
+import { Num, Letters, Words } from './motion';
+import { putOnShow } from './actions';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
 import { installState, onInstallChange, promptInstall } from './install';
 
@@ -42,7 +48,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off fallback when WebGL is missing
     try { view = new MuseumView(canvasRef.current!); } catch { setNoGL(true); return; }
     setView(view);
-    if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { view, S, ui, setUi, stats, G: Game, ARTIFACTS };
+    if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { view, S, ui, setUi, stats, G: Game, ARTIFACTS, saveNow };
     let raf = 0, last = performance.now();
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -73,8 +79,9 @@ export default function App() {
     fx.sound = sfx;
     const UNLOCK_EVENTS = ['pointerup', 'touchend', 'click', 'keydown'] as const;
     for (const ev of UNLOCK_EVENTS) window.addEventListener(ev, unlockAudio);
-    const onHide = () => { if (document.visibilityState === 'hidden' && hasState()) saveGame(); };
-    const onLeave = () => { if (hasState()) saveGame(); };
+    const onHide = () => { if (document.visibilityState === 'hidden' && hasState()) saveOnLeave(); };
+    const onLeave = () => { if (hasState()) saveOnLeave(); };
+    void openVault();
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', onLeave);
     return () => {
@@ -130,6 +137,8 @@ export default function App() {
         {ui.selected && !ui.placing && (
           <SelectionCard key={ui.selected.type === 'art' ? ui.selected.artId : ui.selected.type === 'staff' ? 's' + ui.selected.id : 'd' + ui.selected.uid} />
         )}
+        <DayRibbon />
+        <SaveTrouble />
         <Cheers />
         <Modals />
       </>}
@@ -146,6 +155,10 @@ function enter(panel: string | null) {
 }
 
 function Title() {
+  return vault.state === 'ready' ? <TitleMenu /> : <VaultDoor />;
+}
+function TitleMenu() {
+  const [more, setMore] = useState(false);
   const [view, setView] = useState<'home' | 'sandbox' | 'campaign'>('home');
   const progress = readProgress();
   const won = SCENARIOS.reduce((n, sc) => n + (progress[sc.id]?.stars ?? 0), 0);
@@ -166,6 +179,7 @@ function Title() {
           <span><b>Sandbox</b><small>Free play, from the corner shop to the palace.</small></span>
         </button>
         <InstallButton quiet />
+        {more ? <><SaveBox /><VersionBox /></> : <button className="link center-text" onClick={() => setMore(true)}>Saves and version</button>}
       </div>
     </div>
   );
@@ -350,6 +364,7 @@ function StarterPick() {
 }
 
 /* ------------------------------------------------------------ */
+const count = (n: number) => n.toLocaleString('en-US');
 function TopBar() {
   const s = S();
   const st = stats();
@@ -366,9 +381,9 @@ function TopBar() {
         <Bar value={prog} color="#f0b23c" />
       </button>
       <div className="tb-stats">
-        <div className={'tb-stat' + (s.money < 0 ? ' bad' : '')} title="Money"><i>💰</i><b>{fmt(s.money)}</b></div>
-        <div className="tb-stat" title="Visitors today"><i>👥</i><b>{s.today.visitors.toLocaleString('en-US')}</b></div>
-        <div className="tb-stat" title="Prestige"><i>⭐</i><b>{Math.round(st.prestige).toLocaleString('en-US')}</b></div>
+        <div className={'tb-stat' + (s.money < 0 ? ' bad' : '')} title="Money"><i>💰</i><b><Num value={s.money} format={fmt} delta /></b></div>
+        <div className="tb-stat" title="Visitors today"><i>👥</i><b><Num value={s.today.visitors} format={count} /></b></div>
+        <div className="tb-stat" title="Prestige"><i>⭐</i><b><Num value={Math.round(st.prestige)} format={count} /></b></div>
         <div className={'tb-stat tb-rent' + (rentWarn || s.rentStrikes > 0 ? ' bad' : '')} title="Weekly rent">
           <i>🏠</i><b>{fmt(st.rent)}</b><small>in {daysToRent}d</small>
           {s.rentStrikes > 0 && <em className="strikes">⚠ {s.rentStrikes}/3</em>}
@@ -448,7 +463,7 @@ function SideInfo() {
         </button>
       )}
       {tip && !ui.placing && (
-        <button className="chip tip" onClick={() => followTip(tip)}>
+        <button key={tip.text} className="chip tip" onClick={() => followTip(tip)}>
           <span className="chip-ico">{tip.icon}</span>
           <span className="chip-body"><small>Next step</small><b>{tip.text}</b></span>
         </button>
@@ -485,6 +500,7 @@ function SideInfo() {
 function followTip(tip: Tip) {
   const base = { selected: null, placing: null } as const;
   if (tip.go === 'stands') setUi({ ...base, panel: 'decor', tab: 'display' });
+  else if (tip.go === 'auction' || tip.go === 'donor' || tip.go === 'dig') setUi({ ...base, panel: 'acquire', tab: tip.go });
   else if (tip.go === 'collection') setUi({ ...base, panel: 'collection' });
   else if (tip.go === 'desk') setUi({ ...base, panel: 'decor', tab: 'facility' });
   else if (tip.go === 'level') setUi({ ...base, modal: { type: 'level' } });
@@ -550,7 +566,7 @@ function Dock() {
   const items: [string, string, string, number][] = [
     ['collection', '🖼', 'Collection', stored],
     ['decor', '🪴', 'Decorate', 0],
-    ['acquire', '🔨', 'Acquire', market],
+    ['acquire', '🔨', 'Get art', market],
     ['museum', '🏛', 'Museum', 0],
     ['rank', '🏆', 'Rankings', 0],
   ];
@@ -558,10 +574,10 @@ function Dock() {
     <div className="dock">
       {items.map(([id, ico, label, badge]) => (
         <button key={id} className={ui.panel === id ? 'on' : ''}
-          onClick={() => setUi({ panel: ui.panel === id ? null : id, selected: null })}>
+          onClick={() => setUi({ panel: ui.panel === id ? null : id, tab: null, selected: null })}>
           <span className="dock-ico">{ico}</span>
           <span className="dock-label">{label}</span>
-          {badge > 0 && <span className="badge">{badge}</span>}
+          {badge > 0 && <span key={badge} className="badge">{badge}</span>}
         </button>
       ))}
     </div>
@@ -592,6 +608,7 @@ function PlacingBar() {
   const hint = a
     ? (stand ? `Tap a glowing place in a ${floorSize(a) === 'large' ? 'plinth' : 'pedestal or case'}. No glow? Buy a ${stand.name.toLowerCase()} under Decorate first.`
       : `Tap a glowing wall spot${wallSpan(a) > 1 ? ` (needs ${wallSpan(a)} spaces)` : ''}. Rotate the view for other walls.`)
+    : pl.thenArt ? `Tap a glowing spot. ${art(pl.thenArt).name} goes straight on it.`
     : pl.kind === 'wall' ? 'Tap a glowing wall spot. Rotate the view for other walls.'
       : `Tap a glowing floor spot${def?.size ? ` (${def.size[0]}×${def.size[1]} tiles)` : ''}.`;
   return (
@@ -661,11 +678,8 @@ function SelectionCard() {
   const room = p.placement ? s.rooms[p.placement.roomId] : null;
   const factor = room?.theme ? (a.style === room.theme ? THEME_MATCH : THEME_MISS) : 1;
   const value = artValue(a);
-  const startPlace = () => {
-    // a piece cannot stand on thin air: the stand comes first
-    if (!p.placement && needsStand(a.id)) { setUi({ modal: { type: 'needStand', artId: a.id } }); return; }
-    setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null });
-  };
+  const startPlace = () => (p.placement
+    ? setUi({ placing: { what: 'art', kind: placementKind(a) === 'wall' ? 'wall' : 'floor', artId: a.id }, panel: null }) : putOnShow(a.id));
   const cond = Math.round(p.cond ?? 100);
   const needs = placementKind(a) === 'wall' ? (wallSpan(a) > 1 ? `${wallSpan(a)} wall spaces` : '1 wall space')
     : floorSize(a) === 'large' ? 'needs a plinth' : 'pedestal or case';
@@ -825,6 +839,7 @@ function Cheers() {
   useEffect(() => {
     if (id == null) return;
     fx.sound?.('cheer');
+    getView()?.celebrate();
     const t = setTimeout(() => endCheer(id), 3600);
     return () => clearTimeout(t);
   }, [id]);
@@ -835,13 +850,27 @@ function Cheers() {
       <button className="cheer" onClick={() => endCheer(c.id)}>
         <span className="cheer-ico">{c.icon}</span>
         <span className="cheer-body">
-          <b>{c.title}</b>
+          <b><Letters text={c.title} /></b>
           <span>{c.text}</span>
           {c.reward && <em>{c.reward}</em>}
         </span>
       </button>
     </div>
   );
+}
+
+/** bad news gives the room a small shake */
+function EventJolt({ bad }: { bad: boolean }) {
+  useEffect(() => { if (bad) { getView()?.jolt(); fx.sound?.('bad'); } }, [bad]);
+  return null;
+}
+
+/** the date slides past at the start of each day, unless time is racing */
+function DayRibbon() {
+  const s = S();
+  if (s.day < 2 || s.clock > 0.12 || s.speed === 0 || s.speed > 2 || s.eventCard || ui.modal) return null;
+  const rent = (s.day - 1) % 7 === 6;
+  return <div key={s.day} className="day-ribbon"><b><Letters text={`Day ${s.day}`} /></b><span>{WEEKDAYS[(s.day - 1) % 7]}{rent ? ' · rent due tonight' : ''}</span></div>;
 }
 
 function LevelModal({ close }: { close: () => void }) {
@@ -924,7 +953,7 @@ function Modals() {
     return (
       <Modal>
         <Fanfare key={'star' + s.sc.star} />
-        <div className="fanfare-title">Chapter complete!</div>
+        <div className="fanfare-title"><Letters text="Chapter complete!" /></div>
         <StarRow n={s.sc.star} big />
         <h2>{got.title}</h2>
         <p>{got.done}</p>
@@ -955,10 +984,11 @@ function Modals() {
     return (
       <Modal key={e.id}>
         {e.fanfare && <Fanfare />}
-        <div className={'event-ico' + (e.fanfare ? ' bounce' : '')}>{e.icon}</div>
-        <h2 className={level ? 'level-up' : ''}>{e.title}</h2>
+        <EventScene icon={e.icon} level={level} />
+        <EventJolt bad={(e.key === 'robbery' || (e.money ?? 0) < 0 || (e.buzz ?? 0) < 0) && !e.fanfare} />
+        <h2 className={level ? 'level-up' : ''}><Letters text={e.title} /></h2>
         {e.sub && <div className="event-sub">{e.sub}</div>}
-        {e.text.split('\n\n').map((para, i) => <p key={i}>{para}</p>)}
+        {e.text.split('\n\n').map((para, i) => <p key={i}><Words text={para} delay={250 + i * 400} /></p>)}
         {pic && (
           <div className="row center gap8">
             <ArtThumb art={art(pic)} size={96} />
@@ -972,7 +1002,7 @@ function Modals() {
             {e.list.map((line, i) => <span key={i} className="obj"><i>{level ? '🔓' : '·'}</i><span>{line}</span></span>)}
           </div>
         )}
-        {e.money != null && <div className={'event-money ' + (e.money >= 0 ? 'good' : 'bad')}>{e.money >= 0 ? '+' : ''}{fmt(e.money)}</div>}
+        {e.money != null && <div className={'event-money bump ' + (e.money >= 0 ? 'good' : 'bad')}>{e.money >= 0 ? '+' : ''}{fmt(e.money)}</div>}
         {e.buzz != null && <div className={'event-money ' + (e.buzz >= 0 ? 'good' : 'bad')}>{e.buzz >= 0 ? '+' : ''}{e.buzz} word of mouth</div>}
         {e.choices?.length ? (
           <div className="col gap8">
@@ -983,7 +1013,10 @@ function Modals() {
               </button>
             ))}
           </div>
-        ) : <button className="btn big primary" onClick={dismissEvent}>{level ? 'Onwards!' : 'OK'}</button>}
+        ) : <button className="btn big primary" onClick={() => {
+          dismissEvent();
+          if (e.artId && owned(e.artId)) setUi({ modal: { type: 'reveal', artId: e.artId, how: 'event' } });
+        }}>{level ? 'Onwards!' : e.artId ? 'Unwrap it' : 'OK'}</button>}
         {s.cardQueue.length > 0 && <small className="muted">{s.cardQueue.length} more to read</small>}
       </Modal>
     );
@@ -1032,6 +1065,7 @@ function Modals() {
       </Modal>
     );
   }
+  if (m.type === 'reveal') return <Modal key={m.artId}><Reveal artId={m.artId} how={m.how} next={close} /></Modal>;
   if (m.type === 'level') return <LevelModal close={close} />;
   if (m.type === 'needStand') {
     const a = art(m.artId);
@@ -1044,14 +1078,13 @@ function Modals() {
         <p><b>{a.name}</b> cannot sit on the bare floor. {large
           ? 'A statue this size needs a plinth.'
           : 'Small pieces go on a pedestal, or share a display case.'}</p>
-        <div className="obj-list left">
-          <span className="obj"><i>1</i><span>Open <b>Decorate → Stands</b> and buy a {stand.name.toLowerCase()} ({fmt(stand.cost)}).</span></span>
-          <span className="obj"><i>2</i><span>Tap a glowing floor spot to put it down.</span></span>
-          <span className="obj"><i>3</i><span>Come back to your <b>Collection</b> and place the piece in it.</span></span>
-        </div>
-        <p className="muted small">Paintings need no stand: they hang straight on the wall.</p>
-        <div className="row gap8 center">
-          <button className="btn big primary" onClick={() => setUi({ modal: null, selected: null, panel: 'decor', tab: 'display' })}>Show me the stands</button>
+        {s.money < stand.cost && <p className="note">You need {fmt(stand.cost - s.money)} more for one.</p>}
+        <div className="col gap8">
+          <button className="btn big primary" disabled={s.money < stand.cost} onClick={() => setUi({
+            modal: null, selected: null, panel: null,
+            placing: { what: 'decor-new', kind: 'floor', decorId: stand.id, rot: 0, thenArt: a.id },
+          })}>Buy a {stand.name.toLowerCase()} for {fmt(stand.cost)}</button>
+          <button className="btn big" onClick={() => setUi({ modal: null, selected: null, panel: 'decor', tab: 'display' })}>See all stands</button>
           <button className="btn big" onClick={close}>Later</button>
         </div>
       </Modal>
@@ -1061,18 +1094,16 @@ function Modals() {
     return (
       <Modal onClose={close}>
         <h2>{s.museumName}</h2>
-        <p className="muted">Day {s.day} · {s.lifetimeVisitors.toLocaleString('en-US')} visitors so far. The game saves itself every day.</p>
+        <p className="muted">Day {s.day} · {s.lifetimeVisitors.toLocaleString('en-US')} visitors so far.</p>
+        <SaveBox />
         <div className="col gap8">
-          <button className="btn big" onClick={() => {
-            if (saveGame()) toast('good', 'Saved.'); else toast('bad', 'Could not save. Your browser storage may be full or blocked.');
-            close();
-          }}>Save now</button>
           <MuteButton />
           <InstallButton />
           <ResetButton />
           <button className="btn big primary" onClick={close}>Back to the museum</button>
         </div>
         <HowTo />
+        <VersionBox />
       </Modal>
     );
   }
@@ -1145,7 +1176,7 @@ function Toasts() {
   return (
     <div className="toasts">
       {list.map(t => (
-        <button key={t.id} className={'toast ' + t.kind} onClick={() => dismissToast(t.id)}>{t.text}</button>
+        <button key={t.id} className={'toast ' + t.kind} onClick={() => dismissToast(t.id)}><i>{t.kind === 'good' ? '✓' : t.kind === 'bad' ? '!' : 'i'}</i><span>{t.text}</span></button>
       ))}
     </div>
   );

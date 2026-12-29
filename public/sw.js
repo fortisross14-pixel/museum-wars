@@ -28,6 +28,9 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || !url.href.startsWith(HOME)) return;
 
+  // which version is the newest: only the site can say
+  if (url.pathname.endsWith('/version.json')) return;
+
   // the page itself: newest from the network when there is one, the kept copy when there is not
   if (req.mode === 'navigate') {
     event.respondWith(

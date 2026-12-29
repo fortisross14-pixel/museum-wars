@@ -5,7 +5,8 @@
    ============================================================ */
 import * as THREE from 'three';
 import type { DecorDef } from '../data/types';
-import { buildDecor } from './models';
+import { buildDecor, NECK_Y } from './models';
+import type { Walker } from './models';
 
 const mats = new Map<number, THREE.MeshLambertMaterial>();
 function mat(color: number): THREE.MeshLambertMaterial {
@@ -913,7 +914,7 @@ const STAFF_LOOK: Record<StaffRole, { coat: number; legs: number; sleeve?: numbe
 };
 
 /** a member of staff: dressed for the job, with hip-pivoted legs for walking; `seed` varies skin and hair */
-export function buildStaff(role: StaffRole, seed = 0): { group: THREE.Group; legL: THREE.Object3D; legR: THREE.Object3D; body: THREE.Object3D } {
+export function buildStaff(role: StaffRole, seed = 0): Walker {
   const plain = String(role).replace(/s$/, '');                                          // the old plural ids still work
   const r: StaffRole = plain in STAFF_LOOK ? plain as StaffRole : 'guard';
   const h = Math.imul(Math.floor(Math.abs(seed) * 9973) + 1, 0x9e3779b1) >>> 0;
@@ -922,25 +923,32 @@ export function buildStaff(role: StaffRole, seed = 0): { group: THREE.Group; leg
   const ink = 0x1c2026, cream = 0xf2eee6, brass = 0xf0b23c;
   const group = new THREE.Group();
   const body = new THREE.Group();
+  // built in body space, then hung from the neck so it can turn
+  const head = new THREE.Group(), face = new THREE.Group();
+  head.position.y = NECK_Y; face.position.y = -NECK_Y; head.add(face); body.add(head);
   box(body, 0.24, 0.26, 0.16, coat, 0, 0.24);
+  const arms: THREE.Group[] = [];
   for (const k of [-1, 1]) {
-    box(body, 0.06, 0.2, 0.09, sleeve, k * 0.15, 0.29);
-    box(body, 0.05, 0.05, 0.07, skin, k * 0.15, 0.24);
-    box(body, 0.02, 0.026, 0.012, ink, k * 0.04, 0.585, 0.093);                          // eyes
+    const arm = new THREE.Group();
+    arm.position.set(k * 0.15, 0.48, 0);
+    box(arm, 0.06, 0.2, 0.09, sleeve, 0, -0.19);
+    box(arm, 0.05, 0.05, 0.07, skin, 0, -0.24);
+    body.add(arm); arms.push(arm);
+    box(face, 0.02, 0.026, 0.012, ink, k * 0.04, 0.585, 0.093);                          // eyes
   }
-  ball(body, 0.1, skin, 0, 0.6, 0);
-  if (r === 'guard' || r === 'janitor') ball(body, 0.102, hair, 0, 0.6, -0.03, 0.8);
-  else ball(body, 0.104, hair, 0, 0.628, -0.018, 0.86);
+  ball(face, 0.1, skin, 0, 0.6, 0);
+  if (r === 'guard' || r === 'janitor') ball(face, 0.102, hair, 0, 0.6, -0.03, 0.8);
+  else ball(face, 0.104, hair, 0, 0.628, -0.018, 0.86);
   switch (r) {
     case 'guard':
       box(body, 0.25, 0.04, 0.17, 0x111827, 0, 0.24);                                    // belt
-      cyl(body, 0.105, 0.11, 0.05, dark, 0, 0.66, 0, 8);
-      box(body, 0.14, 0.015, 0.08, dark, 0, 0.655, 0.1);
+      cyl(face, 0.105, 0.11, 0.05, dark, 0, 0.66, 0, 8);
+      box(face, 0.14, 0.015, 0.08, dark, 0, 0.655, 0.1);
       box(body, 0.05, 0.05, 0.01, brass, 0.06, 0.4, 0.085);                              // badge
       break;
     case 'janitor':
       box(body, 0.25, 0.04, 0.17, cream, 0, 0.24);                                       // apron tie
-      cyl(body, 0.105, 0.105, 0.035, cream, 0, 0.67, 0, 8);
+      cyl(face, 0.105, 0.105, 0.035, cream, 0, 0.67, 0, 8);
       cyl(body, 0.012, 0.012, 0.62, 0x8a6a4a, 0.2, 0.02, 0.07, 5);                       // mop
       box(body, 0.14, 0.04, 0.08, 0xdfe6ea, 0.2, 0, 0.07);
       break;
@@ -956,7 +964,7 @@ export function buildStaff(role: StaffRole, seed = 0): { group: THREE.Group; leg
     case 'curator':
       box(body, 0.08, 0.14, 0.012, cream, 0, 0.36, 0.08);                                // shirt and tie
       box(body, 0.028, 0.11, 0.016, 0xb23a3a, 0, 0.37, 0.08);
-      box(body, 0.19, 0.022, 0.02, ink, 0, 0.59, 0.092);                                 // glasses
+      box(face, 0.19, 0.022, 0.02, ink, 0, 0.59, 0.092);                                 // glasses
       box(body, 0.14, 0.18, 0.02, 0x8a6a4a, -0.1, 0.25, 0.1).rotation.x = -0.3;          // clipboard
       box(body, 0.11, 0.14, 0.022, 0xfbfaf4, -0.1, 0.262, 0.103).rotation.x = -0.3;
       break;
@@ -966,10 +974,10 @@ export function buildStaff(role: StaffRole, seed = 0): { group: THREE.Group; leg
       box(body, 0.012, 0.3, 0.012, 0xcfd6dc, 0, 0.18, 0.083);
       box(body, 0.05, 0.014, 0.014, 0x3f8fd0, 0.075, 0.4, 0.082);                        // pens in the pocket
       box(body, 0.14, 0.17, 0.028, 0x3f8fd0, -0.1, 0.25, 0.1).rotation.x = -0.25;        // folder
-      if (bun) ball(body, 0.048, hair, 0, 0.71, -0.06);
+      if (bun) ball(face, 0.048, hair, 0, 0.71, -0.06);
       break;
   }
-  if (bun && r === 'restorer') ball(body, 0.048, hair, 0, 0.71, -0.06);
+  if (bun && r === 'restorer') ball(face, 0.048, hair, 0, 0.71, -0.06);
   group.add(body);
   const legs: THREE.Group[] = [];
   for (const x of [-0.06, 0.06]) {
@@ -979,5 +987,5 @@ export function buildStaff(role: StaffRole, seed = 0): { group: THREE.Group; leg
     group.add(hip);
     legs.push(hip);
   }
-  return { group, legL: legs[0], legR: legs[1], body };
+  return { group, legL: legs[0], legR: legs[1], body, head, armL: arms[0], armR: arms[1] };
 }

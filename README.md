@@ -12,7 +12,7 @@ objects; end with a palace that out-ranks the Louvre.
 - **Grow up**: each level asks for more than art (restrooms, a shop, a staff room, a research lab), which is what pushes a museum into bigger buildings.
 - **Research** period settings for themed rooms, and better ways to run the museum.
 - **Decide**: visitors, donors, buyers and shadier callers turn up with offers that branch on your answer.
-- **Acquire** pieces at auctions, from donors, on expeditions (each a minigame), and now and then from an event.
+- **Get art** at auctions, from donors, on expeditions (each a minigame with a short picture lesson), and now and then from an event. One page shows what is open now, the odds and the cost.
 - **Guard** it: late-game masterpieces cost tens of millions, and the more a room's art is worth the more watching it needs (guards, cameras, alarms, a security office). Thieves case the place, break in, and leave ransom notes.
 - **Climb** the city, national and world rankings.
 - **Install** it: the game is a PWA, so it can be added to a phone or desktop home screen and played offline.
@@ -35,6 +35,10 @@ and publishes it to GitHub Pages at `https://<user>.github.io/museum-wars/`.
 - `src/engine/` — game rules with no DOM: clock, economy, room quality, market, minigame logic, goals.
 - `src/three/`  — the 3D view (three.js): scene, procedural low-poly models, procedural paintings, thumbnails.
 - `src/ui/`     — React interface: HUD, panels, minigame screens.
+
+Saves live in IndexedDB (`museum-wars-saves`), with localStorage for the closing moment and a spare copy in
+Cache Storage; `src/engine/vault.ts` explains the rules. The version in the options counts the commits, and
+`version.json` on the site is what "Look for a newer version" compares with.
 
 Everything on screen is generated in code; the only image files are the app icons in `public/icons/`.
 

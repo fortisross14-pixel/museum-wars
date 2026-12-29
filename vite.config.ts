@@ -1,8 +1,15 @@
+import { execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+
+/** The version shown in the options: it goes up by itself with every published change. */
+const version = {
+  v: (() => { try { return Number(execSync('git rev-list --count HEAD').toString()) || 0 } catch { return 0 } })(),
+  date: new Date().toISOString().slice(0, 10),
+}
 
 /** After the build, tell the service worker (public/sw.js) which files to keep for
  *  offline play, and stamp it with a version that changes whenever any of them does. */
@@ -18,9 +25,11 @@ function offlineFiles(): Plugin {
     configResolved(config) { outDir = resolve(config.root, config.build.outDir) },
     closeBundle() {
       const sw = join(outDir, 'sw.js')
+      // read straight from the site by the update check, so it is never among the offline files
+      writeFileSync(join(outDir, 'version.json'), JSON.stringify(version))
       const files = walk(outDir)
         .map(p => relative(outDir, p).split('\\').join('/'))
-        .filter(f => f !== 'sw.js' && f !== 'index.html')
+        .filter(f => f !== 'sw.js' && f !== 'index.html' && f !== 'version.json')
         .sort()
       const hash = createHash('sha256')
       for (const f of ['index.html', ...files]) hash.update(f).update(readFileSync(join(outDir, f)))
@@ -38,4 +47,5 @@ function offlineFiles(): Plugin {
 export default defineConfig({
   plugins: [react(), offlineFiles()],
   base: '/museum-wars/',
+  define: { __APP_VERSION__: JSON.stringify(version) },
 })

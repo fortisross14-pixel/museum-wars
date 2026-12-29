@@ -5,6 +5,7 @@
    layoutVersion to know when to rebuild meshes.
    ============================================================ */
 import type { GameState, Toast } from '../data/types';
+import { onVault, writeFile, readFile, allFiles, flushAndCheck, closing, mergeWith } from './vault';
 
 const SAVE_KEYS = { sandbox: 'museum-tycoon-save-v1', scenario: 'museum-tycoon-campaign-v2' } as const;
 const PROGRESS_KEY = 'museum-tycoon-campaign-progress-v2';
@@ -77,13 +78,22 @@ export function dismissToast(id: number) {
   if (i >= 0) { fx.toasts.splice(i, 1); notify(); }
 }
 
-/* --- persistence ---------------------------------------------- */
-/** write the game to this browser. Returns false when storage is full or blocked. */
+/* --- persistence (the storing itself is in vault.ts) ---------- */
+onVault(notify);
+/** hand the game to the vault. Returns false when there is nothing to save. */
 export function saveGame(): boolean {
   if (!state || !state.started) return false;
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  try { localStorage.setItem(saveKey(state.mode, state.scenarioId), JSON.stringify(state)); return true; } catch { return false; }
+  writeFile(saveKey(state.mode, state.scenarioId), JSON.stringify(state));
+  return true;
 }
+/** save and read the save back: true only when it is certainly stored */
+export async function saveNow(): Promise<boolean> {
+  if (!saveGame()) return !state;
+  return flushAndCheck(saveKey(state!.mode, state!.scenarioId));
+}
+/** the page is being hidden or closed */
+export function saveOnLeave() { saveGame(); closing(); }
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** save shortly after a change, so arranging the museum while paused is never lost */
 export function scheduleSave() {
@@ -91,31 +101,56 @@ export function scheduleSave() {
   saveTimer = setTimeout(() => { saveTimer = null; saveGame(); }, 1500);
 }
 /** the raw saved text for a mode (and campaign museum), or null when there is none */
-export function readSave(mode: Mode = 'sandbox', scenarioId?: string | null): string | null {
-  try { return localStorage.getItem(saveKey(mode, scenarioId)); } catch { return null; }
-}
+export const readSave = (mode: Mode = 'sandbox', scenarioId?: string | null): string | null => readFile(saveKey(mode, scenarioId));
 /** keep a copy of the current save before a new museum overwrites it */
 export function backupSave(mode: Mode = 'sandbox', scenarioId?: string | null) {
+  const raw = readSave(mode, scenarioId);
+  if (raw) writeFile(saveKey(mode, scenarioId) + '.bak', raw);
+}
+
+/* --- every museum in one file, to carry to another device ------- */
+const KIND = 'museum-wars-saves';
+export const exportSaves = () => JSON.stringify({ kind: KIND, made: new Date().toISOString(), files: allFiles() });
+/** returns how many museums came in, or 0 when the file is not one of ours */
+export function importSaves(text: string): number {
   try {
-    const raw = localStorage.getItem(saveKey(mode, scenarioId));
-    if (raw) localStorage.setItem(saveKey(mode, scenarioId) + '.bak', raw);
-  } catch { /* ignore */ }
+    const p = JSON.parse(text) as { kind?: string; files?: { key: string; text: string }[] };
+    if (p.kind !== KIND || !Array.isArray(p.files)) return 0;
+    let n = 0;
+    for (const f of p.files) {
+      if (typeof f?.key !== 'string' || typeof f.text !== 'string' || !f.key.startsWith('museum-tycoon-')) continue;
+      if (typeof JSON.parse(f.text) !== 'object') continue;
+      if (f.key === PROGRESS_KEY) { writeFile(f.key, mergeProgress(readFile(f.key) ?? '{}', f.text)); continue; }
+      if (f.key.endsWith('.bak')) continue;
+      const mine = readFile(f.key);
+      if (mine && mine !== f.text) writeFile(f.key + '.bak', mine);
+      writeFile(f.key, f.text); n++;
+    }
+    notify();
+    return n;
+  } catch { return 0; }
 }
 
 /* --- campaign progress: stars earned in each museum -------------- */
 export interface ScenarioResult { stars: number; days: number[]; }
-export function readProgress(): Record<string, ScenarioResult> {
-  try {
-    const p = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}') as Record<string, ScenarioResult>;
-    return p && typeof p === 'object' ? p : {};
-  } catch { return {}; }
+type Progress = Record<string, ScenarioResult>;
+const parseProgress = (raw: string | null): Progress => {
+  try { const p = JSON.parse(raw ?? '{}') as Progress; return p && typeof p === 'object' ? p : {}; } catch { return {}; }
+};
+/** stars from two devices or windows: keep the better of each */
+function mergeProgress(a: string, b: string): string {
+  const out = parseProgress(a);
+  for (const [id, r] of Object.entries(parseProgress(b))) if (!out[id] || r.stars > out[id].stars) out[id] = r;
+  return JSON.stringify(out);
 }
+mergeWith(PROGRESS_KEY, mergeProgress);
+export const readProgress = (): Progress => parseProgress(readFile(PROGRESS_KEY));
 /** record stars earned; a museum never loses stars it already has */
 export function writeProgress(id: string, r: ScenarioResult) {
   const all = readProgress();
   const old = all[id];
   if (!old || r.stars >= old.stars) all[id] = r;
-  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+  writeFile(PROGRESS_KEY, JSON.stringify(all));
 }
 
 /* --- UI state shared by React and the 3D view (never saved) ---- */
@@ -129,7 +164,10 @@ export interface Placing {
   decorId?: string;
   uid?: number;
   rot?: number;           // quarter turns, for floor furniture
+  /** a stand bought for this piece, which goes into it at once */
+  thenArt?: string;
 }
+export type RevealHow = 'auction' | 'gift' | 'loan' | 'dig' | 'event';
 export type Modal =
   | null
   | { type: 'rent'; roomId: string }
@@ -139,6 +177,8 @@ export type Modal =
   | { type: 'settings' }
   | { type: 'level' }
   | { type: 'needStand'; artId: string }
+  /** a new piece arrives: unwrap it with some ceremony */
+  | { type: 'reveal'; artId: string; how: RevealHow }
   | { type: 'move'; buildingId: string };
 
 export const ui = {

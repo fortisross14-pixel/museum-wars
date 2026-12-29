@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { S, ui, setUi, toast } from '../engine/store';
 import {
   stats, fmt, building, setTicket, startMarketing, setTheme, setFinish, setLighting, canClose, closeRoom,
-  canRent, moveCost, startExpedition, acceptLoanRequest, declineLoanRequest, autoPlace, checkProgress, setAutoTicket, roomRent,
+  canRent, moveCost, autoPlace, checkProgress, setAutoTicket, roomRent,
   needsStand, hireStaff, staffTrouble, staffPlace, RESEARCH_ALL, startResearch, fairTicket, ROLE_IDS,
 } from '../engine/game';
 import {
@@ -20,13 +20,14 @@ import { rulesOf } from '../engine/scenario';
 import { BUILDINGS } from '../data/buildings';
 import { DECOR, FLOORS, WALLS, LIGHTING, PERIOD_POINTS } from '../data/decor';
 import { STYLES, STYLE_IDS, placementKind, RARITY_BANDS } from '../data/styles';
-import { HOUSES, HOUSE_BY_ID, SITES, SITE_BY_ID, DIG_TIERS, UNLOCK, LEAGUE_NAME, DONOR_MOODS, ROLES } from '../data/world';
+import { UNLOCK, LEAGUE_NAME, ROLES } from '../data/world';
 import type { League } from '../data/world';
 import type { Artifact, OwnedPiece, StyleId, Staffer } from '../data/types';
+import { Acquire } from './acquire';
 import { ArtThumb, DecorThumb, RarityTag, StyleTag, Stars, Bar } from './common';
 
 const TITLES: Record<string, string> = {
-  collection: 'Collection', decor: 'Decorate', acquire: 'Acquire', museum: 'Museum', rank: 'Rankings', room: 'Room',
+  collection: 'Collection', decor: 'Decorate', acquire: 'Get new art', museum: 'Museum', rank: 'Rankings', room: 'Room',
 };
 
 export function Panel() {
@@ -40,7 +41,7 @@ export function Panel() {
       <div className="panel-body">
         {id === 'collection' && <Collection />}
         {id === 'decor' && <Decorate />}
-        {id === 'acquire' && <Acquire />}
+        {id === 'acquire' && <Acquire key={ui.tab ?? ''} />}
         {id === 'museum' && <Museum />}
         {id === 'rank' && <Rankings />}
         {id === 'room' && <RoomSettings />}
@@ -387,178 +388,6 @@ function RoomSettings() {
       <button className="btn wide ghost" disabled={!!closable} onClick={() => { closeRoom(roomId); setUi({ panel: null }); }}>
         {closable ?? `Give up this room (saves ${fmt(roomRent(roomId))}/wk)`}
       </button>
-    </>
-  );
-}
-
-/* ------------------------------------------------------------
-   ACQUIRE
-   ------------------------------------------------------------ */
-function Acquire() {
-  const s = S();
-  const ready = s.expeditions.filter(e => e.returnDay <= s.day).length;
-  const [tab, setTab] = useState<'auction' | 'donor' | 'dig' | 'loan'>(
-    s.sales.length ? 'auction' : s.donations.length ? 'donor' : ready ? 'dig' : s.loanRequests.length ? 'loan' : 'auction');
-  return (
-    <>
-      <Tabs value={tab} onChange={setTab} tabs={[
-        ['auction', 'Auctions', s.sales.length], ['donor', 'Donors', s.donations.length],
-        ['dig', 'Digs', ready], ['loan', 'Lend', s.loanRequests.length]]} />
-      {tab === 'auction' && <Auctions />}
-      {tab === 'donor' && <Donors />}
-      {tab === 'dig' && <Digs />}
-      {tab === 'loan' && <Loans />}
-    </>
-  );
-}
-
-function Auctions() {
-  const s = S();
-  if (rulesOf(s)?.noAuctions) return <Empty>The auction houses will not deal with you here. Try donors and expeditions.</Empty>;
-  return (
-    <div className="list">
-      {s.sales.map(sale => {
-        const h = HOUSE_BY_ID[sale.houseId];
-        return (
-          <div key={sale.id} className="card">
-            <div className="row gap8">
-              <div className="grow">
-                <b>{h.name}</b>
-                <div className="small muted">{sale.day + 1 - s.day > 0 ? 'Open today and tomorrow' : 'Last day'}{h.fee ? ` · entry ${fmt(h.fee)}` : ' · free entry'}</div>
-                {s.money < h.fee && <div className="small bad-text">You need {fmt(h.fee - s.money)} more for the entry fee.</div>}
-              </div>
-              <button className="btn primary" disabled={s.money < h.fee}
-                onClick={() => setUi({ modal: { type: 'auction', saleId: sale.id }, panel: null, selected: null })}>Attend</button>
-            </div>
-            <div className="row gap6">
-              {sale.lots.map(id => <ArtThumb key={id} art={art(id)} size={56} />)}
-            </div>
-          </div>
-        );
-      })}
-      {HOUSES.filter(h => !s.sales.some(x => x.houseId === h.id)).map(h => {
-        const locked = s.level < h.levelReq;
-        const next = h.every - (s.day % h.every);
-        return (
-          <div key={h.id} className={'card quiet' + (locked ? ' locked' : '')}>
-            <b>{h.name}</b>
-            <div className="small muted">{locked ? `Opens to you at level ${h.levelReq}` : `Next sale in ${next} day${next > 1 ? 's' : ''}`}</div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Donors() {
-  const s = S();
-  if (!s.donations.length) return <Empty>No donors at the door. They turn up every few days, more often as your name grows.</Empty>;
-  return (
-    <div className="list">
-      {s.donations.map(o => {
-        const a = art(o.artId);
-        return (
-          <div key={o.id} className="card">
-            <div className="row gap8">
-              <ArtThumb art={a} />
-              <div className="grow">
-                <b>{o.donor}</b>
-                <div className="small">{a.name}</div>
-                <div className="row gap4 wrap"><RarityTag art={a} /><StyleTag art={a} /></div>
-              </div>
-              <button className="btn primary" onClick={() => setUi({ modal: { type: 'charm', offerId: o.id }, panel: null, selected: null })}>Meet</button>
-            </div>
-            <div className="small muted">“{DONOR_MOODS.find(m => m.id === o.mood)?.line}” · {o.expiresDay - s.day + 1} days left</div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function Digs() {
-  const s = S();
-  const [site, setSite] = useState(SITES[0].id);
-  if (s.level < UNLOCK.expeditions) return <Empty>Expeditions unlock at level {UNLOCK.expeditions}.</Empty>;
-  return (
-    <>
-      <div className="list">
-        {s.expeditions.map(e => {
-          const sd = SITE_BY_ID[e.siteId], left = e.returnDay - s.day;
-          return (
-            <div key={e.id} className="card">
-              <div className="row gap8">
-                <span className="big-ico">{sd.icon}</span>
-                <div className="grow"><b>{sd.name}</b><div className="small muted">{DIG_TIERS[e.tier].name}</div></div>
-                {left <= 0
-                  ? <button className="btn primary" onClick={() => setUi({ modal: { type: 'dig', expId: e.id }, panel: null, selected: null })}>Dig!</button>
-                  : <span className="small muted">{left} day{left > 1 ? 's' : ''} out</span>}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <h3>Send a team</h3>
-      {s.expeditions.length >= 2 && <div className="note">Both teams are out. Wait for one to come back.</div>}
-      <div className="grid sites">
-        {SITES.map(sd => (
-          <button key={sd.id} className={'tile' + (site === sd.id ? ' on' : '')} onClick={() => setSite(sd.id)}>
-            <span className="theme-ico">{sd.icon}</span><b>{sd.name}</b>
-            <span className="small" style={{ color: STYLES[sd.style].color }}>{STYLES[sd.style].name}</span>
-          </button>
-        ))}
-      </div>
-      <div className="list">
-        {DIG_TIERS.map((t, i) => {
-          const locked = s.level < t.levelReq;
-          const top = RARITY_BANDS[t.weights.reduce((best, w, j) => (w > 0 ? j : best), 0)];
-          return (
-            <div key={i} className={'card' + (locked ? ' locked' : '')}>
-              <div className="row gap8">
-                <div className="grow">
-                  <b>{t.name}</b>
-                  <div className="small muted">{locked ? `Level ${t.levelReq}` : `${t.days} days · up to `}
-                    {!locked && <b style={{ display: 'inline', color: 'var(--ink)' }}>{top.name}</b>}
-                    {!locked && s.money < t.cost && <span className="bad-text"> · need {fmt(t.cost - s.money)} more</span>}</div>
-                </div>
-                <button className="btn primary" disabled={locked || s.money < t.cost || s.expeditions.length >= 2}
-                  onClick={() => startExpedition(site, i)}>{fmt(t.cost)}</button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
-function Loans() {
-  const s = S();
-  if (s.level < UNLOCK.loans) return <Empty>Lending pieces to other museums unlocks at level {UNLOCK.loans}.</Empty>;
-  return (
-    <>
-      {!s.loanRequests.length && <Empty>No requests right now. You can also tap any piece and choose “Rent out”.</Empty>}
-      <div className="list">
-        {s.loanRequests.map(r => {
-          const a = art(r.artId);
-          return (
-            <div key={r.id} className="card">
-              <div className="row gap8">
-                <ArtThumb art={a} />
-                <div className="grow">
-                  <b>{r.museum}</b>
-                  <div className="small">wants {a.name}</div>
-                  <div className="small muted">{r.days} days · pays <b className="good-text">{fmt(r.fee)}</b></div>
-                </div>
-              </div>
-              <div className="row gap6">
-                <button className="btn primary" onClick={() => acceptLoanRequest(r.id)}>Lend it</button>
-                <button className="btn ghost" onClick={() => declineLoanRequest(r.id)}>Decline</button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
     </>
   );
 }

@@ -72,7 +72,7 @@ export const RESEARCH: ResearchDef[] = [
   { id: 'conservation', name: 'Conservation Science', icon: '🧪', cost: 120, blurb: 'Pieces on show wear 40% more slowly.' },
   { id: 'crowds', name: 'Visitor Studies', icon: '🧭', cost: 100, blurb: 'Better signage and routes: 6% more visitors.' },
   { id: 'marketing', name: 'Audience Research', icon: '📣', cost: 100, blurb: 'Word of mouth settles 8 points higher.' },
-  { id: 'fieldwork', name: 'Field Methods', icon: '⛏', cost: 110, blurb: 'Two extra digs on every expedition.' },
+  { id: 'fieldwork', name: 'Field Methods', icon: '⛏️', cost: 110, blurb: 'Two extra digs on every expedition.' },
   { id: 'provenance', name: 'Provenance Archive', icon: '📚', cost: 150, blurb: 'Donors call more often, and trust you more.' },
 ];
 /** period settings for each tradition are added by the decor catalogue */
@@ -140,10 +140,10 @@ export interface SiteDef {
   id: string; name: string; style: StyleId; icon: string; blurb: string;
 }
 export const SITES: SiteDef[] = [
-  { id: 'nile', name: 'Nile Valley', style: 'egyptian', icon: '🏜', blurb: 'Tombs under the sand.' },
-  { id: 'aegean', name: 'Aegean Coast', style: 'classical', icon: '🏛', blurb: 'Sunken temples and villas.' },
+  { id: 'nile', name: 'Nile Valley', style: 'egyptian', icon: '🏜️', blurb: 'Tombs under the sand.' },
+  { id: 'aegean', name: 'Aegean Coast', style: 'classical', icon: '🏛️', blurb: 'Sunken temples and villas.' },
   { id: 'abbey', name: 'Northern Abbeys', style: 'medieval', icon: '🏰', blurb: 'Ruined cloisters and crypts.' },
-  { id: 'silk', name: 'Silk Road', style: 'asian', icon: '⛰', blurb: 'Caravan towns and cave shrines.' },
+  { id: 'silk', name: 'Silk Road', style: 'asian', icon: '⛰️', blurb: 'Caravan towns and cave shrines.' },
   { id: 'yucatan', name: 'Yucatán Jungle', style: 'precolumbian', icon: '🌴', blurb: 'Pyramids under the canopy.' },
   { id: 'persia', name: 'Persian Plateau', style: 'islamic', icon: '🕌', blurb: 'Lost palaces and bazaars.' },
 ];

@@ -112,7 +112,7 @@ export const jumpAmount = (lot: Lot) => nice(lot.ask + step(lot.ask) * 3);
 /** a readable "tell" for each rival: how close to their limit they are */
 export function bidderMood(lot: Lot, i: number): string {
   const b = lot.bidders[i];
-  if (b.out || b.ceiling < lot.ask) return '🏳';
+  if (b.out || b.ceiling < lot.ask) return '🏳️';
   const r = lot.ask / b.ceiling;
   return r < 0.6 ? '😎' : r < 0.82 ? '🤔' : '😰';
 }

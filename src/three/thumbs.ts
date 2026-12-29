@@ -4,6 +4,7 @@
    once with a tiny offscreen renderer and cached as data URLs.
    ============================================================ */
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Artifact, DecorDef } from '../data/types';
 import { paintingCanvas } from './paintings';
 import { buildFloorArt } from './models';
@@ -27,6 +28,10 @@ function ensure() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
   scene = new THREE.Scene();
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.7;
+  pm.dispose();
   scene.add(new THREE.HemisphereLight(0xffffff, 0xd8cbb8, 1.9));
   const sun = new THREE.DirectionalLight(0xfff1dc, 2.0);
   sun.position.set(3, 6, 5);
