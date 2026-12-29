@@ -31,12 +31,14 @@ import { ArtThumb, RarityTag, StyleTag, Stars, Bar, Modal, DecorThumb } from './
 import { useGame } from './useGame';
 import { Panel, SkillDots } from './panels';
 import { AuctionGame, CharmGame, DigGame } from './minigames';
+import { PracticeRoom } from './practice';
+import { practice } from '../engine/practice';
 import { SaveBox, VersionBox, VaultDoor, SaveTrouble } from './savebox';
 import { vault, openVault } from '../engine/vault';
 import { Reveal } from './reveal';
 import { EventScene } from './eventscene';
 import { Num, Letters, Words } from './motion';
-import { putOnShow, furnish, toGallery, roomFor, placeFor, startBuild } from './actions';
+import { putOnShow, furnish, toGallery, roomFor, placeFor, startBuild, enterPractice } from './actions';
 import { BuildBar, PurposeModal, RentModal } from './builder';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
 import { installState, onInstallChange, promptInstall } from './install';
@@ -71,10 +73,13 @@ export default function App() {
         else if (!m) setUi({ placing: null, selected: null, panel: null });
         return;
       }
+      if (practice() && e.key !== 'Enter') return;                // no clock to run there, and nothing to turn
       if (ui.modal || S().eventCard || S().gameOver) return;      // minigames handle their own keys
       if (ui.build && (e.key === ' ' || /^[0-9]$/.test(e.key))) return;      // the clock is stopped while building
       if (ui.placing && ui.placing.what !== 'staff') {
         if (e.key === 'r' || e.key === 'R') { view.turnHeld(); return; }
+        // the card just picked keeps the focus: Enter there means Place, not pick it again
+        if (e.key === 'Enter' && (e.target as HTMLElement).matches('.hang-card.on')) { e.preventDefault(); view.placeHeld(); return; }
         if (e.key === 'Enter') { if ((e.target as HTMLElement).tagName !== 'BUTTON') view.placeHeld(); return; }
       }
       if (e.key === ' ') {
@@ -120,7 +125,7 @@ export default function App() {
     const narrow = window.innerWidth <= 900;
     const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
     const panel = document.querySelector('.panel')?.getBoundingClientRect();
-    const card = document.querySelector('.sel-card, .build-bar')?.getBoundingClientRect();
+    const card = document.querySelector('.sel-card, .build-bar, .hang-bottom')?.getBoundingClientRect();
     let bottom = 84, right = 0;
     if (panel) { if (narrow) bottom = window.innerHeight - panel.top; else right = window.innerWidth - panel.left; }
     if (card) bottom = Math.max(bottom, window.innerHeight - card.top);
@@ -139,7 +144,8 @@ export default function App() {
       <canvas ref={canvasRef} className="view" />
       {!live && <Title />}
       {live && !started && <StarterPick />}
-      {started && <>
+      {started && practice() && <PracticeRoom />}
+      {started && !practice() && <>
         <TopBar />
         <SideInfo />
         <ViewControls />
@@ -188,6 +194,10 @@ function TitleMenu() {
         <button className="mode-card" onClick={() => setView('sandbox')}>
           <span className="mode-ico">🧱</span>
           <span><b>Sandbox</b><small>Free play, from the corner shop to the palace.</small></span>
+        </button>
+        <button className="mode-card" onClick={enterPractice}>
+          <span className="mode-ico">🖼️</span>
+          <span><b>Practice room <em className="new-tag">New</em></b><small>Twelve pictures, eight places. Hang them so they speak to each other.</small></span>
         </button>
         <InstallButton quiet />
         {more ? <><SaveBox /><VersionBox /></> : <button className="link center-text" onClick={() => setMore(true)}>Saves and version</button>}

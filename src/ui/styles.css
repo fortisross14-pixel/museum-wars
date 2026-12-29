@@ -798,3 +798,54 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
 }
 @media (max-width: 520px) { .uses { grid-template-columns: 1fr; gap: 6px; } .use { padding: 7px; } .use > i { width: 34px; height: 34px; } .dock button { padding: 6px 0; } }
 @media (prefers-reduced-motion: reduce) { .build-bar { animation: none; } .demo-room, .demo-finger { transition: none; } }
+
+/* ---------- the practice room ---------- */
+.hang-top { align-items: center; justify-content: center; }
+.hang-x { width: 46px; height: 46px; font-size: 19px; font-weight: 800; flex: none; }
+.hang-score { display: flex; align-items: center; gap: 14px; padding: 6px 18px 6px 16px; flex: 0 1 420px; }
+.hang-score > b { font-size: 30px; line-height: 1; min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
+.hang-bar { position: relative; flex: 1; height: 12px; border-radius: 6px; background: var(--paper-2); margin-right: 8px; }
+.hang-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: linear-gradient(90deg, #f7cf6b, var(--gold)); transition: width .45s cubic-bezier(.2, .9, .3, 1); }
+.hang-bar em { position: absolute; top: 50%; transform: translate(-50%, -52%); font-style: normal; font-size: 21px; line-height: 1; color: #cfc6b3; -webkit-text-stroke: 1.5px #fff; paint-order: stroke; }
+.hang-bar em.on { color: #e08a12; animation: hang-star .45s cubic-bezier(.3, 1.8, .5, 1); }
+@keyframes hang-star { from { transform: translate(-50%, -52%) scale(2.2); } }
+.hang-bottom { position: absolute; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(1180px, calc(100vw - 20px)); display: flex; flex-direction: column; gap: 8px; z-index: 5; }
+.hang-hand { display: flex; align-items: center; gap: 12px; background: #2c2a33; color: #fff; border-radius: 18px; padding: 8px 10px; box-shadow: var(--shadow); min-height: 68px; width: min(640px, 100%); align-self: center; }
+.hang-hand .btn { color: var(--ink); min-height: 48px; }
+.hang-hand .btn.place { background: #35c274; border-color: #35c274; color: #07301a; font-weight: 800; min-width: 104px; font-size: 16px; box-shadow: 0 3px 0 #1d8a4d; font-variant-numeric: tabular-nums; }
+.hang-hand .btn.place:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #1d8a4d; }
+.hang-hand .btn.place:disabled { background: #59616c; border-color: #59616c; color: #c9ced6; box-shadow: none; opacity: 1; }
+.hang-say { flex: 1; min-width: 0; padding-left: 4px; } .hang-say b { display: block; line-height: 1.25; } .hang-say small { opacity: .8; }
+.one-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hang-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; min-height: 22px; }
+.hang-chips i { font-style: normal; font-weight: 800; font-size: 12.5px; color: #1f1b2a; border-radius: 10px; padding: 2px 8px; white-space: nowrap; }
+.hang-tray { display: flex; gap: 8px; overflow-x: auto; padding: 8px 6px 6px; margin: 0 -4px; scrollbar-width: none; touch-action: pan-x; }
+.hang-tray::-webkit-scrollbar { display: none; }
+.hang-tray::before, .hang-tray::after { content: ''; margin: auto; }
+.hang-card { position: relative; flex: none; width: 90px; background: var(--paper); border: 2.5px solid transparent; border-radius: 16px; padding: 7px 5px; display: flex; flex-direction: column; align-items: center; box-shadow: var(--shadow); transition: transform .12s, opacity .15s; }
+.hang-card:hover:not(:disabled) { transform: translateY(-3px); }
+.hang-card.on { border-color: var(--ink); transform: translateY(-6px); }
+.hang-card.hung .thumb { opacity: .32; } .hang-card.hung { background: #ded8ca; }
+.hang-card > b { font-size: 15px; line-height: 1.2; margin-top: 3px; }
+.hang-card small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.25; }
+.hang-style { color: var(--ink-soft); } .hang-style i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; }
+.hang-pull { position: absolute; z-index: 1; top: -5px; left: -3px; min-width: 27px; background: var(--ink); color: #fff; font-weight: 800; font-size: 13.5px; border-radius: 11px; padding: 2px 6px; }
+.hang-tie { position: absolute; z-index: 1; top: -5px; right: -3px; font-size: 13px; border-radius: 11px; padding: 2px 6px; }
+.hang-verdict { align-self: center; background: var(--paper); border-radius: 24px; box-shadow: var(--shadow); padding: 14px 20px 18px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; width: min(460px, 100%); animation: pop .3s cubic-bezier(.3, 1.4, .5, 1); }
+.hang-verdict .row { margin-top: 10px; } .hang-verdict .btn { min-height: 46px; }
+.hang-pct { font-size: 40px; line-height: 1; }
+.hang-verdict .star-row i.on { animation: hang-pop .4s cubic-bezier(.3, 1.8, .5, 1) backwards; }
+@keyframes hang-pop { from { transform: scale(0); } }
+.demo-hang { align-items: center; gap: 10px; background: #3d4f6e; }
+.demo-hang .pic { width: 40px; height: 48px; border: 4px solid #d9a93f; border-radius: 3px; position: relative; transition: transform .3s; }
+.demo-hang .gap { width: 32px; height: 48px; border: 2px dashed rgba(255, 255, 255, .35); border-radius: 3px; }
+.demo-hang .cord { position: absolute; left: 50%; top: calc(100% + 8px); width: 52px; height: 9px; border: 3px solid; border-top: 0; border-radius: 0 0 26px 26px; }
+.demo-hang .tag { position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); font-size: 13px; font-weight: 800; color: #fff; white-space: nowrap; }
+@media (max-width: 900px) {
+  .hang-hand { flex-wrap: wrap; border-radius: 16px; min-height: 124px; align-content: space-between; } .hang-hand .held-keys { flex: 1 0 100%; } .hang-hand .held-keys .btn { flex: 1; padding: 8px 6px; } .hang-hand .btn.place { flex: 2; }
+  .hang-score { flex: 1; gap: 10px; padding: 6px 14px 6px 10px; } .hang-score > b { font-size: 26px; min-width: 48px; }
+  .hang-top { flex-wrap: nowrap; }
+}
+@media (max-height: 520px) { .hang-hand { min-height: 58px; flex-wrap: nowrap; } .hang-hand .held-keys { flex: none; } .hang-card .thumb { display: none; } }
+@media (prefers-reduced-motion: reduce) { .hang-bar > i, .hang-card { transition: none; } .hang-bar em.on, .hang-verdict, .hang-verdict .star-row i.on { animation: none; } }
+.new-tag { font-style: normal; font-size: 11px; font-weight: 800; background: var(--accent); color: #fff; border-radius: 8px; padding: 2px 7px; vertical-align: 2px; margin-left: 4px; }

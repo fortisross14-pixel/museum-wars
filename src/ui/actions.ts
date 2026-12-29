@@ -7,6 +7,7 @@ import type { DecorDef, Purpose } from '../data/types';
 import { art } from '../engine/econ';
 import { placementKind } from '../data/styles';
 import { getView } from '../three/view';
+import { openPractice } from '../engine/practice';
 
 /** start putting a piece on show: straight into the player's hand, or to a stand first */
 export function putOnShow(artId: string) {
@@ -53,3 +54,10 @@ export function roomFor(p: Purpose) {
   else setUi({ modal: null, panel: null, selected: null, placing: null, build: 'room', plan: p });
 }
 export const placeFor = (decorId: string) => roomFor(DECOR_BY_ID[decorId]?.rooms?.[0] ?? 'exhibit');
+
+/** open the practice room */
+export function enterPractice() {
+  openPractice();
+  const sec = building().sections[0].id;
+  setUi({ sectionId: sec, focusRoom: roomsIn(sec)[0], panel: null, selected: null, placing: null, modal: null, build: null, draft: null });
+}

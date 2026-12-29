@@ -16,6 +16,7 @@ import { art } from '../engine/econ';
 import { CELL, alongX, roomAt, roomGeo, roomsIn, wallAt } from '../engine/layout';
 import { buildArtObject, buildWallArt } from './models';
 import { STAND_TOP, buildFurniture } from './furniture';
+import { PLACES, PLACE_W, placeAt, practice } from '../engine/practice';
 
 type Point = { x: number; z: number };
 export interface HandHost {
@@ -29,7 +30,7 @@ export interface HandHost {
   /** screen position of a point, in the same pixels as pointer events */
   screen(v: THREE.Vector3): { x: number; y: number };
   sideRot: Record<Side, number>;
-  scaleFor(o: THREE.Object3D, artId: string): void;
+  scaleFor(o: THREE.Object3D, artId: string, span: number): void;
   /** the thing as it stands in the museum, while it is being moved */
   standing(uid: number): THREE.Object3D | undefined;
 }
@@ -122,9 +123,9 @@ export class Hand {
       if (pl.what === 'art' && pl.artId) {
         const a = art(pl.artId);
         this.kind = placementKind(a);
-        this.span = this.kind === 'wall' ? wallSpan(a) : 1;
+        this.span = this.kind !== 'wall' ? 1 : practice() ? PLACE_W : wallSpan(a);
         this.model = this.kind === 'wall' ? buildWallArt(a) : buildArtObject(a);
-        this.host.scaleFor(this.model, pl.artId);
+        this.host.scaleFor(this.model, pl.artId, this.span);
       } else if (this.def) {
         this.kind = this.def.kind; this.span = 1;
         this.model = buildFurniture(this.def);
@@ -147,6 +148,9 @@ export class Hand {
   private lift() { return { uid: this.pl?.what === 'decor-move' ? this.pl.uid : undefined, artId: this.pl?.what === 'art' ? this.pl.artId : undefined }; }
   /** free places for it, those in the room on screen if there are any */
   private free(): Spot[] {
+    const p = practice();
+    // the practice room has its own places; a taken one can be had by changing over
+    if (p) return Array.from({ length: PLACES }, (_, i) => ({ type: 'wall' as const, ...placeAt(i), side: placeAt(i).side!, span: PLACE_W }));
     const sec = ui.sectionId, l = this.lift();
     let all: Spot[] = [];
     if (this.kind === 'slot') all = this.pl?.artId ? slotSpots(sec, floorSize(art(this.pl.artId))) : [];
@@ -166,6 +170,12 @@ export class Hand {
   }
   /** find it a place: where it is, or the nearest that will do, or somewhere sensible in the room */
   private settle() {
+    const p = practice();
+    if (p) {
+      const own = p.row.indexOf(this.pl?.artId ?? ''), gap = p.row.indexOf(null);
+      this.put(this.free()[own >= 0 ? own : Math.max(0, gap)], null);
+      return;
+    }
     const from = this.at;
     if (from && this.kind === 'floor') { this.floorTo(from, false); if (this.ok || this.pl?.turned) return; }
     const g = roomGeo(ui.focusRoom), aim: Point = from ?? { x: g.cx, z: g.cz };
@@ -240,7 +250,7 @@ export class Hand {
   aim(e: { clientX: number; clientY: number }, ray: THREE.Raycaster, ground: Point | null): string | null {
     const g = ground && this.grab ? { x: ground.x + this.grab.x, z: ground.z + this.grab.z } : ground;
     if (this.kind === 'floor') { if (g) this.floorTo(g); return null; }
-    if (this.kind === 'wall') {
+    if (this.kind === 'wall' && !practice()) {
       const hit = this.host.wallHit(ray);
       if (hit) { this.wallTo(hit.roomId, hit.side, hit.at); return null; }
       if (this.grab) return null;
@@ -251,6 +261,7 @@ export class Hand {
       if (d < bestD) { bestD = d; best = sp; }
     }
     if (best) { this.put(best, null); return null; }
+    if (practice()) return null;
     const sec = this.host.section(), room = ground && sec ? roomAt(sec, Math.floor(ground.x / CELL) * CELL, Math.floor(ground.z / CELL) * CELL) : null;
     return room && room !== ui.focusRoom ? room : null;
   }
@@ -323,9 +334,15 @@ export class Hand {
     }
     this.say(why);
   }
+  /** which place of the practice room it is at */
+  private place(): number | undefined {
+    const sp = this.spot;
+    if (!practice() || sp?.type !== 'wall') return undefined;
+    return this.free().findIndex(q => q.type === 'wall' && q.side === sp.side && q.x === sp.x && q.z === sp.z);
+  }
   private say(why: string | null) {
-    const now = this.pl && this.pl.what !== 'staff' ? { ok: this.ok, why, room: this.spot?.roomId ?? null } : null, was = ui.aim;
-    if (was?.ok === now?.ok && was?.why === now?.why && was?.room === now?.room) return;
+    const now = this.pl && this.pl.what !== 'staff' ? { ok: this.ok, why, room: this.spot?.roomId ?? null, place: this.place() } : null, was = ui.aim;
+    if (was?.ok === now?.ok && was?.why === now?.why && was?.room === now?.room && was?.place === now?.place) return;
     setUi({ aim: now });
   }
   /** the grid on the floor and the clear ground in front of doorways, or the free places on stands */

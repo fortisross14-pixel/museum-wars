@@ -292,6 +292,8 @@ export interface GameState {
   version: number;
   museumName: string;
   started: boolean;               // false until the starter pick is done
+  /** the practice room's throwaway museum: no clock, and never saved */
+  practice?: true;
   money: number;
   day: number;                    // 1-based
   clock: number;                  // 0..1 through the current day

@@ -226,5 +226,15 @@ export const BUILDINGS: BuildingDef[] = [
   },
 ];
 
+/** one square room to practise hanging in: not a place anyone can rent */
+export const PRACTICE_ROOM: BuildingDef = {
+  id: 'practice', name: 'Practice Room', district: 'Old Quarter', blurb: '',
+  footfall: 1, levelReq: 1, deposit: 0, ground: '#a9c48f', wallCost: 0,
+  sections: [{
+    id: 'practice-g', name: 'Practice Room', kind: 'floor',
+    lots: lots([{ id: 'practice-room', name: 'Practice Room', rent: 0, rects: [{ x: 0, z: 0, w: 3, d: 3 }], entry: [1, 2, 'S'] }], []),
+  }],
+};
+
 export const BUILDING_BY_ID: Record<string, BuildingDef> =
-  Object.fromEntries(BUILDINGS.map(b => [b.id, b]));
+  Object.fromEntries([...BUILDINGS, PRACTICE_ROOM].map(b => [b.id, b]));

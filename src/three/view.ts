@@ -9,7 +9,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Side, SectionDef, Placement, DecorDef, RoomState, Staffer } from '../data/types';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, slotOffsets } from '../data/decor';
 import { PURPOSES } from '../data/rooms';
-import { STYLES, wallSpan } from '../data/styles';
+import { practice, judge, placeAt, shownRow, hangAt } from '../engine/practice';
+import { Chain } from './chain';
+import { STYLES } from '../data/styles';
 import { S, hasState, ui, setUi, getLayoutVersion, fx, toast } from '../engine/store';
 import type { Placing, Selection } from '../engine/store';
 import {
@@ -123,7 +125,7 @@ function sizeOf(obj: THREE.Object3D): THREE.Vector3 {
 /** a painting fills the wall spaces it covers, without touching the ceiling */
 function paintingScale(obj: THREE.Object3D, span: number): number {
   const v = sizeOf(obj);
-  return Math.min((span - 0.14) / Math.max(0.1, v.x), 1.8 / Math.max(0.1, v.y), [1.3, 2.5, 3.6][Math.min(2, span - 1)]);
+  return Math.min((span - 0.14) / Math.max(0.1, v.x), 1.8 / Math.max(0.1, v.y), 1.3 + 1.2 * Math.min(1.92, span - 1));
 }
 /** a piece is sized to suit the stand it is on */
 function objectScale(obj: THREE.Object3D, standId: string): number {
@@ -339,7 +341,7 @@ export class MuseumView {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG, this.bits.mesh, this.builder.group, this.hand.group);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG, this.bits.mesh, this.builder.group, this.hand.group, this.chain.group);
     studio(this.renderer, this.scene, this.hemi, this.sun);
 
     canvas.addEventListener('pointerdown', this.onDown);
@@ -379,6 +381,7 @@ export class MuseumView {
 
   /* ---------------- public controls ---------------- */
   rotate(dir: number) {
+    if (practice()) return;         // both walls stay in sight there
     this.rotIndex += dir;
     this.updateWallTargets();
     this.markersDirty = true;       // markers depend on which walls are up
@@ -429,7 +432,7 @@ export class MuseumView {
   focus(roomId: string, snap = false) {
     const g = roomGeo(roomId);
     this.targetGoal.set(g.cx, 0.6, g.cz);
-    this.zoomGoal = this.fitZoom((g.maxX - g.minX) + (g.maxZ - g.minZ), 0);
+    this.zoomGoal = this.fitZoom((g.maxX - g.minX) + (g.maxZ - g.minZ), practice() ? -1.2 : 0);
     this.userMoved = false;
     if (snap) {
       this.target.copy(this.targetGoal); this.zoom = this.zoomGoal;
@@ -505,7 +508,7 @@ export class MuseumView {
       this.buildSection(section, sectionChanged);
       this.builtLayout = lv; this.builtSection = section.id; this.builtBuilding = b.id;
       this.builtFocus = ''; this.markersDirty = true; this.selDirty = true;
-      if (sectionChanged) { this.clearAgents(); this.camRoom = ''; }
+      if (sectionChanged) { this.clearAgents(); this.camRoom = ''; if (practice()) this.rotIndex = 0; }
       else for (const a of this.agents) a.path.length = Math.min(a.path.length, 1);
     }
     if (this.builtFocus !== ui.focusRoom) {
@@ -531,6 +534,7 @@ export class MuseumView {
     if (this.markersDirty || this.builtPlacing !== ui.placing) {
       this.builtPlacing = ui.placing; this.markersDirty = false; this.refreshHeld();
     }
+    this.chain.sync(rebuilt);
     if (this.selDirty || this.builtSel !== ui.selected) {
       this.builtSel = ui.selected; this.selDirty = false; this.refreshSelection();
     }
@@ -938,9 +942,39 @@ export class MuseumView {
       return { x: r.left + (p.x + 1) / 2 * r.width, y: r.top + (1 - p.y) / 2 * r.height };
     },
     sideRot: SIDE_ROT,
-    scaleFor: (o, artId) => { const a = art(artId); if (a.type === 'Painting') o.scale.setScalar(paintingScale(o, wallSpan(a))); else o.scale.setScalar(objectScale(o, 'pedestal')); },
+    scaleFor: (o, artId, span) => { if (art(artId).type === 'Painting') o.scale.setScalar(paintingScale(o, span)); else o.scale.setScalar(objectScale(o, 'pedestal')); },
     standing: uid => this.selIndex.get('d' + uid),
   });
+  /** the cords between the pictures, in the practice room */
+  private chain = new Chain({
+    at: (i, y) => { const p = placeAt(i); return this.wallPoint(p.x, p.z, p.side!, p.span!, y); },
+    out: i => { const { side } = placeAt(i); return new THREE.Vector3(-DX[side!], 0, -DZ[side!]); },
+    turn: i => SIDE_ROT[placeAt(i).side!],
+    standing: id => this.selIndex.get('a' + id),
+    pixel: () => this.zoom / Math.max(1, this.canvas.clientHeight),
+    still,
+  });
+  /** the hung picture nearest to a tap in the practice room */
+  private hungUnder(e: PointerEvent): string | null {
+    const r = this.canvas.getBoundingClientRect();
+    let best: string | null = null, near = 58;
+    shownRow().forEach((id, i) => {
+      if (!id) return;
+      const p = placeAt(i), v = this.wallPoint(p.x, p.z, p.side!, p.span!, 1.4).project(this.camera);
+      const d = Math.hypot(r.left + (v.x + 1) / 2 * r.width - e.clientX, r.top + (1 - v.y) / 2 * r.height - e.clientY);
+      if (d < near) { near = d; best = id; }
+    });
+    return best;
+  }
+  /** one place is counted: its picture jumps and says what it brought in */
+  count(place: number, worth: number) {
+    const id = shownRow()[place], o = id && this.selIndex.get('a' + id), at = placeAt(place);
+    if (!o) return;
+    const v = this.wallPoint(at.x, at.z, at.side!, at.span!, 1.4);
+    this.pop(String(worth), v.x - DX[at.side!] * 0.3, v.z - DZ[at.side!] * 0.3, '#fff3c4', 1.9);
+    if (!still()) this.drops.push({ o, t: 0.1, scale: o.scale.clone(), y: o.position.y, wall: true, dust: 0 });
+  }
+
   private refreshHeld() {
     this.disposeGroup(this.markers);
     const pl = ui.placing;
@@ -1007,6 +1041,7 @@ export class MuseumView {
       m.opacity = 0.42 + Math.sin(this.markerPulse * 5) * 0.16;
     }
     this.hand.step(dt);
+    this.chain.step(dt);
     // sunlight drifts through the day: pale at opening, golden towards closing time
     const s = S();
     const t = s.clock;
@@ -1025,7 +1060,7 @@ export class MuseumView {
     this.stepDrops(dt);
     this.bits.step(dt);
 
-    const scale = fx.hold || s.gameOver ? 0 : s.speed === 0 ? 0 : Math.min(2.2, 0.8 + s.speed * 0.35);
+    const scale = practice() ? 1.6 : fx.hold || s.gameOver ? 0 : s.speed === 0 ? 0 : Math.min(2.2, 0.8 + s.speed * 0.35);
     this.staffSyncIn -= dt;
     if (this.staffSyncIn <= 0) { this.staffSyncIn = 0.4; this.syncStaff(); }
     if (this.ring) this.ring.scale.setScalar(1 + Math.sin(this.markerPulse * 5) * 0.08);
@@ -1209,7 +1244,8 @@ export class MuseumView {
     if (!g.tiles.has(startTile)) return;
     // things worth looking at in this section
     const inSection = new Set(roomsIn(g.section.id).filter(g.open));
-    const spots: { tile: string; face: number; wall?: boolean }[] = [];
+    const drill = practice(), worth = drill && judge(shownRow()).each;
+    const spots: { tile: string; face: number; wall?: boolean; draw?: number }[] = [];
     const standsSeen = new Set<number>();
     for (const p of s.pieces) {
       const pl = p.placement;
@@ -1220,7 +1256,7 @@ export class MuseumView {
         // a step back from the wall, to take it in
         const x = pl.x + (along ? half : 0), z = pl.z + (along ? 0 : half), back = tkey(x - SX[pl.side!], z - SZ[pl.side!]);
         const k = g.tiles.get(back)?.room === pl.roomId ? back : tkey(x, z);
-        if (g.tiles.has(k)) spots.push({ tile: k, face: Math.atan2(DX[pl.side!], DZ[pl.side!]), wall: true });
+        if (g.tiles.has(k)) spots.push({ tile: k, face: Math.atan2(DX[pl.side!], DZ[pl.side!]), wall: true, draw: worth ? worth[shownRow().indexOf(p.artId)] ** 2 : 1 });
       } else if (pl.kind === 'slot' && !standsSeen.has(pl.uid!)) {
         standsSeen.add(pl.uid!);
         const d = s.decor.find(x => x.uid === pl.uid);
@@ -1233,7 +1269,8 @@ export class MuseumView {
     const want = spots.length ? 2 + Math.floor(Math.random() * 3) : 2;
     for (let i = 0; i < want; i++) {
       if (spots.length) {
-        const sp = spots[Math.floor(Math.random() * spots.length)];
+        let r = Math.random() * spots.reduce((n, q) => n + (q.draw ?? 1), 0);
+        const sp = spots.find(q => (r -= q.draw ?? 1) <= 0) ?? spots[0];
         plan.push({ ...sp, wait: 1.6 + Math.random() * 2.4 });
       } else {
         const keys = [...g.tiles].filter(([, q]) => g.open(q.room)).map(([k]) => k);
@@ -1276,7 +1313,7 @@ export class MuseumView {
     const a: Agent = {
       ...v, path: [new THREE.Vector3(door.x + 0.5, 0, door.z + 0.5)], plan, wait: 0, face: Math.atan2(-DX[door.side], -DZ[door.side]),
       leaving: false, phase: Math.random() * 6, arriveFace: null, arriveEmote: null,
-      owes: s.ticket, t: Math.random() * 9, size: v.group.scale.x,
+      owes: drill ? 0 : s.ticket, t: Math.random() * 9, size: v.group.scale.x,
     };
     v.group.rotation.y = a.face;
     this.agents.push(a);
@@ -1394,7 +1431,7 @@ export class MuseumView {
   private stepAgents(dt: number) {
     if (dt <= 0) return;
     const st = stats();
-    const want = st.visitors <= 0 ? 0 : Math.min(26, Math.round(0.6 + Math.sqrt(st.visitors) * 0.5));
+    const drill = practice(), shut = drill?.stage === 'hang', want = drill ? (shut ? 0 : 12) : st.visitors <= 0 ? 0 : Math.min(26, Math.round(0.6 + Math.sqrt(st.visitors) * 0.5));
     this.spawnIn -= dt;
     if (this.spawnIn <= 0 && this.agents.filter(a => a.staffId == null).length < want) {
       this.spawnAgent();
@@ -1405,6 +1442,7 @@ export class MuseumView {
       const a = this.agents[i];
       const pos = a.group.position;
       if (this.carry?.agent === a) continue;
+      if (shut) { a.plan.length = 0; a.wait = Math.min(a.wait, 0.3); }      // closing for a re-hang: everyone out
       a.t += dt;
       if (a.path.length) {
         const wp = a.path[0];
@@ -1809,6 +1847,12 @@ export class MuseumView {
       if (room) setUi({ focusRoom: room }); else fx.sound?.('tick');
       return;
     }
+    const drill = practice();
+    if (drill) {
+      const id = drill.stage === 'hang' ? this.hungUnder(e) : null;
+      if (id) { fx.sound?.('tick'); setUi({ placing: { what: 'art', kind: 'wall', artId: id } }); }
+      return;
+    }
     // while building, moving about: a tap picks out a room and nothing more
     if (ui.build) { const id = this.roomUnder(); if (id && id !== ui.focusRoom) setUi({ focusRoom: id }); return; }
     // 2. a "to let" sign, or a room asking what it is for
@@ -1860,6 +1904,10 @@ export class MuseumView {
   placeHeld() {
     const pl = ui.placing, sp = this.hand.spot;
     if (!pl || !sp || !this.hand.ok) return;
+    if (practice()) {
+      if (pl.artId && ui.aim?.place !== undefined) { hangAt(pl.artId, ui.aim.place); fx.sound?.('place'); setUi({ placing: null }); }
+      return;
+    }
     if (pl.what === 'art' && pl.artId) {
       if (placePiece(pl.artId, sp)) {
         fx.sound?.('place');

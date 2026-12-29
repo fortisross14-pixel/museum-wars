@@ -45,7 +45,7 @@ export const fx = {
   /** set by the UI while a modal / minigame is open: time stands still */
   hold: false,
   /** optional sound hook, installed by the UI */
-  sound: null as null | ((name: 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig' | 'cheer') => void),
+  sound: null as null | ((name: 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig' | 'cheer' | 'note', step?: number) => void),
   /** big moments waiting to be celebrated on screen, oldest first */
   cheers: [] as Cheer[],
 };
@@ -87,14 +87,14 @@ export function dismissToast(id: number) {
 onVault(notify);
 /** hand the game to the vault. Returns false when there is nothing to save. */
 export function saveGame(): boolean {
-  if (!state || !state.started) return false;
+  if (!state || !state.started || state.practice) return false;
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   writeFile(saveKey(state.mode, state.scenarioId), JSON.stringify(state));
   return true;
 }
 /** save and read the save back: true only when it is certainly stored */
 export async function saveNow(): Promise<boolean> {
-  if (!saveGame()) return !state;
+  if (!saveGame()) return !state || !!state.practice;
   return flushAndCheck(saveKey(state!.mode, state!.scenarioId));
 }
 /** the page is being hidden or closed */
@@ -102,7 +102,7 @@ export function saveOnLeave() { saveGame(); closing(); }
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** save shortly after a change, so arranging the museum while paused is never lost */
 export function scheduleSave() {
-  if (saveTimer || !state || !state.started) return;
+  if (saveTimer || !state || !state.started || state.practice) return;
   saveTimer = setTimeout(() => { saveTimer = null; saveGame(); }, 1500);
 }
 /** the raw saved text for a mode (and campaign museum), or null when there is none */
@@ -201,7 +201,7 @@ export const ui = {
   focusRoom: '',
   placing: null as Placing | null,
   /** where the thing in hand is: can it be placed there, and if not, why */
-  aim: null as { ok: boolean; why: string | null; room: string | null } | null,
+  aim: null as { ok: boolean; why: string | null; room: string | null; /** the place on the wall, in the practice room */ place?: number } | null,
   selected: null as Selection,
   modal: null as Modal,
   build: null as BuildTool | null,

@@ -63,7 +63,7 @@ function doorSpot(s: GameState): Placement {
 const emptyDay = (day: number): LedgerDay =>
   ({ day, visitors: 0, tickets: 0, donations: 0, shop: 0, loans: 0, rent: 0, wages: 0, other: 0 });
 
-function blankState(name: string, buildingId = 'shop'): GameState {
+export function blankState(name: string, buildingId = 'shop'): GameState {
   const s: GameState = {
     version: 1,
     museumName: name.trim() || 'My Museum',
@@ -431,7 +431,7 @@ let lastNotify = 0;
 
 export function tick(dt: number) {
   const s = S();
-  if (!s.started || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || !s.sc.seen) return;
+  if (!s.started || s.practice || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || !s.sc.seen) return;
   const dClock = Math.min(dt, 0.25) * s.speed / DAY_SECONDS;
   const st = stats();
   const weekend = (s.day - 1) % 7 >= 5 ? 1.3 : 1;

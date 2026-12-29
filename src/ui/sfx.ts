@@ -2,7 +2,7 @@
    SFX — a handful of synthesised blips. No audio files.
    The audio context is created on the first tap (browsers require it).
    ============================================================ */
-type Name = 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig' | 'cheer';
+type Name = 'place' | 'coin' | 'good' | 'bad' | 'bid' | 'tick' | 'dig' | 'cheer' | 'note';
 
 let ctx: AudioContext | null = null;
 let out: AudioNode | null = null;       // everything plays through one limiter
@@ -45,11 +45,11 @@ function tone(freq: number, at: number, dur: number, type: OscillatorType, vol: 
 
 const last: Partial<Record<Name, number>> = {};
 const GAP: Partial<Record<Name, number>> = { coin: 350 };
-export function sfx(name: Name) {
+export function sfx(name: Name, step = 0) {
   if (muted || !ctx || ctx.state !== 'running') return;
   // the same sound never stacks on itself
   const now = performance.now();
-  if (now - (last[name] ?? -1e9) < (GAP[name] ?? 140)) return;
+  if (now - (last[name] ?? -1e9) < (name === 'note' ? 0 : GAP[name] ?? 140)) return;
   last[name] = now;
   switch (name) {
     case 'place': tone(190, 0, 0.12, 'triangle', 0.22, 0.6); tone(420, 0.02, 0.06, 'sine', 0.08); break;
@@ -58,6 +58,11 @@ export function sfx(name: Name) {
     case 'bad': tone(220, 0, 0.18, 'sawtooth', 0.07, 0.7); tone(165, 0.14, 0.26, 'sawtooth', 0.07, 0.7); break;
     case 'bid': tone(660, 0, 0.07, 'triangle', 0.14); break;
     case 'tick': tone(880, 0, 0.04, 'square', 0.03); break;
+    case 'note': {
+      // up a five-note scale, so that any run of them sounds like a tune
+      const f = 392 * Math.pow(2, ([0, 2, 4, 7, 9][step % 5] + 12 * Math.floor(step / 5)) / 12);
+      tone(f, 0, 0.42, 'triangle', 0.15); tone(f * 2, 0, 0.3, 'sine', 0.05); break;
+    }
     case 'dig': tone(140, 0, 0.1, 'triangle', 0.2, 0.5); break;
     case 'cheer':
       // a short rising fanfare with a sparkle on top

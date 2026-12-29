@@ -5,14 +5,15 @@
 import type { ReactNode } from 'react';
 import { markLesson, useBeat } from './calm';
 
-export type LessonId = 'auction' | 'charm' | 'dig' | 'build';
+export type LessonId = 'auction' | 'charm' | 'dig' | 'build' | 'hang';
 const LESSON_STEPS: Record<LessonId, [string, string][]> = {
   auction: [['🙋', 'Bid when it is worth it'], ['😰', 'Watch faces: sweat means nearly out'], ['🔨', 'Lead at the third knock to win']],
   charm: [['👆', 'Tap as the needle meets the green'], ['⭐', 'Gold centre is worth 2 points'], ['🎁', '5 points: yours. 3: lent for 20 days']],
   build: [['🚻', 'Pick a room: bathroom, café, gallery…'], ['🔲', 'Drag its size on the floor'], ['🚽', 'Pick its furniture, tap where it goes, press Place']],
+  hang: [['🖼️', 'Pick a picture, tap a place, press Place'], ['✨', 'Neighbours with the same maker, time or tradition lift each other'], ['👑', 'With five up, one with an empty place on both sides counts ×4']],
   dig: [['⛏️', 'Dig a square, read the number'], ['🔢', 'It is the steps to the nearest find'], ['🏺', 'Reach the relic before digs run out']],
 };
-const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'How to make a room' };
+const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'How to make a room', hang: 'How to hang a room' };
 
 function AuctionDemo() {
   const i = useBeat(7, 900);
@@ -63,7 +64,19 @@ function BuildDemo() {
     </div>
   );
 }
-const DEMO: Record<LessonId, () => ReactNode> = { auction: AuctionDemo, charm: CharmDemo, dig: DigDemo, build: BuildDemo };
+function HangDemo() {
+  const i = useBeat(6, 800);
+  return (
+    <div className="demo demo-hang">
+      <span className="pic" style={{ background: '#7fb3a6' }}>{i >= 2 && <i className="cord bump" style={{ borderColor: '#ffc233' }} />}</span>
+      {i >= 1 ? <span className="pic bump" style={{ background: '#5f8f9f' }}>{i >= 2 && <b className="tag bump">+27</b>}</span> : <span className="gap" />}
+      <span className="gap" />
+      {i >= 3 ? <span className="pic bump" style={{ background: '#a8493a' }}>{i >= 4 && <b className="tag bump">👑 ×4</b>}</span> : <span className="gap" />}
+      <span className="gap" />
+    </div>
+  );
+}
+const DEMO: Record<LessonId, () => ReactNode> = { auction: AuctionDemo, charm: CharmDemo, dig: DigDemo, build: BuildDemo, hang: HangDemo };
 
 export function Lesson({ id, done, label = 'Got it' }: { id: LessonId; done: () => void; label?: string }) {
   const Demo = DEMO[id];

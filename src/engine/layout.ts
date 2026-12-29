@@ -11,7 +11,7 @@
    A doorway is two cells wide.
    ============================================================ */
 import type { BuildingDef, DoorDef, GameState, LotDef, RoomState, SectionDef, Side } from '../data/types';
-import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
+import { BUILDINGS, BUILDING_BY_ID, PRACTICE_ROOM } from '../data/buildings';
 
 export const SIDES: Side[] = ['N', 'E', 'S', 'W'];
 export const DX: Record<Side, number> = { N: 0, S: 0, E: 1, W: -1 };
@@ -68,7 +68,7 @@ const floors = new Map<string, Floor>();
 const lotIndex = new Map<string, { building: BuildingDef; section: SectionDef; lot: LotDef }>();
 const lotTiles = new Map<string, Tile[]>();
 const sectionIndex = new Map<string, SectionDef>();
-for (const b of BUILDINGS) for (const sec of b.sections) {
+for (const b of [...BUILDINGS, PRACTICE_ROOM]) for (const sec of b.sections) {
   const f: Floor = { lotOf: new Map(), tiles: [], minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, entry: null };
   sectionIndex.set(sec.id, sec);
   for (const l of sec.lots) {
