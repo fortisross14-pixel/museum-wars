@@ -7,7 +7,8 @@ import type {
 } from '../data/types';
 import { ARTIFACTS } from '../data/artifacts';
 import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
-import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING } from '../data/decor';
+import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING, fitsRoom } from '../data/decor';
+import { PURPOSES } from '../data/rooms';
 import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { RARITY_BANDS, rarityIndex, rarityOf, placementKind, STYLES, STYLE_IDS, wallSpan, floorSize } from '../data/styles';
 import {
@@ -16,7 +17,7 @@ import {
 } from '../data/world';
 import type { ResearchDef } from '../data/world';
 import {
-  S, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave, writeProgress, cheer,
+  S, hasState, setState, notify, bumpLayout, toast, saveGame, getLayoutVersion, fx, readSave, backupSave, scheduleSave, writeProgress, cheer,
 } from './store';
 import type { Mode } from './store';
 import { SCENARIO_BY_ID } from '../data/scenarios';
@@ -25,13 +26,15 @@ import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
   playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell,
 } from './econ';
-import { roomGeo, allRooms, tkey, wkey, roomInfo, DX, DZ } from './layout';
+import { roomGeo, allLots, tkey, wkey, wallAt, roomName, roomsIn, replan, openLot, lotInfo, planFor, DX, DZ } from './layout';
+import { dims, footprint, spanEdges, tidy } from './fit';
+export { dims, footprint, spanEdges };
 import { GOALS } from './goals';
 
 export const DAY_SECONDS = 30;
 export const START_MONEY = 2500;
 /** bumped whenever room shapes or the placement model change, so old saves are re-housed */
-export const LAYOUT_REV = 3;
+export const LAYOUT_REV = 4;
 const rnd = Math.random;
 const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rnd() * arr.length)];
 const randInt = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
@@ -42,36 +45,35 @@ export const building = () => BUILDING_BY_ID[S().buildingId];
 /* ============================================================
    NEW GAME
    ============================================================ */
-function freshRooms(buildingId: string): Record<string, RoomState> {
-  const b = BUILDING_BY_ID[buildingId];
-  const out: Record<string, RoomState> = {};
-  allRooms(b).forEach((r, i) => {
-    out[r.id] = { id: r.id, rented: i === 0, theme: null, floor: 'concrete', wall: 'plaster', lighting: 0, dirt: 0 };
-  });
-  return out;
+/** move into an empty building: the first space is rented, and is one gallery until the player decides otherwise */
+function moveIn(s: GameState, buildingId: string) {
+  s.buildingId = buildingId;
+  s.leased = []; s.walls = {}; s.rooms = {};
+  openLot(s, allLots(BUILDING_BY_ID[buildingId])[0].id);
+  replan(s, true);
+  for (const r of Object.values(s.rooms)) r.purpose = 'exhibit';
 }
-/** a tile by the front door of a building's first room, for the donation box */
-function doorSpot(buildingId: string): Placement {
-  const first = allRooms(BUILDING_BY_ID[buildingId])[0];
-  const geo = roomGeo(first.id);
+/** a tile by the front door, for the donation box */
+function doorSpot(s: GameState): Placement {
+  const geo = roomGeo(Object.keys(s.rooms)[0]);
   const spot = geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)) && geo.walls.some(w => w.x === t.x && w.z === t.z && w.side === 'S'))
     ?? geo.tiles.find(t => !geo.doorFront.has(tkey(t.x, t.z)))!;
-  return { roomId: first.id, kind: 'floor', x: spot.x, z: spot.z, rot: 0 };
+  return { roomId: geo.id, kind: 'floor', x: spot.x, z: spot.z, rot: 0 };
 }
 const emptyDay = (day: number): LedgerDay =>
   ({ day, visitors: 0, tickets: 0, donations: 0, shop: 0, loans: 0, rent: 0, wages: 0, other: 0 });
 
-function blankState(name: string): GameState {
-  return {
+function blankState(name: string, buildingId = 'shop'): GameState {
+  const s: GameState = {
     version: 1,
     museumName: name.trim() || 'My Museum',
     started: false,
     money: START_MONEY,
     day: 1, clock: 0, speed: 0,
-    buildingId: 'shop',
-    rooms: freshRooms('shop'),
+    buildingId,
+    rooms: {}, leased: [], walls: {},
     pieces: [],
-    decor: [{ uid: 1, decorId: 'donation_box', placement: doorSpot('shop') }],
+    decor: [],
     nextUid: 2,
     ticket: 3,
     autoTicket: false,
@@ -101,6 +103,9 @@ function blankState(name: string): GameState {
     research: { points: 0, done: [], active: null },
     layoutRev: LAYOUT_REV,
   };
+  moveIn(s, buildingId);
+  s.decor = [{ uid: 1, decorId: 'donation_box', placement: doorSpot(s) }];
+  return s;
 }
 
 /** start a new museum. The old save is only replaced once the starters are chosen. */
@@ -112,16 +117,12 @@ export function newGame(name: string) {
 export function newScenario(id: string) {
   const sc = SCENARIO_BY_ID[id];
   if (!sc) return;
-  const s = blankState(sc.name);
+  const s = blankState(sc.name, sc.buildingId);
   s.mode = 'scenario';
   s.scenarioId = id;
   s.money = sc.money;
   s.level = sc.level;
-  s.buildingId = sc.buildingId;
-  s.rooms = freshRooms(sc.buildingId);
   if (sc.rules?.freeEntry) { s.ticket = 0; s.autoTicket = false; }
-  // the donation box goes by the front door of whatever building this is
-  s.decor = [{ uid: 1, decorId: 'donation_box', placement: doorSpot(sc.buildingId) }];
   setState(s);
   for (const grp of sc.pieces) {
     for (let i = 0; i < grp.count; i++) {
@@ -162,7 +163,10 @@ export function loadGame(mode: Mode = 'sandbox', scenarioId?: string): { status:
     if (!parsed || typeof parsed !== 'object' || num(parsed.version, 0) < 1 || num(parsed.version, 0) > 1) {
       return { status: 'bad' };
     }
-    return { status: 'ok', state: sanitize(parsed) };
+    const state = sanitize(parsed);
+    // reading a save must not disturb the floor plan of the museum being played
+    if (hasState() && planFor() !== S()) replan(S(), true);
+    return { status: 'ok', state };
   } catch {
     return { status: 'bad' };
   }
@@ -205,32 +209,49 @@ function sanitize(p: Partial<GameState>): GameState {
   s.ledger = arr<LedgerDay>(p.ledger).filter(d => d && Number.isFinite(d.day)).slice(-60);
   s.today = { ...emptyDay(s.day), ...(p.today && typeof p.today === 'object' ? p.today : {}) };
 
-  // building and rooms
+  // building, rented spaces and walls
   if (!BUILDING_BY_ID[s.buildingId]) s.buildingId = 'shop';
-  const fresh = freshRooms(s.buildingId);
-  const savedRooms = (p.rooms && typeof p.rooms === 'object' ? p.rooms : {}) as Record<string, Partial<RoomState>>;
-  for (const id of Object.keys(fresh)) {
-    const r = savedRooms[id];
-    if (!r) continue;
-    fresh[id] = {
-      id,
-      rented: fresh[id].rented || !!r.rented,
-      theme: r.theme && STYLES[r.theme] ? r.theme : null,
-      floor: r.floor && FLOOR_BY_ID[r.floor] ? r.floor : 'concrete',
-      wall: r.wall && WALL_BY_ID[r.wall] ? r.wall : 'plaster',
-      lighting: Math.min(LIGHTING.length - 1, Math.max(0, Math.floor(num(r.lighting, 0)))),
-      dirt: Math.min(1, Math.max(0, num(r.dirt, num((p as { dirt?: number }).dirt, 0)))),
-    };
+  const b = BUILDING_BY_ID[s.buildingId], lots = allLots(b);
+  const rev = num(p.layoutRev, 1);
+  const savedRooms = (p.rooms && typeof p.rooms === 'object' ? p.rooms : {}) as Record<string, Partial<RoomState> & { rented?: boolean }>;
+  const finish = (r: Partial<RoomState>) => ({
+    theme: r.theme && STYLES[r.theme] ? r.theme : null,
+    floor: r.floor && FLOOR_BY_ID[r.floor] ? r.floor : 'concrete',
+    wall: r.wall && WALL_BY_ID[r.wall] ? r.wall : 'plaster',
+    lighting: Math.min(LIGHTING.length - 1, Math.max(0, Math.floor(num(r.lighting, 0)))),
+    dirt: Math.min(1, Math.max(0, num(r.dirt, num((p as { dirt?: number }).dirt, 0)))),
+  });
+  s.rooms = {}; s.walls = {}; s.leased = [];
+  if (rev < 4) {
+    // rooms used to be ready-made: each one rented becomes a space with walls round it, and stays the gallery it was
+    openLot(s, lots[0].id);
+    for (const l of lots) if (savedRooms[l.id]?.rented) openLot(s, l.id);
+    for (const id of s.leased) {
+      const { lot, section } = lotInfo(id);
+      s.rooms[id] = { id, section: section.id, name: lot.name, purpose: 'exhibit', at: { x: lot.rects[0].x, z: lot.rects[0].z }, ...finish(savedRooms[id] ?? {}) };
+    }
+  } else {
+    const saved = arr<string>(p.leased);
+    s.leased = lots.filter((l, i) => i === 0 || saved.includes(l.id)).map(l => l.id);
+    for (const sec of b.sections) {
+      const w = (p.walls && typeof p.walls === 'object' ? p.walls[sec.id] : null) ?? {};
+      s.walls[sec.id] = Object.fromEntries(Object.entries(w).filter(([k, v]) => /^-?\d+,-?\d+,[NW]$/.test(k) && (v === 'w' || v === 'd')));
+    }
+    for (const [id, r] of Object.entries(savedRooms)) {
+      if (!r || !b.sections.some(x => x.id === r.section) || !r.at || !Number.isFinite(r.at.x) || !Number.isFinite(r.at.z)) continue;
+      s.rooms[id] = { id, section: r.section!, name: typeof r.name === 'string' && r.name ? r.name.slice(0, 24) : 'Room', named: r.named === true || undefined,
+        purpose: r.purpose && r.purpose in PURPOSES ? r.purpose : null, at: { x: r.at.x, z: r.at.z }, ...finish(r) };
+    }
   }
-  s.rooms = fresh;
+  s.nextUid = Math.max(2, num(p.nextUid, 2));
+  replan(s, true);
 
   // people, research and upkeep
-  s.nextUid = Math.max(2, num(p.nextUid, 2));
   const person = (m: Staffer): Staffer => ({
     id: num(m.id, 0), role: m.role, name: typeof m.name === 'string' ? m.name : 'Sam',
     skill: Math.min(3, Math.max(1, Math.round(num(m.skill, 1)))),
     wage: Math.max(0, num(m.wage, ROLES[m.role].wages[0])),
-    rooms: arr<string>(m.rooms).filter(id => fresh[id]?.rented),
+    rooms: arr<string>(m.rooms).filter(id => !!s.rooms[id]),
     morale: Math.min(100, Math.max(0, num(m.morale, 70))),
     trait: typeof m.trait === 'string' ? m.trait : '', hiredDay: num(m.hiredDay, 1),
   });
@@ -263,65 +284,32 @@ function sanitize(p: Partial<GameState>): GameState {
     seen.add(x.artId);
     return true;
   }).map(x => ({ ...x, cond: Math.min(100, Math.max(0, num(x.cond, 100))) }));
-  let decor = arr<GameState['decor'][number]>(p.decor).filter(d => d && DECOR_BY_ID[d.decorId] && d.placement);
+  s.decor = arr<GameState['decor'][number]>(p.decor).filter(d => d && DECOR_BY_ID[d.decorId] && d.placement);
 
   let rebuilt = false;
-  if (num(p.layoutRev, 1) !== LAYOUT_REV) {
+  let regrouped = false;
+  if (rev < 3) {
     // an older save: the rooms have been rebuilt bigger, so everything is re-housed.
     // Pieces go to storage and furniture is refunded in full.
     let refund = 0;
-    for (const d of decor) refund += DECOR_BY_ID[d.decorId].cost;
+    for (const d of s.decor) refund += DECOR_BY_ID[d.decorId].cost;
     s.money += refund;
-    decor = [];
+    s.decor = [];
     for (const x of s.pieces) x.placement = null;
-    s.layoutRev = LAYOUT_REV;
     if (s.started) {
       s.news.push({ day: s.day, kind: 'info', text: `The museum was rebuilt with bigger rooms. Your pieces are in storage and your furniture was refunded (${fmt(refund)}).` });
       rebuilt = true;
     }
   }
 
-  // furniture and placements that no longer fit are quietly undone
-  const floorUsed = new Set<string>(), wallUsed = new Set<string>();
-  const wallOk = (roomId: string, x: number, z: number, side: Side | undefined, span: number) => {
-    if (!side || !s.rooms[roomId]?.rented) return false;
-    const geo = roomGeo(roomId);
-    const edges = spanEdges(x, z, side, span);
-    if (!edges.every(e => geo.walls.some(w => w.x === e.x && w.z === e.z && w.side === side && !w.door)
-      && !wallUsed.has(roomId + '|' + wkey(e.x, e.z, side)))) return false;
-    for (const e of edges) wallUsed.add(roomId + '|' + wkey(e.x, e.z, side));
-    return true;
-  };
-  s.decor = decor.filter(d => {
-    const def = DECOR_BY_ID[d.decorId], pl = d.placement;
-    if (def.kind === 'wall') return pl.kind === 'wall' && wallOk(pl.roomId, pl.x, pl.z, pl.side, 1);
-    if (pl.kind !== 'floor' || !s.rooms[pl.roomId]?.rented) return false;
-    const geo = roomGeo(pl.roomId);
-    const tiles = footprint(def, pl.x, pl.z, pl.rot);
-    if (!tiles.every(t => geo.tileSet.has(tkey(t.x, t.z)) && !geo.doorFront.has(tkey(t.x, t.z))
-      && !floorUsed.has(pl.roomId + '|' + tkey(t.x, t.z)))) return false;
-    for (const t of tiles) floorUsed.add(pl.roomId + '|' + tkey(t.x, t.z));
-    return true;
-  });
-  const slotUsed = new Set<string>();
-  for (const x of s.pieces) {
-    const pl = x.placement, a = art(x.artId);
-    let ok = false;
-    if (pl?.kind === 'wall' && placementKind(a) === 'wall') {
-      ok = wallOk(pl.roomId, pl.x, pl.z, pl.side, wallSpan(a));
-      if (ok) pl.span = wallSpan(a);
-    } else if (pl?.kind === 'slot' && placementKind(a) === 'slot') {
-      const d = s.decor.find(q => q.uid === pl.uid);
-      const def = d && DECOR_BY_ID[d.decorId];
-      const key = pl.uid + ':' + pl.slot;
-      if (d && def?.holds === floorSize(a) && Number.isInteger(pl.slot) && pl.slot! >= 0 && pl.slot! < (def.slots ?? 0) && !slotUsed.has(key)) {
-        slotUsed.add(key);
-        pl.roomId = d.placement.roomId; pl.x = d.placement.x; pl.z = d.placement.z;
-        ok = true;
-      }
-    }
-    if (!ok) x.placement = null;
+  if (rev < 4) {
+    // rooms had no uses then: whatever stands among the art may stay there
+    for (const d of s.decor) if (DECOR_BY_ID[d.decorId].rooms) d.old = true;
+    regrouped = s.started && !rebuilt;
   }
+  s.layoutRev = LAYOUT_REV;
+  // furniture and placements that no longer fit are quietly undone
+  s.money += tidy(s, id => s.rooms[id]?.section).refund;
   s.nextUid = Math.max(s.nextUid, ...s.decor.map(d => d.uid + 1), 2);
 
   // market
@@ -340,6 +328,13 @@ function sanitize(p: Partial<GameState>): GameState {
     const card: GameEventCard = { id: s.nextUid++, icon: '🏗️', title: 'Bigger rooms, bigger plans', key: 'rebuilt',
       text: 'The builders have been in again. Every room is larger, so there is space to walk between the stands and the benches. Your collection is in storage and your old furniture was refunded.',
       list: ['Buy a display stand first, then put a piece in it', 'Staff are people now: hire them, pick them up, give them rooms', 'New: restrooms, staff room, research lab and more', 'The ticket price is yours to set'] };
+    if (s.eventCard) s.cardQueue.unshift(s.eventCard);
+    s.eventCard = card;
+  }
+  if (regrouped) {
+    const card: GameEventCard = { id: s.nextUid++, icon: '🧱', title: 'Now you build the rooms', key: 'rebuilt',
+      text: 'You rent the space, and what goes on inside it is up to you. Your museum is just as you left it: every room you had is a gallery with its own walls.',
+      list: ['Tap Build to draw rooms, move walls and cut doorways', 'Give each room a use: gallery, rest room, staff room, café and more', 'Then furnish it: every kind of room has its own things', 'The all-in-one facilities you own still work where they are'] };
     if (s.eventCard) s.cardQueue.unshift(s.eventCard);
     s.eventCard = card;
   }
@@ -537,7 +532,7 @@ function upkeep(finished: number) {
   }
   if (finished % 3 === 0) {
     if (worst) {
-      const name = roomInfo(worst).room.name;
+      const name = roomName(worst);
       news('bad', s.staffers.some(m => m.role === 'janitor') ? `The ${name} is getting dirty. Send a janitor there, or add bins.`
         : s.level >= ROLES.janitor.level ? `The ${name} is getting dirty. A janitor or a few bins would help.`
           : `The ${name} is getting dirty. A few bins would help.`);
@@ -578,7 +573,7 @@ function upkeep(finished: number) {
     } else if (total > 0 && rnd() < 0.05 * total / shown.length) {
       let r = rnd() * total;
       const p = shown.find(x => (r -= risk(x)) <= 0) ?? shown[0];
-      const a = art(p.artId), where = roomInfo(p.placement!.roomId).room.name;
+      const a = art(p.artId), where = roomName(p.placement!.roomId);
       p.cond = Math.max(15, (p.cond ?? 100) - 35);
       pushCard({ icon: '🖍️', title: 'Vandalism', show: a.id,
         text: `Someone took a crayon to ${a.name} in the ${where} while nobody was watching. It needs restoring. A guard on that room would help.` });
@@ -633,11 +628,11 @@ export const staffer = (id: number) => S().staffers.find(m => m.id === id);
 /** what someone is looking after, in a few words */
 export function staffPlace(m: Staffer): string {
   const s = S();
-  if (m.at) return `Sent to the ${roomInfo(m.at).room.name} today`;
+  if (m.at) return `Sent to the ${roomName(m.at)} today`;
   const def = ROLES[m.role];
   if (m.role === 'restorer' || m.role === 'researcher') return def.desk && working(s, m.role).includes(m) ? `At the ${DECOR_BY_ID[def.desk].name}` : 'Nowhere to work';
-  const own = m.rooms.filter(id => s.rooms[id]?.rented);
-  if (own.length) return own.map(id => roomInfo(id).room.name).join(', ');
+  const own = m.rooms.filter(id => s.rooms[id]);
+  if (own.length) return own.map(id => roomName(id)).join(', ');
   return m.role === 'curator' ? 'The best rooms' : 'The whole museum';
 }
 /** what is stopping someone from doing their job, if anything */
@@ -657,7 +652,7 @@ export function hireStaff(id: number): boolean {
   m.hiredDay = s.day; m.morale = 75;
   s.staffers.push(m);
   bump('hired');
-  if (def.desk && !hasDesk(s, m)) toast('info', `${m.name} needs a ${DECOR_BY_ID[def.desk].name} to work at. Buy one under Decorate.`);
+  if (def.desk && !hasDesk(s, m)) toast('info', `${m.name} needs a ${DECOR_BY_ID[def.desk].name} to work at, in a ${PURPOSES[DECOR_BY_ID[def.desk].rooms![0]].name.toLowerCase()}.`);
   else toast('good', `${m.name} joins the museum as a ${def.name.toLowerCase()}.`);
   bumpLayout();
   checkProgress();
@@ -675,7 +670,7 @@ export function fireStaff(id: number) {
 export function toggleStaffRoom(id: number, roomId: string) {
   const s = S();
   const m = staffer(id);
-  if (!m || !s.rooms[roomId]?.rented) return;
+  if (!m || !s.rooms[roomId]) return;
   const i = m.rooms.indexOf(roomId);
   if (i >= 0) m.rooms.splice(i, 1); else m.rooms.push(roomId);
   bumpLayout();
@@ -690,8 +685,8 @@ export function clearStaffRooms(id: number) {
 export function sendStaff(id: number, roomId: string): boolean {
   const s = S();
   const m = staffer(id);
-  if (!m || !s.rooms[roomId]?.rented) return false;
-  const room = roomInfo(roomId).room.name;
+  if (!m || !s.rooms[roomId]) return false;
+  const room = roomName(roomId);
   if (m.role === 'janitor') {
     if (m.sentDay === s.day && m.at !== roomId) { toast('info', `${m.name} has already done an extra round today.`); return false; }
     if (m.sentDay === s.day) return false;
@@ -721,13 +716,13 @@ function staffDay(finished: number) {
   if (!n) return;
   const ids = rentedIds(s);
   s.staffers.forEach((m, i) => {
-    let target = i < st.staffSeats ? 88 : n <= SMALL_TEAM ? 72 : 35;
+    let target = i < st.staffSeats ? 84 + 10 * (st.service.staff ?? 0) : n <= SMALL_TEAM ? 72 : 35;
     if (ROLES[m.role].desk && !hasDesk(s, m)) target -= 25;
     if (m.role === 'janitor' && Math.max(0, ...beat(s, m, ids).map(id => s.rooms[id].dirt)) > 0.5) target -= 10;
     m.morale = Math.min(100, Math.max(0, m.morale + (target - m.morale) * 0.2));
   });
   if (n > SMALL_TEAM && st.staffSeats < n && finished % 4 === 0) {
-    news('info', s.level >= DECOR_BY_ID.staff_room.levelReq ? 'Your staff have nowhere to take a break. A staff room would lift their spirits.'
+    news('info', s.level >= PURPOSES.staff.level ? 'Your staff have nowhere to take a break. A staff room would lift their spirits.'
       : 'Your staff are stretched. They will want a staff room before long.');
   }
   const leaver = s.staffers.find(m => m.morale < 40 && rnd() < 0.12);
@@ -767,7 +762,7 @@ export function startResearch(id: string): boolean {
   const s = S();
   const def = researchDef(id);
   if (!def || s.research.done.includes(id)) return false;
-  if (!working(s, 'researcher').length) { toast('info', 'Research needs a researcher with a lab to work in.'); return false; }
+  if (!working(s, 'researcher').length) { toast('info', 'Research needs a researcher with a bench to work at.'); return false; }
   s.research.active = id;
   advanceResearch();
   scheduleSave();
@@ -903,9 +898,11 @@ export function currentGoal() {
 export interface Tip {
   icon: string; text: string;
   /** where tapping it should take the player */
-  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk';
-  roomId?: string; staffId?: number;
+  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish';
+  roomId?: string; staffId?: number; decorId?: string;
 }
+/** is there free wall or a free stand for any of these? */
+const spotsSomewhere = (list: OwnedPiece[]) => list.slice(0, 12).some(p => building().sections.some(sec => spotsForArt(sec.id, p.artId).length > 0));
 let tipKey = '', tipNow: Tip | null = null;
 export function coachTip(): Tip | null {
   const s = S();
@@ -923,7 +920,14 @@ function findTip(): Tip | null {
     const a = art(stuck.artId);
     return { icon: '🧱', go: 'stands', text: `${a.name} needs a ${standFor(a).name.toLowerCase()} to stand on. Buy one first, then place the piece in it.` };
   }
-  if (stored.length) {
+  const blank = rentedIds(s).find(id => !s.rooms[id].purpose);
+  if (blank) return { icon: '🚪', go: 'purpose', roomId: blank, text: `Decide what the ${roomName(blank)} is for, or build inside it first.` };
+  const bare = rentedIds(s).find(id => st.rooms[id]?.missing.length);
+  if (bare) {
+    const need = st.rooms[bare].missing.map(q => q.text.toLowerCase());
+    return { icon: PURPOSES[s.rooms[bare].purpose!].icon, go: 'furnish', roomId: bare, text: `The ${roomName(bare)} still needs: ${need.join(', ')}.` };
+  }
+  if (stored.length && spotsSomewhere(stored)) {
     return { icon: '📦', go: 'collection', text: stored.length === 1 ? `${art(stored[0].artId).name} is still in storage. Put it on show.` : `${stored.length} pieces are still in storage. Put them on show.` };
   }
   // new art waiting to be had, the kind that will not wait first
@@ -936,7 +940,15 @@ function findTip(): Tip | null {
   const idle = s.staffers.find(m => ROLES[m.role].desk && !hasDesk(s, m));
   if (idle) {
     const desk = DECOR_BY_ID[ROLES[idle.role].desk!];
-    return { icon: ROLES[idle.role].icon, go: 'desk', text: `${idle.name} the ${ROLES[idle.role].name.toLowerCase()} has nowhere to work. Buy a ${desk.name} under Decorate.` };
+    return { icon: ROLES[idle.role].icon, go: 'desk', decorId: desk.id, text: `${idle.name} the ${ROLES[idle.role].name.toLowerCase()} has nowhere to work. They need a ${desk.name}, in a ${PURPOSES[desk.rooms![0]].name.toLowerCase()}.` };
+  }
+  // a room the next level asks for, once that level is in sight
+  if (st.prestige >= 0.7 * (LEVELS[st.level] ?? Infinity)) {
+    const want = st.nextReqs.find(q => !q.met && q.room);
+    if (want?.room) {
+      const def = PURPOSES[want.room];
+      return { icon: def.icon, go: 'build', text: `Level ${st.level + 1} needs ${want.text.toLowerCase()}. Tap Build and draw a room for it, ${def.minTiles} tiles or more.` };
+    }
   }
   if (st.prestigeLevel > st.level) {
     const miss = st.nextReqs.filter(q => !q.met).map(q => q.text.toLowerCase());
@@ -947,7 +959,7 @@ function findTip(): Tip | null {
       const rs = st.rooms[id];
       if (rs && rs.oneStyle && !s.rooms[id].theme && rs.units >= 3) {
         return { icon: STYLES[rs.oneStyle].icon, go: 'room', roomId: id,
-          text: `Everything in the ${roomInfo(id).room.name} is ${STYLES[rs.oneStyle].name}. Give the room that theme for +50%.` };
+          text: `Everything in the ${roomName(id)} is ${STYLES[rs.oneStyle].name}. Give the room that theme for +50%.` };
       }
     }
   }
@@ -955,14 +967,14 @@ function findTip(): Tip | null {
     .sort((a, b) => st.rooms[b].value - st.rooms[a].value)[0];
   if (exposed) {
     return { icon: '🛡', go: 'room', roomId: exposed,
-      text: `The ${roomInfo(exposed).room.name} holds ${fmt(st.rooms[exposed].value)} of art and is thinly watched. Give it a guard, cameras or an alarm.` };
+      text: `The ${roomName(exposed)} holds ${fmt(st.rooms[exposed].value)} of art and is thinly watched. Give it a guard, cameras or an alarm.` };
   }
   const dirty = rentedIds(s).filter(id => s.rooms[id].dirt > 0.5).sort((a, b) => s.rooms[b].dirt - s.rooms[a].dirt)[0];
   if (dirty) {
     const j = s.staffers.find(m => m.role === 'janitor' && m.sentDay !== s.day);
-    if (j) return { icon: '🧹', go: 'staff', staffId: j.id, roomId: dirty, text: `The ${roomInfo(dirty).room.name} is dirty. Pick up ${j.name} and drop them there.` };
+    if (j) return { icon: '🧹', go: 'staff', staffId: j.id, roomId: dirty, text: `The ${roomName(dirty)} is dirty. Pick up ${j.name} and drop them there.` };
     if (!s.staffers.some(m => m.role === 'janitor') && s.level >= ROLES.janitor.level) {
-      return { icon: '🧹', go: 'staff', text: `The ${roomInfo(dirty).room.name} is dirty. Hire a janitor.` };
+      return { icon: '🧹', go: 'staff', text: `The ${roomName(dirty)} is dirty. Hire a janitor.` };
     }
   }
   if (s.day > 3 && st.displayed > 0 && !rulesOf(s)?.freeEntry && s.ticket < fairTicket() * 0.6) {
@@ -1064,7 +1076,7 @@ const alarmIn = (roomId: string) => S().decor.some(d => d.decorId === 'alarm' &&
 const guardFor = (roomId: string) => { const s = S(); return s.staffers.find(m => m.role === 'guard' && beat(s, m, rentedIds(s)).includes(roomId)); };
 /** someone tries for a piece tonight: the room's security decides whether they get away with it */
 function attemptRobbery(p: OwnedPiece, st = stats(), edge = 0): Card {
-  const a = art(p.artId), roomId = p.placement!.roomId, where = roomInfo(roomId).room.name;
+  const a = art(p.artId), roomId = p.placement!.roomId, where = roomName(roomId);
   const sec = st.rooms[roomId]?.security ?? 1;
   if (rnd() >= Math.min(0.95, 1 - sec + edge)) {
     // foiled, and the card says by whom, so the player sees what their security bought
@@ -1082,7 +1094,7 @@ function attemptRobbery(p: OwnedPiece, st = stats(), edge = 0): Card {
 /** take a piece off the wall and into the night, and ask what to do about it */
 function stealPiece(p: OwnedPiece): Card {
   const s = S();
-  const a = art(p.artId), roomId = p.placement?.roomId ?? '', where = roomId ? roomInfo(roomId).room.name : 'museum';
+  const a = art(p.artId), roomId = p.placement?.roomId ?? '', where = roomId ? roomName(roomId) : 'museum';
   const value = artValue(a), ransom = nice(value * 0.12), reward = Math.max(200, nice(value * 0.03));
   s.pieces.splice(s.pieces.indexOf(p), 1);
   s.loanRequests = s.loanRequests.filter(q => q.artId !== p.artId);
@@ -1192,7 +1204,7 @@ const EVENTS: Record<string, EventDef> = {
       const shown = s.pieces.filter(p => p.placement && isHome(p, s.day) && !p.returnDay && artValue(art(p.artId)) >= 4000);
       const p = robberyTarget(shown, st);
       if (!p || s.level < 2) return null;
-      const a = art(p.artId), roomId = p.placement!.roomId, where = roomInfo(roomId).room.name;
+      const a = art(p.artId), roomId = p.placement!.roomId, where = roomName(roomId);
       const g = s.staffers.find(m => m.role === 'guard');
       const night = Math.max(250, nice(artValue(a) * 0.004));
       return { key: 'casing', icon: '🧥', title: 'Somebody is watching', show: a.id, data: { artId: a.id, night },
@@ -1208,7 +1220,7 @@ const EVENTS: Record<string, EventDef> = {
       const s = S();
       const id = String(e.data?.artId), a = art(id), p = owned(id);
       if (!p) return null;
-      const where = p.placement ? roomInfo(p.placement.roomId).room.name : 'museum';
+      const where = p.placement ? roomName(p.placement.roomId) : 'museum';
       if (choice === 'guard') {
         const g = s.staffers.find(m => m.role === 'guard');
         if (g && p.placement) g.at = p.placement.roomId;
@@ -1361,7 +1373,7 @@ const EVENTS: Record<string, EventDef> = {
       const roomId = pick(rooms);
       const cost = nice(dayIncome() * 1.5);
       return { key: 'pipe', icon: '🚿', title: 'Burst pipe', data: { roomId, cost },
-        text: `A pipe has burst above the ${roomInfo(roomId).room.name}, and water is coming through the ceiling.`,
+        text: `A pipe has burst above the ${roomName(roomId)}, and water is coming through the ceiling.`,
         choices: [{ id: 'plumber', label: `Emergency plumber (${fmt(cost)})`, disabled: cashOk(cost) },
           { id: 'bucket', label: 'A bucket and a mop', note: 'Free, but risky' }] };
     },
@@ -1596,7 +1608,7 @@ export function earn(amount: number, bucket: 'other' | 'loans' = 'other') {
   s.today[bucket] += amount;
   scheduleSave();
 }
-const bump = (k: string) => { const c = S().counters; c[k] = (c[k] ?? 0) + 1; };
+export const bump = (k: string) => { const c = S().counters; c[k] = (c[k] ?? 0) + 1; };
 
 export function sellPiece(artId: string) {
   const s = S();
@@ -1622,23 +1634,6 @@ export function sellPiece(artId: string) {
    edges; every other piece stands in a slot of a display stand.        */
 export interface Occupancy { floor: Set<string>; wall: Set<string>; }
 let occCache: { v: number; map: Record<string, Occupancy> } | null = null;
-
-/** footprint size once turned */
-export function dims(def: DecorDef, rot = 0): [number, number] {
-  const [w, d] = def.size ?? [1, 1];
-  return rot % 2 ? [d, w] : [w, d];
-}
-export function footprint(def: DecorDef, x: number, z: number, rot = 0): { x: number; z: number }[] {
-  const [w, d] = dims(def, rot);
-  const out: { x: number; z: number }[] = [];
-  for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) out.push({ x: x + i, z: z + j });
-  return out;
-}
-/** the wall edges a painting of `span` covers, starting at tile (x,z) and running along the wall */
-export function spanEdges(x: number, z: number, side: Side, span = 1): { x: number; z: number }[] {
-  const along = side === 'N' || side === 'S';
-  return Array.from({ length: span }, (_, i) => ({ x: along ? x + i : x, z: along ? z : z + i }));
-}
 
 export function occupancy(roomId: string): Occupancy {
   const v = getLayoutVersion();
@@ -1668,8 +1663,10 @@ export type Spot =
   | { type: 'wall'; roomId: string; x: number; z: number; side: Side; span: number }
   | { type: 'slot'; roomId: string; uid: number; slot: number };
 
-function floorFits(roomId: string, def: DecorDef, x: number, z: number, rot: number): boolean {
-  if (!S().rooms[roomId]?.rented) return false;
+/** is this the right kind of room for it? Things from before rooms had uses may still stand among the art. */
+const suits = (roomId: string, def: DecorDef, old = false) => fitsRoom(def, S().rooms[roomId]?.purpose ?? null, old);
+function floorFits(roomId: string, def: DecorDef, x: number, z: number, rot: number, old = false): boolean {
+  if (!S().rooms[roomId] || !suits(roomId, def, old)) return false;
   const geo = roomGeo(roomId), occ = occupancy(roomId);
   return footprint(def, x, z, rot).every(t => {
     const k = tkey(t.x, t.z);
@@ -1677,14 +1674,13 @@ function floorFits(roomId: string, def: DecorDef, x: number, z: number, rot: num
   });
 }
 function wallFits(roomId: string, x: number, z: number, side: Side, span: number): boolean {
-  if (!S().rooms[roomId]?.rented) return false;
-  const geo = roomGeo(roomId), occ = occupancy(roomId);
-  return spanEdges(x, z, side, span).every(e =>
-    geo.walls.some(w => w.x === e.x && w.z === e.z && w.side === side && !w.door) && !occ.wall.has(wkey(e.x, e.z, side)));
+  if (!S().rooms[roomId]) return false;
+  const occ = occupancy(roomId);
+  return spanEdges(x, z, side, span).every(e => {
+    const w = wallAt(roomId, e.x, e.z, side);
+    return w && !w.door && !occ.wall.has(wkey(e.x, e.z, side));
+  });
 }
-const rentedRoomsOf = (sectionId: string) =>
-  (building().sections.find(x => x.id === sectionId)?.rooms ?? []).filter(r => S().rooms[r.id]?.rented);
-
 /** the middle of a piece of furniture's footprint */
 export function footCenter(def: DecorDef, pl: Placement): { x: number; z: number } {
   const [w, d] = dims(def, pl.rot);
@@ -1697,26 +1693,29 @@ export function floorSpots(sectionId: string, def: DecorDef, rot = 0, ignoreUid?
   const held = i >= 0 ? s.decor.splice(i, 1)[0] : null;
   if (held) dropOcc();
   try {
-    return floorSpotsRaw(sectionId, def, rot);
+    return floorSpotsRaw(sectionId, def, rot, held?.old);
   } finally {
     if (held) { s.decor.splice(i, 0, held); dropOcc(); }
   }
 }
-function floorSpotsRaw(sectionId: string, def: DecorDef, rot: number): Spot[] {
+function floorSpotsRaw(sectionId: string, def: DecorDef, rot: number, old = false): Spot[] {
   const out: Spot[] = [];
   const [w, d] = dims(def, rot);
-  for (const r of rentedRoomsOf(sectionId)) {
-    for (const t of roomGeo(r.id).tiles) {
-      if (floorFits(r.id, def, t.x, t.z, rot)) out.push({ type: 'floor', roomId: r.id, x: t.x, z: t.z, rot, w, d });
+  for (const id of roomsIn(sectionId)) {
+    if (!suits(id, def, old)) continue;
+    for (const t of roomGeo(id).tiles) {
+      if (floorFits(id, def, t.x, t.z, rot, old)) out.push({ type: 'floor', roomId: id, x: t.x, z: t.z, rot, w, d });
     }
   }
   return out;
 }
-export function wallSpots(sectionId: string, span = 1): Spot[] {
+/** free wall: for a picture (no `def`: galleries only), or for something that hangs in the rooms it suits */
+export function wallSpots(sectionId: string, span = 1, def?: DecorDef): Spot[] {
   const out: Spot[] = [];
-  for (const r of rentedRoomsOf(sectionId)) {
-    for (const w of roomGeo(r.id).walls) {
-      if (!w.door && wallFits(r.id, w.x, w.z, w.side, span)) out.push({ type: 'wall', roomId: r.id, x: w.x, z: w.z, side: w.side, span });
+  for (const id of roomsIn(sectionId)) {
+    if (def ? !suits(id, def) : S().rooms[id].purpose !== 'exhibit') continue;
+    for (const w of roomGeo(id).walls) {
+      if (!w.door && wallFits(id, w.x, w.z, w.side, span)) out.push({ type: 'wall', roomId: id, x: w.x, z: w.z, side: w.side, span });
     }
   }
   return out;
@@ -1732,7 +1731,7 @@ export function standContents(uid: number): (OwnedPiece | null)[] {
 }
 export function slotSpots(sectionId: string, size: 'small' | 'large'): Spot[] {
   const s = S();
-  const inSection = new Set(rentedRoomsOf(sectionId).map(r => r.id));
+  const inSection = new Set(roomsIn(sectionId));
   const out: Spot[] = [];
   for (const d of s.decor) {
     const def = DECOR_BY_ID[d.decorId];
@@ -1767,7 +1766,7 @@ export function placePiece(artId: string, spot: Spot): boolean {
   let ok = false;
   if (spot.type === 'wall' && placementKind(a) === 'wall') {
     const span = wallSpan(a);
-    if (wallFits(spot.roomId, spot.x, spot.z, spot.side, span)) {
+    if (s.rooms[spot.roomId]?.purpose === 'exhibit' && wallFits(spot.roomId, spot.x, spot.z, spot.side, span)) {
       p.placement = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side, span };
       ok = true;
     }
@@ -1822,12 +1821,12 @@ export function autoPlace(sectionId: string, buy = false): number {
 export function buyDecor(decorId: string, spot: Spot): boolean {
   const s = S();
   const def = DECOR_BY_ID[decorId];
-  if (!def || s.level < def.levelReq) return false;
+  if (!def || def.retired || s.level < def.levelReq) return false;
   if (def.research && !s.research.done.includes(def.research)) return false;
   let pl: Placement;
   if (spot.type === 'floor' && def.kind === 'floor' && floorFits(spot.roomId, def, spot.x, spot.z, spot.rot)) {
     pl = { roomId: spot.roomId, kind: 'floor', x: spot.x, z: spot.z, rot: spot.rot };
-  } else if (spot.type === 'wall' && def.kind === 'wall' && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1)) {
+  } else if (spot.type === 'wall' && def.kind === 'wall' && suits(spot.roomId, def) && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1)) {
     pl = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side };
   } else return false;
   if (!spend(def.cost)) return false;
@@ -1845,10 +1844,10 @@ export function moveDecor(uid: number, spot: Spot): boolean {
   const d = s.decor[i], def = DECOR_BY_ID[d.decorId];
   s.decor.splice(i, 1); dropOcc();
   let ok = false;
-  if (spot.type === 'floor' && def.kind === 'floor' && floorFits(spot.roomId, def, spot.x, spot.z, spot.rot)) {
+  if (spot.type === 'floor' && def.kind === 'floor' && floorFits(spot.roomId, def, spot.x, spot.z, spot.rot, d.old)) {
     d.placement = { roomId: spot.roomId, kind: 'floor', x: spot.x, z: spot.z, rot: spot.rot };
     ok = true;
-  } else if (spot.type === 'wall' && def.kind === 'wall' && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1)) {
+  } else if (spot.type === 'wall' && def.kind === 'wall' && suits(spot.roomId, def, d.old) && wallFits(spot.roomId, spot.x, spot.z, spot.side, 1)) {
     d.placement = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side };
     ok = true;
   }
@@ -1889,71 +1888,15 @@ export function rotateDecor(uid: number): boolean {
 /* ============================================================
    ROOMS & BUILDINGS
    ============================================================ */
-export function canRent(roomId: string): boolean {
-  const s = S();
-  const { room } = roomInfo(roomId);
-  if (!s.rooms[roomId] || s.rooms[roomId].rented) return false;     // not in this building, or already ours
-  return room.doors.some(d => d.to === 'outside' || s.rooms[d.to]?.rented);
-}
-/** a room's weekly rent under this museum's house rules */
-export const roomRent = (roomId: string) => Math.round(roomInfo(roomId).room.rent * (rulesOf(S())?.rentMult ?? 1));
-/** days left until the weekly rent falls due (1..7) */
-export const daysToRent = () => 7 - ((S().day - 1) % 7);
-/** what a new room costs today: only the rest of this week, the full rent comes on rent night */
-export const rentNow = (roomId: string) =>
-  nice(roomInfo(roomId).room.rent * (rulesOf(S())?.rentMult ?? 1) * daysToRent() / 7);
-export function rentRoom(roomId: string): boolean {
-  const s = S();
-  const { room } = roomInfo(roomId);
-  if (!canRent(roomId)) { toast('bad', 'Rent a room next to it first.'); return false; }
-  if (!spend(rentNow(roomId), 'rent')) return false;
-  s.rooms[roomId].rented = true;
-  toast('good', `You now rent the ${room.name}.`);
-  bumpLayout();
-  checkProgress();
-  return true;
-}
-/** give a room back to the landlord (must be empty, and not cut others off) */
-export function canClose(roomId: string): string | null {
-  const s = S();
-  const b = building();
-  if (allRooms(b)[0].id === roomId) return 'This room comes with the lease.';
-  if (s.pieces.some(p => p.placement?.roomId === roomId) || s.decor.some(d => d.placement.roomId === roomId)) {
-    return 'Empty the room first.';
-  }
-  // every other rented room must still reach an outside door
-  const sec = roomInfo(roomId).section;
-  const rented = sec.rooms.filter(r => r.id !== roomId && s.rooms[r.id].rented);
-  const seen = new Set<string>();
-  const queue = rented.filter(r => r.doors.some(d => d.to === 'outside')).map(r => r.id);
-  while (queue.length) {
-    const id = queue.pop()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    for (const d of roomInfo(id).room.doors) {
-      if (d.to !== 'outside' && d.to !== roomId && s.rooms[d.to]?.rented) queue.push(d.to);
-    }
-  }
-  return rented.every(r => seen.has(r.id)) ? null : 'Other rooms are reached through this one.';
-}
-export function closeRoom(roomId: string) {
-  const why = canClose(roomId);
-  if (why) { toast('bad', why); return; }
-  const rs = S().rooms[roomId];
-  rs.rented = false; rs.theme = null; rs.dirt = 0;
-  for (const m of S().staffers) m.rooms = m.rooms.filter(id => id !== roomId);
-  toast('info', `You gave up the ${roomInfo(roomId).room.name}.`);
-  bumpLayout();
-}
-
 export function setTheme(roomId: string, theme: StyleId | null): boolean {
   const s = S();
   const rs = s.rooms[roomId];
-  if (!rs?.rented || rs.theme === theme) return false;
+  if (!rs || rs.theme === theme) return false;
   if (theme) {
+    if (rs.purpose !== 'exhibit') { toast('info', 'Only a gallery can have a theme.'); return false; }
     if (s.level < UNLOCK.themes) { toast('bad', `Themed rooms unlock at level ${UNLOCK.themes}.`); return false; }
     if (!spend(themeCost(roomId))) return false;
-    toast('good', `${roomInfo(roomId).room.name} is now the ${STYLES[theme].name} room.`);
+    toast('good', `${roomName(roomId)} is now the ${STYLES[theme].name} room.`);
   }
   rs.theme = theme;
   bump('themes');
@@ -1965,7 +1908,7 @@ export function setFinish(roomId: string, what: 'floor' | 'wall', id: string): b
   const s = S();
   const rs = s.rooms[roomId];
   const def = (what === 'floor' ? FLOOR_BY_ID : WALL_BY_ID)[id];
-  if (!rs?.rented || !def || rs[what] === id || s.level < def.levelReq) return false;
+  if (!rs || !def || rs[what] === id || s.level < def.levelReq) return false;
   if (!spend(def.costPerTile * roomGeo(roomId).tiles.length)) return false;
   rs[what] = id;
   bumpLayout();
@@ -1976,7 +1919,7 @@ export function setLighting(roomId: string, lv: number): boolean {
   const s = S();
   const rs = s.rooms[roomId];
   const def = LIGHTING[lv];
-  if (!rs?.rented || !def || rs.lighting === lv || s.level < def.levelReq) return false;
+  if (!rs || !def || rs.lighting === lv || s.level < def.levelReq) return false;
   if (lv > rs.lighting && !spend(def.costPerTile * roomGeo(roomId).tiles.length)) return false;
   rs.lighting = lv;
   bumpLayout();
@@ -1986,7 +1929,7 @@ export function setLighting(roomId: string, lv: number): boolean {
 
 export function moveCost(buildingId: string): number {
   const b = BUILDING_BY_ID[buildingId];
-  return b.deposit + allRooms(b)[0].rent;
+  return b.deposit + allLots(b)[0].rent;
 }
 export function moveBuilding(buildingId: string): boolean {
   const s = S();
@@ -2000,8 +1943,7 @@ export function moveBuilding(buildingId: string): boolean {
   s.decor = [];
   earn(refund);
   for (const p of s.pieces) p.placement = null;
-  s.buildingId = buildingId;
-  s.rooms = freshRooms(buildingId);
+  moveIn(s, buildingId);
   for (const m of s.staffers) { m.rooms = []; m.at = undefined; }
   bump('moves');
   news('good', `Welcome to ${b.name}! Your pieces are in storage, ready to hang.`);

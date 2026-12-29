@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { DecorDef } from '../data/types';
 import { buildDecor, NECK_Y } from './models';
 import type { Walker } from './models';
+import { buildKit } from './roomkit';
 
 const mats = new Map<number, THREE.MeshLambertMaterial>();
 function mat(color: number): THREE.MeshLambertMaterial {
@@ -29,21 +30,21 @@ function cylGeo(rt: number, rb: number, h: number, seg = 8) {
   return g;
 }
 /** a box sitting on y, centred on x,z */
-function box(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+export function box(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
   const m = new THREE.Mesh(boxGeo(w, h, d), mat(color));
   m.position.set(x, y + h / 2, z);
   m.castShadow = true; m.receiveShadow = true;
   g.add(m);
   return m;
 }
-function cyl(g: THREE.Object3D, rt: number, rb: number, h: number, color: number, x = 0, y = 0, z = 0, seg = 8): THREE.Mesh {
+export function cyl(g: THREE.Object3D, rt: number, rb: number, h: number, color: number, x = 0, y = 0, z = 0, seg = 8): THREE.Mesh {
   const m = new THREE.Mesh(cylGeo(rt, rb, h, seg), mat(color));
   m.position.set(x, y + h / 2, z);
   m.castShadow = true;
   g.add(m);
   return m;
 }
-function glass(g: THREE.Object3D, w: number, h: number, d: number, y: number) {
+export function glass(g: THREE.Object3D, w: number, h: number, d: number, y: number) {
   const m = new THREE.Mesh(boxGeo(w, h, d), GLASS);
   m.position.set(0, y + h / 2, 0);
   m.renderOrder = 2;
@@ -63,7 +64,7 @@ function glow(color: number): THREE.MeshBasicMaterial {
   return m;
 }
 /** swap a mesh over to the unlit material of its colour */
-function lit<T extends THREE.Mesh>(m: T, color: number): T {
+export function lit<T extends THREE.Mesh>(m: T, color: number): T {
   m.material = glow(color); m.castShadow = false; m.receiveShadow = false;
   return m;
 }
@@ -74,7 +75,7 @@ function ballGeo(r: number) {
   return g;
 }
 /** a faceted ball centred on x,y,z (sy squashes it) */
-function ball(g: THREE.Object3D, r: number, color: number, x = 0, y = 0, z = 0, sy = 1): THREE.Mesh {
+export function ball(g: THREE.Object3D, r: number, color: number, x = 0, y = 0, z = 0, sy = 1): THREE.Mesh {
   const m = new THREE.Mesh(ballGeo(r), mat(color));
   m.position.set(x, y, z); m.scale.y = sy;
   m.castShadow = true;
@@ -82,14 +83,14 @@ function ball(g: THREE.Object3D, r: number, color: number, x = 0, y = 0, z = 0, 
   return m;
 }
 /** a beam in the XY plane from one point to another: arches, swags, braces */
-function bar(g: THREE.Object3D, x1: number, y1: number, x2: number, y2: number, t: number, d: number, color: number, z = 0): THREE.Mesh {
+export function bar(g: THREE.Object3D, x1: number, y1: number, x2: number, y2: number, t: number, d: number, color: number, z = 0): THREE.Mesh {
   const len = Math.round(Math.hypot(x2 - x1, y2 - y1) * 1000) / 1000;
   const m = box(g, len, t, d, color, (x1 + x2) / 2, (y1 + y2) / 2 - t / 2, z);
   m.rotation.z = Math.atan2(y2 - y1, x2 - x1);
   return m;
 }
 /** a triangular prism sitting on y: w wide, h to the apex, d deep (point down when flipped) */
-function prism(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, flip = false): THREE.Mesh {
+export function prism(g: THREE.Object3D, w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0, flip = false): THREE.Mesh {
   const m = new THREE.Mesh(cylGeo(1, 1, 1, 3), mat(color));
   m.scale.set(w / 1.7320508, d, h / 1.5);
   m.rotation.x = flip ? Math.PI / 2 : -Math.PI / 2;
@@ -99,13 +100,13 @@ function prism(g: THREE.Object3D, w: number, h: number, d: number, color: number
   return m;
 }
 /** a flat disc facing +Z (plaques, roundels, dots) */
-function disc(g: THREE.Object3D, r: number, t: number, color: number, x: number, y: number, z: number, seg = 10): THREE.Mesh {
+export function disc(g: THREE.Object3D, r: number, t: number, color: number, x: number, y: number, z: number, seg = 10): THREE.Mesh {
   const m = cyl(g, r, r, t, color, x, y - t / 2, z, seg);
   m.rotation.x = Math.PI / 2;
   return m;
 }
 /** flat floor tiles as one mesh: cells are [x, z, w, d] */
-function tiles(g: THREE.Object3D, key: string, color: number, y: number, cells: [number, number, number, number][]): THREE.Mesh {
+export function tiles(g: THREE.Object3D, key: string, color: number, y: number, cells: [number, number, number, number][]): THREE.Mesh {
   let geo = geos.get(key);
   if (!geo) {
     const p: number[] = [], n: number[] = [];
@@ -125,7 +126,7 @@ function tiles(g: THREE.Object3D, key: string, color: number, y: number, cells: 
   return m;
 }
 /** an n-pointed star facing +Z, r across, centred on x,y */
-function star(g: THREE.Object3D, points: number, r: number, inner: number, t: number, color: number, x: number, y: number, z: number): THREE.Mesh {
+export function star(g: THREE.Object3D, points: number, r: number, inner: number, t: number, color: number, x: number, y: number, z: number): THREE.Mesh {
   const k = `s${points}|${inner}`;
   let geo = geos.get(k);
   if (!geo) {
@@ -144,7 +145,7 @@ function star(g: THREE.Object3D, points: number, r: number, inner: number, t: nu
   return m;
 }
 /** a chunky chair facing +Z (before turning) */
-function chair(g: THREE.Object3D, x: number, y: number, z: number, turn: number, seat: number, frame: number, h = 0.3) {
+export function chair(g: THREE.Object3D, x: number, y: number, z: number, turn: number, seat: number, frame: number, h = 0.3) {
   const c = new THREE.Group();
   c.position.set(x, y, z); c.rotation.y = turn;
   box(c, 0.2, h - 0.05, 0.2, frame);
@@ -152,13 +153,13 @@ function chair(g: THREE.Object3D, x: number, y: number, z: number, turn: number,
   box(c, 0.26, 0.28, 0.05, seat, 0, h, -0.105);
   g.add(c);
 }
-function stool(g: THREE.Object3D, x: number, y: number, z: number, color: number, h = 0.26, post = 0x8d949c) {
+export function stool(g: THREE.Object3D, x: number, y: number, z: number, color: number, h = 0.26, post = 0x8d949c) {
   cyl(g, 0.03, 0.05, h - 0.05, post, x, y, z, 6);
   cyl(g, 0.12, 0.11, 0.06, color, x, y + h - 0.06, z, 10);
 }
 const BOOKS = [0xc8453b, 0xf0b23c, 0x3f8fd0, 0x5fa35a, 0x2f8f83, 0xe07b39, 0x8a63c9, 0xf2eee6, 0x3d4f6e];
 /** an open-fronted bookcase against -Z: `rows` shelves of `per` blocks of books */
-function bookcase(g: THREE.Object3D, x: number, y: number, z: number, w: number, h: number, d: number, rows: number, per: number, wood: number, dark: number) {
+export function bookcase(g: THREE.Object3D, x: number, y: number, z: number, w: number, h: number, d: number, rows: number, per: number, wood: number, dark: number) {
   box(g, w, h, d, wood, x, y, z);
   box(g, w - 0.1, h - 0.1, 0.02, dark, x, y + 0.05, z + d / 2 - 0.006);
   const rh = (h - 0.1) / rows, bw = (w - 0.14) / per;
@@ -185,7 +186,7 @@ export const STAND_FIT: Record<string, [number, number]> = {
    FACILITIES AND STAFF ROOMS — w x d tiles, front towards +Z.
    Open-topped and open-fronted so the camera sees inside.
    ============================================================ */
-const C = {
+export const C = {
   cream: 0xf2eee6, trim: 0xd9d2c2, white: 0xfbfaf4, wood: 0x7a5433, woodDk: 0x5a3a24, navy: 0x3d4f6e, teal: 0x2f8f83, brass: 0xf0b23c,
   ink: 0x2a2f36, steel: 0xb9c0c8, red: 0xd9534f, blue: 0x4aa3df, yellow: 0xf4c84a, green: 0x6cc36b, pink: 0xf29bb0, coral: 0xe0604f,
 };
@@ -303,7 +304,7 @@ function learningCenter(g: THREE.Group): THREE.Group {
   return g;
 }
 
-function kidsPlayground(g: THREE.Group): THREE.Group {
+export function kidsPlayground(g: THREE.Group): THREE.Group {
   const FL = 0.03, cols = [C.red, C.yellow, C.blue, C.green];
   box(g, 2.76, FL, 2.76, 0xf4f0e6);
   for (let c = 0; c < 4; c++) {
@@ -892,7 +893,7 @@ function stand(id: string): THREE.Group | null {
 
 /** any piece of furniture: display stands and the newer items are built here, the rest by the model library */
 export function buildFurniture(def: DecorDef): THREE.Group {
-  const own = stand(def.id);
+  const own = stand(def.id) ?? buildKit(def.id);
   if (own) return own;
   const g = buildDecor(def);
   if (!def.scale) return g;

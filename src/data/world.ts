@@ -1,7 +1,7 @@
 /* ============================================================
    WORLD DATA — levels, rivals, auction houses, dig sites, donors.
    ============================================================ */
-import type { StyleId } from './types';
+import type { Purpose, StyleId } from './types';
 
 /* --- museum levels (by prestige) ----------------------------- */
 export const LEVELS = [0, 60, 150, 350, 800, 1800, 4000, 9000, 20000, 45000];
@@ -17,26 +17,26 @@ export function levelFor(prestige: number): number {
 
 /** what each level unlocks, shown on level-up */
 export const LEVEL_UNLOCKS: Record<number, string[]> = {
-  2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'Restrooms'],
-  3: ['Expeditions', 'The County Saleroom', 'Gift stand, staff room and island cases', 'Security cameras'],
-  4: ['The Artists\u2019 Loft', 'Curators and restorers', 'Whole-floor themes'],
-  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Research lab and food stand', 'Alarm systems'],
-  6: ['Dockside Warehouse', 'Learning corner', 'Grand expeditions', 'Security office'],
-  7: ['The Civic Museum', 'The Belvedere Rooms', 'Children\u2019s corner'],
+  2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'New room: rest room'],
+  3: ['Expeditions', 'The County Saleroom', 'New rooms: gift shop and staff room', 'Island cases', 'Security cameras'],
+  4: ['The Artists\u2019 Loft', 'New rooms: café, research room and workshop', 'Curators and restorers', 'Whole-floor themes'],
+  5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Researchers and their benches', 'Alarm systems'],
+  6: ['Dockside Warehouse', 'New rooms: learning room and security office', 'Grand expeditions'],
+  7: ['The Civic Museum', 'The Belvedere Rooms', 'New room: activity room'],
   8: ['Legendary expeditions'],
   9: ['The Grand Palace'],
   10: ['You are a Wonder of the World'],
 };
 
 /** what a museum must have, besides prestige, before it can reach a level */
-export interface LevelReq { text: string; decor?: string; role?: 'curator' | 'researcher' | 'restorer' | 'janitor' | 'guard'; }
+export interface LevelReq { text: string; room?: Purpose; role?: 'curator' | 'researcher' | 'restorer' | 'janitor' | 'guard'; }
 export const LEVEL_REQS: Record<number, LevelReq[]> = {
-  3: [{ text: 'Restrooms', decor: 'restroom' }],
-  4: [{ text: 'A gift stand', decor: 'gift_stand' }, { text: 'A staff room', decor: 'staff_room' }],
+  3: [{ text: 'A working rest room', room: 'restroom' }],
+  4: [{ text: 'A gift shop', room: 'shop' }, { text: 'A staff room', room: 'staff' }],
   5: [{ text: 'A curator at a desk', role: 'curator' }],
-  6: [{ text: 'A researcher in a lab', role: 'researcher' }],
-  7: [{ text: 'A food stand', decor: 'food_stand' }, { text: 'A learning corner', decor: 'learning_center' }],
-  8: [{ text: 'A children\u2019s corner', decor: 'kids_playground' }, { text: 'A restorer at a bench', role: 'restorer' }],
+  6: [{ text: 'A researcher at a bench', role: 'researcher' }],
+  7: [{ text: 'A café', room: 'cafe' }, { text: 'A learning room', room: 'learning' }],
+  8: [{ text: 'An activity room', room: 'activities' }, { text: 'A restorer at a bench', role: 'restorer' }],
 };
 
 export const UNLOCK = { themes: 2, loans: 2, expeditions: 3, wingThemes: 4 };

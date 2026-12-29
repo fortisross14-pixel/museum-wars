@@ -1,8 +1,13 @@
 /* ============================================================
-   LAYOUT — pure geometry helpers over building definitions.
+   LAYOUT — the floor plan.
+   A building is empty floor, cut into spaces for rent. Inside the
+   rented part the player puts up walls and doorways. Everything
+   else follows from those: a room is whatever a wall closes off.
+   The plan is worked out here from the saved walls whenever they
+   change (`replan`), and read by everyone else.
    ============================================================ */
-import type { BuildingDef, RoomDef, SectionDef, Side, DoorDef } from '../data/types';
-import { BUILDINGS } from '../data/buildings';
+import type { BuildingDef, DoorDef, GameState, LotDef, RoomState, SectionDef, Side } from '../data/types';
+import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
 
 export const SIDES: Side[] = ['N', 'E', 'S', 'W'];
 export const DX: Record<Side, number> = { N: 0, S: 0, E: 1, W: -1 };
@@ -11,91 +16,280 @@ export const OPP: Record<Side, Side> = { N: 'S', S: 'N', E: 'W', W: 'E' };
 
 export const tkey = (x: number, z: number) => x + ',' + z;
 export const wkey = (x: number, z: number, side: Side) => x + ',' + z + ',' + side;
+/** the one name of an edge, whichever of its two tiles you come from: always the N or W side of a tile */
+export const ekey = (x: number, z: number, side: Side) =>
+  side === 'S' ? wkey(x, z + 1, 'N') : side === 'E' ? wkey(x + 1, z, 'W') : wkey(x, z, side);
 
 export interface Tile { x: number; z: number; }
-export interface WallEdge { x: number; z: number; side: Side; door: DoorDef | null; }
+export interface Edge { x: number; z: number; side: Side; }
+export interface WallEdge extends Edge {
+  /** a way through: to another room, or outside */
+  door: { to: string } | null;
+  /** nothing of ours on the other side: the shell of the building, or a space not yet rented */
+  outer: boolean;
+}
 
-export interface RoomGeo {
-  def: RoomDef;
+export interface Geo {
+  id: string;
   section: SectionDef;
   tiles: Tile[];
   tileSet: Set<string>;
-  walls: WallEdge[];          // every boundary edge, doors included
-  doorFront: Set<string>;     // tiles that must stay clear (in front of doors)
+  walls: WallEdge[];          // every wall as seen from inside, doorways included
+  doorFront: Set<string>;     // tiles that must stay clear (in front of doorways)
   cx: number; cz: number;     // centre, for the camera
   minX: number; maxX: number; minZ: number; maxZ: number;
 }
 
-const geoCache = new Map<string, RoomGeo>();
-const roomIndex = new Map<string, { building: BuildingDef; section: SectionDef; room: RoomDef }>();
-for (const b of BUILDINGS) for (const s of b.sections) for (const r of s.rooms) {
-  roomIndex.set(r.id, { building: b, section: s, room: r });
+/* --- what never changes: the empty building ------------------- */
+interface Floor { lotOf: Map<string, string>; tiles: Tile[]; minX: number; maxX: number; minZ: number; maxZ: number; entry: { lot: LotDef; door: DoorDef } | null; }
+const floors = new Map<string, Floor>();
+const lotIndex = new Map<string, { building: BuildingDef; section: SectionDef; lot: LotDef }>();
+const lotTiles = new Map<string, Tile[]>();
+const sectionIndex = new Map<string, SectionDef>();
+for (const b of BUILDINGS) for (const sec of b.sections) {
+  const f: Floor = { lotOf: new Map(), tiles: [], minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, entry: null };
+  sectionIndex.set(sec.id, sec);
+  for (const l of sec.lots) {
+    lotIndex.set(l.id, { building: b, section: sec, lot: l });
+    const mine: Tile[] = [];
+    for (const r of l.rects) for (let x = r.x; x < r.x + r.w; x++) for (let z = r.z; z < r.z + r.d; z++) {
+      if (f.lotOf.has(tkey(x, z))) continue;
+      f.lotOf.set(tkey(x, z), l.id); mine.push({ x, z }); f.tiles.push({ x, z });
+      f.minX = Math.min(f.minX, x); f.maxX = Math.max(f.maxX, x + 1);
+      f.minZ = Math.min(f.minZ, z); f.maxZ = Math.max(f.maxZ, z + 1);
+    }
+    lotTiles.set(l.id, mine);
+    const d = l.doors.find(q => q.to === 'outside');
+    if (d && !f.entry) f.entry = { lot: l, door: d };
+  }
+  floors.set(sec.id, f);
 }
 
-export function roomInfo(roomId: string) {
-  const info = roomIndex.get(roomId);
-  if (!info) throw new Error('unknown room ' + roomId);
+export function lotInfo(lotId: string) {
+  const info = lotIndex.get(lotId);
+  if (!info) throw new Error('unknown space ' + lotId);
   return info;
 }
-
-export function roomGeo(roomId: string): RoomGeo {
-  const hit = geoCache.get(roomId);
-  if (hit) return hit;
-  const { room, section } = roomInfo(roomId);
-  const tiles: Tile[] = [];
-  const tileSet = new Set<string>();
-  for (const r of room.rects) {
-    for (let x = r.x; x < r.x + r.w; x++) for (let z = r.z; z < r.z + r.d; z++) {
-      const k = tkey(x, z);
-      if (!tileSet.has(k)) { tileSet.add(k); tiles.push({ x, z }); }
-    }
-  }
-  const walls: WallEdge[] = [];
-  const doorFront = new Set<string>();
-  for (const t of tiles) for (const side of SIDES) {
-    if (tileSet.has(tkey(t.x + DX[side], t.z + DZ[side]))) continue;
-    const door = room.doors.find(d => d.x === t.x && d.z === t.z && d.side === side) ?? null;
-    walls.push({ x: t.x, z: t.z, side, door });
-    if (door) doorFront.add(tkey(t.x, t.z));
-  }
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const t of tiles) {
-    minX = Math.min(minX, t.x); maxX = Math.max(maxX, t.x + 1);
-    minZ = Math.min(minZ, t.z); maxZ = Math.max(maxZ, t.z + 1);
-  }
-  const geo: RoomGeo = {
-    def: room, section, tiles, tileSet, walls, doorFront,
-    cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, minX, maxX, minZ, maxZ,
-  };
-  geoCache.set(roomId, geo);
-  return geo;
-}
-
-/** which room of a section owns the tile, if any */
-export function roomAt(section: SectionDef, x: number, z: number): string | null {
-  for (const r of section.rooms) if (roomGeo(r.id).tileSet.has(tkey(x, z))) return r.id;
-  return null;
-}
-
-export function allRooms(b: BuildingDef): RoomDef[] {
-  return b.sections.flatMap(s => s.rooms);
-}
-
+export const lotTilesOf = (lotId: string): Tile[] => lotTiles.get(lotId) ?? [];
+export const allLots = (b: BuildingDef): LotDef[] => b.sections.flatMap(s => s.lots);
+export const lotAt = (section: SectionDef, x: number, z: number): string | null => floors.get(section.id)!.lotOf.get(tkey(x, z)) ?? null;
 export function sectionBounds(section: SectionDef) {
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const r of section.rooms) {
-    const g = roomGeo(r.id);
-    minX = Math.min(minX, g.minX); maxX = Math.max(maxX, g.maxX);
-    minZ = Math.min(minZ, g.minZ); maxZ = Math.max(maxZ, g.maxZ);
-  }
+  const { minX, maxX, minZ, maxZ } = floors.get(section.id)!;
   return { minX, maxX, minZ, maxZ };
 }
+/** the section's street door or stair head */
+export const sectionEntry = (section: SectionDef) => floors.get(section.id)!.entry;
 
-/** the section's street / stair entry: the first door that leads outside */
-export function sectionEntry(section: SectionDef): { room: RoomDef; door: DoorDef } | null {
-  for (const r of section.rooms) {
-    const d = r.doors.find(dd => dd.to === 'outside');
-    if (d) return { room: r, door: d };
+/* --- edges ----------------------------------------------------- */
+export type EdgeKind = 'open' | 'wall' | 'door' | 'entry' | 'outer' | 'none';
+/** what stands on one side of a tile. 'none' means the tile itself is not ours. */
+export function edgeKind(s: GameState, section: SectionDef, x: number, z: number, side: Side): EdgeKind {
+  const f = floors.get(section.id)!;
+  const here = f.lotOf.get(tkey(x, z));
+  if (!here || !s.leased.includes(here)) return 'none';
+  const there = f.lotOf.get(tkey(x + DX[side], z + DZ[side]));
+  if (!there) {
+    const e = f.entry?.door;
+    return e && e.x === x && e.z === z && e.side === side ? 'entry' : 'outer';
   }
-  return null;
+  if (!s.leased.includes(there)) return 'outer';
+  const w = s.walls[section.id]?.[ekey(x, z, side)];
+  return w === 'w' ? 'wall' : w === 'd' ? 'door' : 'open';
+}
+export const passable = (k: EdgeKind) => k === 'open' || k === 'door';
+
+/** every tile you can walk to from the section's own entrance */
+export function reachable(s: GameState, section: SectionDef): Set<string> {
+  const e = floors.get(section.id)!.entry?.door;
+  const seen = new Set<string>();
+  if (!e || edgeKind(s, section, e.x, e.z, e.side) !== 'entry') return seen;
+  const q: Tile[] = [{ x: e.x, z: e.z }];
+  seen.add(tkey(e.x, e.z));
+  while (q.length) {
+    const t = q.pop()!;
+    for (const side of SIDES) {
+      if (!passable(edgeKind(s, section, t.x, t.z, side))) continue;
+      const n = { x: t.x + DX[side], z: t.z + DZ[side] }, k = tkey(n.x, n.z);
+      if (!seen.has(k)) { seen.add(k); q.push(n); }
+    }
+  }
+  return seen;
+}
+/** rented floor, cut up by its walls */
+export function closedAreas(s: GameState, section: SectionDef): Tile[][] {
+  const out: Tile[][] = [], seen = new Set<string>();
+  for (const t0 of floors.get(section.id)!.tiles) {
+    if (seen.has(tkey(t0.x, t0.z)) || !s.leased.includes(lotAt(section, t0.x, t0.z)!)) continue;
+    const comp: Tile[] = [], q = [t0];
+    seen.add(tkey(t0.x, t0.z));
+    while (q.length) {
+      const t = q.pop()!;
+      comp.push(t);
+      for (const side of SIDES) {
+        if (edgeKind(s, section, t.x, t.z, side) !== 'open') continue;
+        const n = { x: t.x + DX[side], z: t.z + DZ[side] }, k = tkey(n.x, n.z);
+        if (!seen.has(k)) { seen.add(k); q.push(n); }
+      }
+    }
+    comp.sort((a, b) => a.x - b.x || a.z - b.z);
+    out.push(comp);
+  }
+  return out;
+}
+
+/* --- the live plan --------------------------------------------- */
+interface Plan { for: GameState | null; rooms: Map<string, Geo>; roomOf: Map<string, Map<string, string>>; }
+let plan: Plan = { for: null, rooms: new Map(), roomOf: new Map() };
+
+export interface Replanned {
+  /** new rooms, and the room each was cut out of (null for newly rented floor) */
+  born: { id: string; from: string | null }[];
+  /** rooms that are no more, and the one that swallowed them */
+  gone: { room: RoomState; into: string | null }[];
+}
+const nobody = (): RoomState => ({ id: '', section: '', name: 'New room', purpose: null, at: { x: 0, z: 0 }, theme: null, floor: 'concrete', wall: 'plaster', lighting: 0, dirt: 0 });
+
+/** Work the rooms out afresh from the walls. A room keeps its identity (use, theme, paint) on the
+ *  piece of floor that holds most of it; anything left over is a new room. */
+/** `afresh`: go by what the rooms themselves say, not by the last plan (after loading or undoing). */
+export function replan(s: GameState, afresh = false): Replanned {
+  const old = plan.for === s && !afresh ? plan : null;
+  const next: Plan = { for: s, rooms: new Map(), roomOf: new Map() };
+  const born: Replanned['born'] = [], gone: Replanned['gone'] = [];
+  const known = Object.values(s.rooms);
+  s.rooms = {};
+  for (const section of BUILDING_BY_ID[s.buildingId].sections) {
+    const areas = closedAreas(s, section);
+    const was = new Map<string, string>();               // tile -> the room it used to be in
+    const mine = known.filter(r => r.section === section.id);
+    if (old?.roomOf.has(section.id)) for (const [k, id] of old.roomOf.get(section.id)!) was.set(k, id);
+    else for (const r of mine) was.set(tkey(r.at.x, r.at.z), r.id);
+    const claims: { area: number; id: string; n: number }[] = [];
+    const parent: (string | null)[] = [];
+    areas.forEach((tiles, i) => {
+      const n = new Map<string, number>();
+      for (const t of tiles) { const id = was.get(tkey(t.x, t.z)); if (id) n.set(id, (n.get(id) ?? 0) + 1); }
+      parent[i] = null;
+      let top = 0;
+      for (const [id, k] of n) { claims.push({ area: i, id, n: k }); if (k > top) { top = k; parent[i] = id; } }
+    });
+    claims.sort((a, b) => b.n - a.n);
+    const taken = new Set<string>(), idOf: (string | undefined)[] = [];
+    for (const c of claims) if (idOf[c.area] === undefined && !taken.has(c.id) && mine.some(r => r.id === c.id)) { idOf[c.area] = c.id; taken.add(c.id); }
+    const roomOf = new Map<string, string>();
+    areas.forEach((tiles, i) => {
+      let id = idOf[i];
+      const before = mine.find(r => r.id === id);
+      let room: RoomState;
+      if (before) room = before;
+      else {
+        const lot = lotAt(section, tiles[0].x, tiles[0].z)!;
+        id = parent[i] === null && !known.some(r => r.id === lot) && !s.rooms[lot] ? lot : 'r' + s.nextUid++;
+        const from = mine.find(r => r.id === parent[i]);
+        room = { ...nobody(), ...(from ? { floor: from.floor, wall: from.wall, lighting: from.lighting, dirt: from.dirt } : { name: lotInfo(lot).lot.name }) };
+        born.push({ id, from: from?.id ?? null });
+      }
+      room.id = id!; room.section = section.id;
+      if (!before || !tiles.some(t => t.x === room.at.x && t.z === room.at.z)) room.at = { ...tiles[0] };
+      s.rooms[id!] = room;
+      for (const t of tiles) roomOf.set(tkey(t.x, t.z), id!);
+    });
+    next.roomOf.set(section.id, roomOf);
+    for (const r of mine) if (!taken.has(r.id)) {
+      const into = claims.find(c => c.id === r.id);
+      gone.push({ room: r, into: into ? roomOf.get(tkey(areas[into.area][0].x, areas[into.area][0].z))! : null });
+    }
+    areas.forEach(tiles => {
+      const id = roomOf.get(tkey(tiles[0].x, tiles[0].z))!;
+      next.rooms.set(id, geometry(id, section, tiles, (x, z, side) => {
+        const kind = edgeKind(s, section, x, z, side);
+        if (kind === 'open') return null;
+        return { x, z, side, outer: kind === 'outer' || kind === 'entry',
+          door: kind === 'entry' ? { to: 'outside' } : kind === 'door' ? { to: roomOf.get(tkey(x + DX[side], z + DZ[side]))! } : null };
+      }));
+    });
+  }
+  plan = next;
+  return { born, gone };
+}
+
+function geometry(id: string, section: SectionDef, tiles: Tile[], wallAt: (x: number, z: number, side: Side) => WallEdge | null): Geo {
+  const g: Geo = { id, section, tiles, tileSet: new Set(tiles.map(t => tkey(t.x, t.z))), walls: [], doorFront: new Set(), cx: 0, cz: 0, minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  for (const t of tiles) {
+    g.minX = Math.min(g.minX, t.x); g.maxX = Math.max(g.maxX, t.x + 1);
+    g.minZ = Math.min(g.minZ, t.z); g.maxZ = Math.max(g.maxZ, t.z + 1);
+    for (const side of SIDES) {
+      const w = wallAt(t.x, t.z, side);
+      if (!w) continue;
+      g.walls.push(w);
+      if (w.door) g.doorFront.add(tkey(t.x, t.z));
+    }
+  }
+  g.cx = (g.minX + g.maxX) / 2; g.cz = (g.minZ + g.maxZ) / 2;
+  // an L or a ring has its middle somewhere else: use the nearest tile that is really in it
+  if (tiles.length && !g.tileSet.has(tkey(Math.floor(g.cx), Math.floor(g.cz)))) {
+    const near = tiles.reduce((a, b) => Math.hypot(b.x + 0.5 - g.cx, b.z + 0.5 - g.cz) < Math.hypot(a.x + 0.5 - g.cx, a.z + 0.5 - g.cz) ? b : a);
+    g.cx = near.x + 0.5; g.cz = near.z + 0.5;
+  }
+  return g;
+}
+
+/** a room that has just been walled away can still be asked about for a moment by the screen */
+const nowhere = (id: string): Geo => ({ id, section: BUILDINGS[0].sections[0], tiles: [], tileSet: new Set(), walls: [], doorFront: new Set(), cx: 0, cz: 0, minX: 0, maxX: 0, minZ: 0, maxZ: 0 });
+export const planFor = () => plan.for;
+export const roomGeo = (roomId: string): Geo => plan.rooms.get(roomId) ?? nowhere(roomId);
+export const roomName = (roomId: string): string => plan.for?.rooms[roomId]?.name ?? 'museum';
+export const roomSection = (roomId: string): SectionDef => roomGeo(roomId).section;
+export const roomsIn = (sectionId: string): string[] =>
+  plan.for ? Object.keys(plan.for.rooms).filter(id => plan.for!.rooms[id].section === sectionId) : [];
+export const sectionById = (id: string): SectionDef | undefined => sectionIndex.get(id);
+/** which room owns the tile, if any */
+export const roomAt = (section: SectionDef, x: number, z: number): string | null => plan.roomOf.get(section.id)?.get(tkey(x, z)) ?? null;
+/** the edge of a rented room at that tile and side, if something stands there */
+export const wallAt = (roomId: string, x: number, z: number, side: Side): WallEdge | undefined =>
+  roomGeo(roomId).walls.find(w => w.x === x && w.z === z && w.side === side);
+
+/** the shape of a space for rent, for drawing it while it stands empty */
+const lotGeos = new Map<string, Geo>();
+export function lotGeo(lotId: string): Geo {
+  let g = lotGeos.get(lotId);
+  if (!g) {
+    const { section } = lotInfo(lotId), tiles = lotTilesOf(lotId), set = new Set(tiles.map(t => tkey(t.x, t.z)));
+    g = geometry(lotId, section, tiles, (x, z, side) => (set.has(tkey(x + DX[side], z + DZ[side])) ? null : { x, z, side, door: null, outer: true }));
+    lotGeos.set(lotId, g);
+  }
+  return g;
+}
+
+/* --- renting ----------------------------------------------------- */
+/** the edges two spaces share, as seen from the first */
+export function sharedEdges(a: string, b: string): Edge[] {
+  const { section } = lotInfo(a), out: Edge[] = [];
+  for (const t of lotTilesOf(a)) for (const side of SIDES) if (lotAt(section, t.x + DX[side], t.z + DZ[side]) === b) out.push({ ...t, side });
+  return out;
+}
+/** Take on a space: the party wall to the floor already rented becomes an ordinary wall, with a way through. */
+export function openLot(s: GameState, lotId: string, clear: (e: Edge) => boolean = () => true) {
+  if (s.leased.includes(lotId)) return;
+  const { section, lot } = lotInfo(lotId);
+  const walls = (s.walls[section.id] ??= {});
+  for (const d of lot.doors) {
+    if (d.to === 'outside' || !s.leased.includes(d.to)) continue;
+    const edges = sharedEdges(lotId, d.to);
+    // as near as can be to where the way through was planned, clear of anything already standing there
+    const by = (e: Edge) => Math.abs(e.x - d.x) + Math.abs(e.z - d.z);
+    const way = edges.filter(clear).sort((p, q) => by(p) - by(q))[0] ?? edges.sort((p, q) => by(p) - by(q))[0];
+    for (const e of edges) walls[ekey(e.x, e.z, e.side)] = e === way ? 'd' : 'w';
+  }
+  for (const other of section.lots) {
+    if (other.id === lotId || !s.leased.includes(other.id) || lot.doors.some(d => d.to === other.id)) continue;
+    for (const e of sharedEdges(lotId, other.id)) walls[ekey(e.x, e.z, e.side)] = 'w';
+  }
+  s.leased.push(lotId);
+}
+/** Give a space up: whatever was built in it goes with it. */
+export function shutLot(s: GameState, lotId: string) {
+  const { section } = lotInfo(lotId), walls = s.walls[section.id] ?? {};
+  s.leased = s.leased.filter(id => id !== lotId);
+  for (const t of lotTilesOf(lotId)) for (const side of SIDES) delete walls[ekey(t.x, t.z, side)];
 }

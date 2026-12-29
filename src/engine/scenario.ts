@@ -10,6 +10,7 @@ import { RIVALS } from '../data/world';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID } from '../data/decor';
 import type { MuseumStats } from './econ';
+import { roomsIn } from './layout';
 import { art, isHome, rankings, nice } from './econ';
 
 export interface ObjectiveView { text: string; progress: number; now: string; done: boolean; }
@@ -27,6 +28,8 @@ const TALLY: Record<string, [string, string]> = {
   relics: ['Bring home', 'expedition relic'], loansOut: ['Rent out', 'piece'],
 };
 
+/** pieces a gallery needs before it counts as one */
+const SHOW_MIN = 3;
 /** furniture that is there to be enjoyed: not display stands, tills or workplaces */
 export const decorCount = (s: GameState) => s.decor.filter(d => {
   const c = DECOR_BY_ID[d.decorId]?.cat;
@@ -79,15 +82,15 @@ export function objectiveText(o: Objective): string {
         : `Have ${o.count} ${kind ? kind + ' ' : ''}piece${o.count > 1 ? 's' : ''} on display`;
     }
     case 'styles': return `Show pieces from ${o.count} different traditions`;
-    case 'rooms': return `Rent ${o.count} rooms`;
+    case 'rooms': return `Open ${o.count} galleries, each with ${SHOW_MIN}+ pieces`;
     case 'decor': return `Have ${o.count} decorations in place`;
     case 'prestige': return `Reach ${o.amount.toLocaleString('en-US')} prestige`;
     case 'buzz': return `Raise word of mouth to ${o.amount}`;
     case 'money': return `Have ${money(o.amount)} in the bank`;
     case 'beat': return `Overtake ${RIVALS.find(r => r.id === o.rivalId)?.name ?? 'your rival'}`;
     case 'wingTheme': return (o.wings ?? 1) > 1
-      ? `Give ${o.wings} floors or wings (${o.rooms}+ rooms each) a theme of their own`
-      : `Give a whole floor or wing (${o.rooms}+ rooms) one theme`;
+      ? `Give ${o.wings} floors or wings (${o.rooms}+ galleries each) a theme of their own`
+      : `Give a whole floor or wing (${o.rooms}+ galleries) one theme`;
     case 'tally': return `${TALLY[o.what][0]} ${o.count} ${TALLY[o.what][1]}${o.count > 1 ? 's' : ''}`;
   }
 }
@@ -133,7 +136,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
       for (const p of s.pieces) if (p.placement && isHome(p, s.day)) set.add(art(p.artId).style);
       return ratio(set.size, o.count);
     }
-    case 'rooms': return ratio(Object.keys(st.rooms).length, o.count);
+    case 'rooms': return ratio(Object.values(st.rooms).filter(r => r.pieces >= SHOW_MIN).length, o.count);
     case 'decor': return ratio(decorCount(s), o.count);
     case 'prestige': return ratio(st.prestige, o.amount);
     case 'buzz': return ratio(s.buzz, o.amount);
@@ -153,9 +156,10 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
       let best = 0, wings = 0;
       const used = new Set<string>();
       for (const sec of b.sections) {
-        const rented = sec.rooms.filter(r => s.rooms[r.id]?.rented);
+        // a gallery counts once there is a show in it
+        const rented = roomsIn(sec.id).filter(id => s.rooms[id].purpose === 'exhibit' && (st.rooms[id]?.pieces ?? 0) >= SHOW_MIN);
         const counts: Record<string, number> = {};
-        for (const r of rented) { const t = s.rooms[r.id].theme; if (t) counts[t] = (counts[t] ?? 0) + 1; }
+        for (const id of rented) { const t = s.rooms[id].theme; if (t) counts[t] = (counts[t] ?? 0) + 1; }
         const top = Object.entries(counts).sort((x, y) => y[1] - x[1])[0];
         best = Math.max(best, Math.min(top?.[1] ?? 0, o.rooms));
         // each themed floor must have a theme of its own
@@ -164,7 +168,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
       const met = wings >= need;
       return need > 1
         ? { progress: met ? 1 : Math.min(0.95, (wings + best / o.rooms * 0.5) / need), now: `${Math.min(wings, need)} of ${need}`, met }
-        : { progress: met ? 1 : Math.min(0.95, best / o.rooms), now: `${best} of ${o.rooms} rooms`, met };
+        : { progress: met ? 1 : Math.min(0.95, best / o.rooms), now: `${best} of ${o.rooms} galleries`, met };
     }
     case 'tally': return ratio(s.counters[o.what] ?? 0, o.count);
   }

@@ -5,13 +5,14 @@
 import type { ReactNode } from 'react';
 import { markLesson, useBeat } from './calm';
 
-export type LessonId = 'auction' | 'charm' | 'dig';
+export type LessonId = 'auction' | 'charm' | 'dig' | 'build';
 const LESSON_STEPS: Record<LessonId, [string, string][]> = {
   auction: [['🙋', 'Bid when it is worth it'], ['😰', 'Watch faces: sweat means nearly out'], ['🔨', 'Lead at the third knock to win']],
   charm: [['👆', 'Tap as the needle meets the green'], ['⭐', 'Gold centre is worth 2 points'], ['🎁', '5 points: yours. 3: lent for 20 days']],
+  build: [['🔲', 'Drag a box: walls go up, with a doorway'], ['🚻', 'Choose what the room is for'], ['🪑', 'Furnish it, and it opens']],
   dig: [['⛏️', 'Dig a square, read the number'], ['🔢', 'It is the steps to the nearest find'], ['🏺', 'Reach the relic before digs run out']],
 };
-const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works' };
+const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'Build your own rooms' };
 
 function AuctionDemo() {
   const i = useBeat(7, 900);
@@ -51,7 +52,18 @@ function DigDemo() {
     </div>
   );
 }
-const DEMO: Record<LessonId, () => ReactNode> = { auction: AuctionDemo, charm: CharmDemo, dig: DigDemo };
+function BuildDemo() {
+  const i = useBeat(6, 850);
+  return (
+    <div className="demo demo-build">
+      <span className={'demo-floor s' + Math.min(i, 3)}>
+        <i className="demo-room">{i >= 3 && <b key={i > 3 ? 'open' : 'ask'} className="bump">{i === 3 ? '❓' : '🚻'}</b>}{i === 5 && <em className="bump">✓ Open</em>}</i>
+        <span className="demo-finger">👆</span>
+      </span>
+    </div>
+  );
+}
+const DEMO: Record<LessonId, () => ReactNode> = { auction: AuctionDemo, charm: CharmDemo, dig: DigDemo, build: BuildDemo };
 
 export function Lesson({ id, done, label = 'Got it' }: { id: LessonId; done: () => void; label?: string }) {
   const Demo = DEMO[id];

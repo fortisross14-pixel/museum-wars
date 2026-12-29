@@ -5,6 +5,7 @@
    layoutVersion to know when to rebuild meshes.
    ============================================================ */
 import type { GameState, Toast } from '../data/types';
+import { planFor, replan } from './layout';
 import { onVault, writeFile, readFile, allFiles, flushAndCheck, closing, mergeWith } from './vault';
 
 const SAVE_KEYS = { sandbox: 'museum-tycoon-save-v1', scenario: 'museum-tycoon-campaign-v2' } as const;
@@ -24,7 +25,11 @@ export function S(): GameState {
   return state;
 }
 export const hasState = () => state !== null;
-export function setState(s: GameState | null) { state = s; layoutVersion++; notify(); }
+export function setState(s: GameState | null) {
+  state = s;
+  if (s && planFor() !== s) replan(s, true);
+  layoutVersion++; notify();
+}
 
 export function notify() { version++; for (const l of listeners) l(); }
 export function subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; }
@@ -164,13 +169,18 @@ export interface Placing {
   decorId?: string;
   uid?: number;
   rot?: number;           // quarter turns, for floor furniture
+  turned?: boolean;       // the player has turned it, so its front is theirs to choose
   /** a stand bought for this piece, which goes into it at once */
   thenArt?: string;
 }
+/** build mode: which tool the pointer holds */
+export type BuildTool = 'room' | 'wall' | 'door' | 'erase' | 'move';
 export type RevealHow = 'auction' | 'gift' | 'loan' | 'dig' | 'event';
 export type Modal =
   | null
-  | { type: 'rent'; roomId: string }
+  | { type: 'rent'; lotId: string }
+  /** what is this room for? */
+  | { type: 'purpose'; roomId: string }
   | { type: 'auction'; saleId: number }
   | { type: 'charm'; offerId: number }
   | { type: 'dig'; expId: number }
@@ -190,9 +200,13 @@ export const ui = {
   placing: null as Placing | null,
   selected: null as Selection,
   modal: null as Modal,
+  build: null as BuildTool | null,
+  /** what the stroke being drawn would build, in words */
+  draft: null as { text: string; ok: boolean } | null,
 };
 export function setUi(patch: Partial<typeof ui>) {
   Object.assign(ui, patch);
-  fx.hold = ui.modal !== null;
+  // the museum waits while you read a card or move the walls
+  fx.hold = ui.modal !== null || ui.build !== null;
   notify();
 }

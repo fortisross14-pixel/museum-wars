@@ -7,20 +7,24 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Side, SectionDef, Placement, DecorDef, Staffer } from '../data/types';
+import type { Side, SectionDef, Placement, DecorDef, RoomState, Staffer } from '../data/types';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, slotOffsets } from '../data/decor';
+import { PURPOSES } from '../data/rooms';
 import { STYLES, placementKind, wallSpan } from '../data/styles';
 import { S, hasState, ui, setUi, getLayoutVersion, fx, toast } from '../engine/store';
 import type { Placing, Selection } from '../engine/store';
 import {
-  building, occupancy, placePiece, buyDecor, moveDecor, stats, fmt, canRent, spotsForArt, floorSpots, wallSpots,
-  footCenter, dims, roomRent, sendStaff,
+  building, occupancy, placePiece, buyDecor, moveDecor, stats, fmt, spotsForArt, floorSpots, wallSpots,
+  footCenter, dims, sendStaff,
 } from '../engine/game';
 import type { Spot } from '../engine/game';
+import { canLease, lotRent } from '../engine/build';
 import { art, isHome, beat, rentedIds, working } from '../engine/econ';
 import { ROLES } from '../data/world';
-import { roomGeo, roomAt, sectionBounds, sectionEntry, tkey, DX, DZ, OPP } from '../engine/layout';
-import { buildWallArt, buildArtObject, buildVisitor, buildDoor } from './models';
+import { roomGeo, roomAt, roomsIn, lotGeo, lotAt, lotTilesOf, edgeKind, passable, sectionBounds, sectionEntry, tkey, wallAt, DX, DZ, OPP, SIDES, roomName } from '../engine/layout';
+import type { Geo } from '../engine/layout';
+import { Builder, signSprite } from './builder';
+import { buildWallArt, buildArtObject, buildVisitor } from './models';
 import type { Walker } from './models';
 import { buildFurniture, buildStaff, STAND_TOP, STAND_FIT } from './furniture';
 import { floorTexture, wallTexture, lightPool, softBlob, WALL_SPAN, DADO } from './textures';
@@ -46,7 +50,7 @@ interface WallObj {
 interface Seat { x: number; y: number; z: number; face: number; key: string }
 interface Agent extends Walker {
   path: THREE.Vector3[];          // remaining waypoints
-  plan: { tile: string; face: number; wait: number; coin?: boolean; seat?: Seat; wall?: boolean }[];
+  plan: { tile: string; face: number; wait: number; coin?: boolean; seat?: Seat; wall?: boolean; use?: boolean }[];
   wait: number;
   face: number;                   // goal heading while waiting
   leaving: boolean;
@@ -218,8 +222,19 @@ function textSprite(lines: string[], opts: { bg?: string; fg?: string; scale?: n
   return sp;
 }
 
-/** how high people sit on each seat */
-const SEATS: Record<string, number> = { bench: 0.32, sofa: 0.33 };
+/** where people sit: how high, and each place as [x, z, way it faces] */
+const CORNERS: [number, number, number][] = [[-0.5, 0.62, Math.PI], [0.5, 0.62, Math.PI], [-0.5, -0.62, 0], [0.5, -0.62, 0]];
+const SEATS: Record<string, { y: number; at: [number, number, number][]; stay?: number }> = {
+  bench: { y: 0.32, at: [[-0.42, 0, 0], [0.42, 0, 0], [-0.42, 0, Math.PI], [0.42, 0, Math.PI]] },
+  sofa: { y: 0.33, at: [[-0.42, 0, 0], [0.42, 0, 0]] },
+  cafe_table: { y: 0.3, at: [[-0.64, 0, Math.PI / 2], [0.64, 0, -Math.PI / 2]], stay: 6 },
+  learning_table: { y: 0.28, at: CORNERS, stay: 5 },
+  craft_table: { y: 0.28, at: CORNERS, stay: 5 },
+  staff_table: { y: 0.3, at: CORNERS, stay: 5 },
+  story_rug: { y: 0.12, at: [[-0.45, 0.4, -0.4], [0.45, 0.4, 0.4], [0, 0.6, 0]], stay: 5 },
+};
+/** things in the other rooms that visitors walk up to */
+const USES = new Set(['toilet', 'sink', 'till', 'book_shelf', 'poster_rack', 'gift_stand', 'cafe_counter', 'cafe_cart', 'cake_case', 'fossil_model', 'whiteboard', 'map_board', 'play_frame', 'puppet_theatre', 'archive_shelf']);
 /** what visitors have to say for themselves */
 const SAYS = ['\u2665', '\u2665', '\u2665', '\u2605', 'Wow!', 'Ooh!', 'So old!', 'Lovely', 'Hmm\u2026', 'Look!'];
 
@@ -231,6 +246,8 @@ export class MuseumView {
   private hemi = new THREE.HemisphereLight(0xffffff, 0xd8cbb8, 1.9);
   private env = new THREE.Group();          // ground, street, trees
   private around: Surroundings | null = null;
+  private builder = new Builder();
+  private builtBuild: typeof ui.build | undefined;
   private bits = new Particles();
   private drops: Drop[] = [];
   /** where each thing stood at the last rebuild, to tell what is new */
@@ -322,7 +339,7 @@ export class MuseumView {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG, this.bits.mesh);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG, this.bits.mesh, this.builder.group);
     // something for gilt frames and bronzes to reflect
     const pm = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -402,6 +419,16 @@ export class MuseumView {
     this.zoomGoal = this.fitZoom((bd.maxX - bd.minX) + (bd.maxZ - bd.minZ), 0.6);
     this.userMoved = false;
   }
+  /** see all the rented floor, but never so small that a finger cannot hit a tile */
+  private fitRented(section: SectionDef) {
+    const t = section.lots.filter(l => S().leased.includes(l.id)).flatMap(l => lotTilesOf(l.id));
+    if (!t.length) { this.fitAll(); return; }
+    const x0 = Math.min(...t.map(q => q.x)), x1 = Math.max(...t.map(q => q.x)) + 1, z0 = Math.min(...t.map(q => q.z)), z1 = Math.max(...t.map(q => q.z)) + 1;
+    const fit = this.fitZoom(x1 - x0 + z1 - z0, 1), most = this.canvas.clientHeight / 22;
+    if (fit <= most) this.targetGoal.set((x0 + x1) / 2, 0.3, (z0 + z1) / 2);
+    this.zoomGoal = Math.min(fit, Math.max(most, 8));
+    this.userMoved = true;
+  }
   /** frame a room (and make it the focused one) */
   focus(roomId: string, snap = false) {
     const g = roomGeo(roomId);
@@ -454,15 +481,14 @@ export class MuseumView {
     const b = building();
     if (!b.sections.some(x => x.id === ui.sectionId)) {
       ui.sectionId = b.sections[0].id;
-      ui.focusRoom = b.sections[0].rooms[0].id;
+      ui.focusRoom = '';
     }
     const section = b.sections.find(x => x.id === ui.sectionId)!;
-    if (!section.rooms.some(r => r.id === ui.focusRoom && s.rooms[r.id]?.rented)) {
-      ui.focusRoom = (section.rooms.find(r => s.rooms[r.id]?.rented) ?? section.rooms[0]).id;
-    }
+    if (s.rooms[ui.focusRoom]?.section !== section.id) ui.focusRoom = roomsIn(section.id)[0] ?? '';
     const lv = getLayoutVersion();
     const sectionChanged = this.builtSection !== section.id || this.builtBuilding !== b.id;
-    if (sectionChanged || this.builtLayout !== lv) {
+    const rebuilt = sectionChanged || this.builtLayout !== lv;
+    if (rebuilt) {
       this.buildSection(section, sectionChanged);
       this.builtLayout = lv; this.builtSection = section.id; this.builtBuilding = b.id;
       this.builtFocus = ''; this.markersDirty = true; this.selDirty = true;
@@ -474,9 +500,20 @@ export class MuseumView {
       this.updateWallTargets();
       this.markersDirty = true;
     }
-    if (this.camRoom !== ui.focusRoom) {
-      this.focus(ui.focusRoom, this.camRoom === '' || sectionChanged);
+    if (this.camRoom !== ui.focusRoom || sectionChanged) {
+      const snap = this.camRoom === '' || sectionChanged;
+      // while building, the view stays where the player put it
+      if (snap || !ui.build) { if (ui.focusRoom) this.focus(ui.focusRoom, snap); else this.fitAll(); }
       this.camRoom = ui.focusRoom;
+    }
+    if (this.builtBuild !== ui.build || rebuilt) {
+      const was = !!this.builtBuild, on = ui.build !== null;
+      this.builtBuild = ui.build;
+      if (was !== on || rebuilt) { this.builder.show(section, on); this.updateWallTargets(); }
+      if (on && !was) this.fitRented(section);
+      else if (was && !on && ui.focusRoom) this.focus(ui.focusRoom);
+      if (was !== on) for (const o of this.sec.children) if (o.userData.sign) o.visible = !on;
+      this.builder.cancel();
     }
     if (this.builtDirt !== this.dirtKey(section)) this.buildLitter(section);
     if (this.markersDirty || this.builtPlacing !== ui.placing) {
@@ -524,11 +561,14 @@ export class MuseumView {
     this.drops = [];
     // ---- floors: one textured sheet for each room ----
     const ao = { p: [] as number[], c: [] as number[] };
-    for (const r of section.rooms) {
-      const rs = s.rooms[r.id];
-      const geo = roomGeo(r.id);
-      const fin = FLOOR_BY_ID[rs.floor] ?? FLOOR_BY_ID.concrete;
-      const tex = rs.rented ? floorTexture(fin.id, fin.color, fin.color2 ?? fin.color) : floorTexture('dusty', '#6b7480', '#5d6672');
+    const st = stats();
+    const areas: { geo: Geo; rs: RoomState | null }[] = [
+      ...roomsIn(section.id).map(id => ({ geo: roomGeo(id), rs: s.rooms[id] })),
+      ...section.lots.filter(l => !s.leased.includes(l.id)).map(l => ({ geo: lotGeo(l.id), rs: null })),
+    ];
+    for (const { geo, rs } of areas) {
+      const fin = FLOOR_BY_ID[rs?.floor ?? ''] ?? FLOOR_BY_ID.concrete;
+      const tex = rs ? floorTexture(fin.id, fin.color, fin.color2 ?? fin.color) : floorTexture('dusty', '#6b7480', '#5d6672');
       const pos: number[] = [], uv: number[] = [], nor: number[] = [];
       for (const t of geo.tiles) for (const [i, j] of [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]]) {
         pos.push(t.x + i, 0, t.z + j); uv.push((t.x + i) / tex.span, -(t.z + j) / tex.span); nor.push(0, 1, 0);
@@ -537,7 +577,7 @@ export class MuseumView {
       fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       fg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
       fg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      const sheet = new THREE.Mesh(fg, texMat(tex.map, ['#ececec', '#f7f7f5', '#ffffff'][rs.lighting] ?? '#ffffff'));
+      const sheet = new THREE.Mesh(fg, texMat(tex.map, ['#ececec', '#f7f7f5', '#ffffff'][rs?.lighting ?? 0] ?? '#ffffff'));
       sheet.receiveShadow = true; sheet.userData.ownGeo = true;
       this.sec.add(sheet);
       for (const w of geo.walls) {
@@ -549,12 +589,19 @@ export class MuseumView {
         const flip = (w.side === 'N' || w.side === 'E');
         for (const i of flip ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) { ao.p.push(q[i][0], 0.004, q[i][1]); ao.c.push(0.09, 0.05, 0.1, q[i][2]); }
       }
-      this.buildWalls(section, r.id, prevWall);
-      // ---- "to let" sign ----
-      if (!rs.rented) {
-        const sign = textSprite(['TO LET', fmt(roomRent(r.id)) + '/wk'], { bg: canRent(r.id) ? '#2f7d5b' : '#6b7480', scale: 1.9 });
+      this.buildWalls(section, geo, rs, prevWall);
+      if (!rs) {
+        // ---- "to let" sign ----
+        const sign = textSprite(['TO LET', fmt(lotRent(geo.id)) + '/wk'], { bg: canLease(geo.id) ? '#2f7d5b' : '#6b7480', scale: 1.9 });
         sign.position.set(geo.cx, 1.1, geo.cz);
-        sign.userData.rentRoom = r.id;
+        sign.userData.rentLot = geo.id;
+        this.sec.add(sign);
+      } else if (rs.purpose !== 'exhibit') {
+        // ---- what the room is for, and whether it is ready ----
+        const def = rs.purpose ? PURPOSES[rs.purpose] : null, ready = !!st.rooms[rs.id]?.works;
+        const sign = def ? signSprite(ready ? def.icon : '⚠️', ready ? '' : def.name, ready ? def.color : '#b3541e', ready ? 0.62 : 0.56) : signSprite('❓', 'Choose a use', '#4a5568', 0.6);
+        sign.position.set(geo.cx, ready ? 1.95 : 1.3, geo.cz);
+        sign.userData.sign = true; sign.userData.askRoom = rs.id; sign.visible = !ui.build;
         this.sec.add(sign);
       }
     }
@@ -566,7 +613,7 @@ export class MuseumView {
     this.sec.add(shadeStrip);
 
     // ---- furniture, and the pieces standing in it ----
-    const inSection = new Set(section.rooms.map(r => r.id));
+    const inSection = new Set(roomsIn(section.id));
     const used = new Set<string>();
     const cached = (key: string, make: () => THREE.Object3D) => {
       used.add(key);
@@ -667,21 +714,20 @@ export class MuseumView {
   }
 
   /** one room's walls, merged into straight runs so a long wall is a single mesh */
-  private buildWalls(section: SectionDef, roomId: string, prevWall: Map<string, number>) {
-    const s = S();
-    const rs = s.rooms[roomId];
-    const geo = roomGeo(roomId);
-    const wallColor = rs.rented ? (WALL_BY_ID[rs.wall]?.color ?? '#e9e2d3') : '#737c88';
-    const inner = rs.rented ? texMat(wallTexture(rs.wall in WALL_BY_ID ? rs.wall : 'plaster', wallColor)) : mat(wallColor), trim = mat(rs.rented ? TRIM : '#858e9a');
-    const dado = rs.rented ? DADO[rs.wall] ?? 0 : 0;
-    const rail = !rs.rented ? trim : rs.wall === 'burgundy' || rs.wall === 'emerald' ? BRASS_MAT : trim;
+  private buildWalls(section: SectionDef, geo: Geo, rs: RoomState | null, prevWall: Map<string, number>) {
+    const roomId = geo.id;
+    const wallColor = rs ? (WALL_BY_ID[rs.wall]?.color ?? '#e9e2d3') : '#737c88';
+    const inner = rs ? texMat(wallTexture(rs.wall in WALL_BY_ID ? rs.wall : 'plaster', wallColor)) : mat(wallColor), trim = mat(rs ? TRIM : '#858e9a');
+    const dado = rs ? DADO[rs.wall] ?? 0 : 0;
+    const rail = !rs ? trim : rs.wall === 'burgundy' || rs.wall === 'emerald' ? BRASS_MAT : trim;
+    const own = new Set(geo.walls.map(w => w.x + ',' + w.z + ',' + w.side));
     const mats = [trim, inner];
-    const skirtMat = mat(!rs.rented ? '#6a727e' : rs.theme ? STYLES[rs.theme].color : '#d9d2c2');
+    const skirtMat = mat(!rs ? '#6a727e' : rs.theme ? STYLES[rs.theme].color : '#d9d2c2');
     for (const side of ['N', 'E', 'S', 'W'] as Side[]) {
       const along = side === 'N' || side === 'S';
       // sort edges along the wall, then cut into runs
       const edges = geo.walls.filter(w => w.side === side)
-        .map(w => ({ w, line: along ? w.z : w.x, pos: along ? w.x : w.z, ext: roomAt(section, w.x + DX[side], w.z + DZ[side]) === null }))
+        .map(w => ({ w, line: along ? w.z : w.x, pos: along ? w.x : w.z, ext: lotAt(section, w.x + DX[side], w.z + DZ[side]) === null }))
         .sort((a, b) => a.line - b.line || a.pos - b.pos);
       let k = 0;
       while (k < edges.length) {
@@ -707,8 +753,15 @@ export class MuseumView {
         const detail = new THREE.Group();
         body.add(detail);
         if (!first.w.door) {
-          const mesh = new THREE.Mesh(wallBox(n, WALL_H, WALL_T), mats);
-          mesh.position.set(0, WALL_H / 2, WALL_T / 2);
+          // where a wall runs on past a corner, or simply stops, it is a touch longer to close the notch
+          let lo = 0, hi = 0;
+          if (along) {
+            const { x, z } = first.w, on = (tx: number, edge: Side) => own.has(tx + ',' + z + ',' + edge);
+            if (geo.tileSet.has(tkey(x - 1, z)) && !on(x, 'W') && !on(x - 1, side)) lo = WALL_T;
+            if (geo.tileSet.has(tkey(x + n, z)) && !on(x + n - 1, 'E') && !on(x + n, side)) hi = WALL_T;
+          }
+          const mesh = new THREE.Mesh(wallBox(n + lo + hi, WALL_H, WALL_T), mats);
+          mesh.position.set((hi - lo) / 2 * (side === 'S' ? -1 : 1), WALL_H / 2, WALL_T / 2);
           mesh.castShadow = true; mesh.receiveShadow = true;
           body.add(mesh);
           detail.add(new THREE.Mesh(crown(n, dado), rail), new THREE.Mesh(skirting(n), skirtMat));
@@ -722,14 +775,8 @@ export class MuseumView {
           const lintel = new THREE.Mesh(wallBox(1, 0.36, WALL_T), mats);
           lintel.position.set(0, WALL_H - 0.18, WALL_T / 2); lintel.castShadow = true;
           body.add(lintel);
-          detail.add(new THREE.Mesh(casing(), mat(rs.rented ? '#8a5f3f' : '#6a727e')), new THREE.Mesh(crown(1, 0), rail));
-          const open = door.to === 'outside' ? rs.rented : (rs.rented && s.rooms[door.to]?.rented);
-          if (!open) {
-            const leaf = buildDoor();
-            leaf.position.set(0, 0, WALL_T / 2);
-            body.add(leaf);
-          }
-          if (door.to === 'outside' && rs.rented) {
+          detail.add(new THREE.Mesh(casing(), mat('#8a5f3f')), new THREE.Mesh(crown(1, 0), rail));
+          if (door.to === 'outside') {
             const matG = new THREE.Mesh(box(0.8, 0.03, 0.5), mat('#9c3d36'));
             matG.position.set(0, 0.015, 0.4);
             root.add(matG);
@@ -739,7 +786,7 @@ export class MuseumView {
         this.sec.add(root, attach);
         const key = roomId + '|' + side + '|' + first.line + ',' + first.pos;
         const wall: WallObj = {
-          key, body, attach, detail, roomId, side, exterior: first.ext, rented: rs.rented, cur: prevWall.get(key) ?? 0, target: 0,
+          key, body, attach, detail, roomId, side, exterior: first.ext, rented: !!rs, cur: prevWall.get(key) ?? 0, target: 0,
         };
         this.walls.push(wall);
         for (let j = 0; j < n; j++) this.wallOfEdge.set(roomId + '|' + edges[k + j].w.x + ',' + edges[k + j].w.z + ',' + side, wall);
@@ -793,7 +840,7 @@ export class MuseumView {
 
   private dirtKey(section: SectionDef): string {
     const s = S();
-    return section.rooms.map(r => (s.rooms[r.id]?.rented ? Math.round(s.rooms[r.id].dirt * 8) : 0)).join(',');
+    return roomsIn(section.id).map(id => Math.round(s.rooms[id].dirt * 8)).join(',');
   }
   /** scraps on the floor of each room, as many as it is dirty */
   private buildLitter(section: SectionDef) {
@@ -803,10 +850,10 @@ export class MuseumView {
     let seed = 99;
     const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
     const at: { x: number; z: number }[] = [];
-    for (const r of section.rooms) {
-      const rs = s.rooms[r.id];
-      if (!rs?.rented || rs.dirt < 0.08) continue;
-      const tiles = roomGeo(r.id).tiles;
+    for (const id of roomsIn(section.id)) {
+      const rs = s.rooms[id];
+      if (rs.dirt < 0.08) continue;
+      const tiles = roomGeo(id).tiles;
       const n = Math.min(160, Math.floor(tiles.length * rs.dirt * 0.4));
       for (let i = 0; i < n; i++) {
         const t = tiles[Math.floor(rand() * tiles.length)];
@@ -853,7 +900,7 @@ export class MuseumView {
   private updateWallTargets() {
     const back = this.backSides();
     for (const w of this.walls) {
-      w.target = w.rented && back.has(w.side) && (w.exterior || w.roomId === ui.focusRoom) ? 1 : 0;
+      w.target = !ui.build && w.rented && back.has(w.side) && (w.exterior || w.roomId === ui.focusRoom) ? 1 : 0;
     }
   }
   private applyWall(w: WallObj) {
@@ -898,20 +945,19 @@ export class MuseumView {
       const m = new THREE.MeshBasicMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.5, depthWrite: false });
       this.markerMat?.dispose();
       this.markerMat = m;
-      const section = building().sections.find(x => x.id === ui.sectionId);
-      for (const r of section?.rooms ?? []) {
-        if (!s.rooms[r.id]?.rented) continue;
-        const g = roomGeo(r.id);
+      for (const id of roomsIn(ui.sectionId)) {
+        const g = roomGeo(id);
         const mesh = new THREE.Mesh(box(1.5, 0.03, 1.5), m);
         mesh.position.set(g.cx, 0.04, g.cz);
-        mesh.userData.room = r.id;
+        mesh.userData.room = id;
         this.markers.add(mesh);
       }
       return;
     }
     let spots: Spot[] = [];
     if (pl.what === 'art' && pl.artId) spots = spotsForArt(ui.sectionId, pl.artId);
-    else if (def) spots = def.kind === 'wall' ? wallSpots(ui.sectionId, 1) : floorSpots(ui.sectionId, def, rot, pl.uid);
+    else if (def) spots = def.kind === 'wall' ? wallSpots(ui.sectionId, 1, def) : floorSpots(ui.sectionId, def, rot, pl.uid);
+    if (def && pl.what === 'decor-new' && !pl.turned) spots = spots.map(sp => this.backToWall(sp, def));
     this.markerMat?.dispose();
     const m = new THREE.MeshBasicMaterial({ color: 0x3ddc84, transparent: true, opacity: 0.5, depthWrite: false });
     this.markerMat = m;
@@ -952,6 +998,33 @@ export class MuseumView {
       this.ghost.traverse((o: THREE.Object3D) => { o.castShadow = false; });
       this.scene.add(this.ghost);
     }
+  }
+
+  /** a needed thing has just gone in: hold the next one, or say that the room is open */
+  private nextNeed(roomId: string) {
+    const q = stats().rooms[roomId], next = DECOR_BY_ID[q.missing.find(m => m.decor)?.decor ?? ''];
+    if (q.works) { setUi({ placing: null }); toast('good', `The ${roomName(roomId)} is open!`); fx.sound?.('good'); }
+    else if (next && S().money >= next.cost) setUi({ placing: { what: 'decor-new', kind: next.kind, decorId: next.id, rot: 0 } });
+    else setUi({ placing: null });
+  }
+
+  /** furniture with a front stands with its back to the wall, until the player turns it */
+  private backToWall(sp: Spot, def: DecorDef): Spot {
+    if (sp.type !== 'floor' || (!def.gear && !def.slots && def.id !== 'sofa' && !def.themed)) return sp;
+    const back: Side[] = ['N', 'W', 'S', 'E'];
+    const behind = (rot: number) => {
+      const side = back[rot % 4], along = side === 'N' || side === 'S';
+      let n = 0;
+      for (let i = 0; i < (along ? sp.w : sp.d); i++) {
+        const x = along ? sp.x + i : side === 'W' ? sp.x : sp.x + sp.w - 1, z = along ? (side === 'N' ? sp.z : sp.z + sp.d - 1) : sp.z + i;
+        const w = wallAt(sp.roomId, x, z, side);
+        if (w && !w.door) n++;
+      }
+      return n;
+    };
+    let best = sp.rot, most = behind(sp.rot);
+    for (const k of sp.w === sp.d ? [1, 2, 3] : [2]) { const r = (sp.rot + k) % 4, n = behind(r); if (n > most) { most = n; best = r; } }
+    return best === sp.rot ? sp : { ...sp, rot: best };
   }
 
   private refreshSelection() {
@@ -1107,32 +1180,29 @@ export class MuseumView {
     const s = S();
     const section = building().sections.find(x => x.id === ui.sectionId)!;
     const tiles = new Map<string, { x: number; z: number; room: string }>();
-    for (const r of section.rooms) {
-      if (!s.rooms[r.id]?.rented) continue;
-      const geo = roomGeo(r.id), occ = occupancy(r.id);
+    for (const id of roomsIn(section.id)) {
+      const geo = roomGeo(id), occ = occupancy(id);
       for (const t of geo.tiles) {
         const k = tkey(t.x, t.z);
-        if (!occ.floor.has(k)) tiles.set(k, { x: t.x, z: t.z, room: r.id });
+        if (!occ.floor.has(k)) tiles.set(k, { x: t.x, z: t.z, room: id });
       }
     }
-    const doors = new Set<string>();
-    for (const r of section.rooms) {
-      if (!s.rooms[r.id]?.rented) continue;
-      for (const d of r.doors) if (d.to !== 'outside' && s.rooms[d.to]?.rented) doors.add(d.x + ',' + d.z + ',' + d.side);
-    }
-    const next = (k: string): string[] => {
+    const front = sectionEntry(section)?.door, hall = front ? roomAt(section, front.x, front.z) : null;
+    /** visitors stay out of the staff's rooms (unless that is where the front door is) */
+    const open = (room: string) => { const p = s.rooms[room]?.purpose; return room === hall || !p || !PURPOSES[p].staffOnly; };
+    const step = (k: string, staff: boolean): string[] => {
       const t = tiles.get(k);
       if (!t) return [];
       const out: string[] = [];
-      for (const side of ['N', 'E', 'S', 'W'] as Side[]) {
+      for (const side of SIDES) {
         const nk = tkey(t.x + DX[side], t.z + DZ[side]);
         const n = tiles.get(nk);
         if (!n) continue;
-        if (n.room === t.room || doors.has(t.x + ',' + t.z + ',' + side)) out.push(nk);
+        if (passable(edgeKind(s, section, t.x, t.z, side)) && (staff || open(n.room))) out.push(nk);
       }
       return out;
     };
-    return { tiles, next, section };
+    return { tiles, section, open, next: (k: string) => step(k, true), visit: (k: string) => step(k, false) };
   }
   private bfs(next: (k: string) => string[], from: string, to: string): string[] | null {
     if (from === to) return [];
@@ -1159,12 +1229,12 @@ export class MuseumView {
     const s = S();
     const g = this.walkGraph();
     const entry = sectionEntry(g.section);
-    if (!entry || !s.rooms[entry.room.id]?.rented) return;
+    if (!entry || !s.leased.includes(entry.lot.id)) return;
     const { door } = entry;
     const startTile = tkey(door.x, door.z);
     if (!g.tiles.has(startTile)) return;
     // things worth looking at in this section
-    const inSection = new Set(g.section.rooms.map(r => r.id));
+    const inSection = new Set(roomsIn(g.section.id).filter(g.open));
     const spots: { tile: string; face: number; wall?: boolean }[] = [];
     const standsSeen = new Set<number>();
     for (const p of s.pieces) {
@@ -1180,16 +1250,7 @@ export class MuseumView {
         const d = s.decor.find(x => x.uid === pl.uid);
         const def = d && DECOR_BY_ID[d.decorId];
         if (!d || !def) continue;
-        // any free tile touching the stand, looking at its middle
-        const [w, dd] = dims(def, d.placement.rot);
-        const c = footCenter(def, d.placement);
-        const ring: string[] = [];
-        for (let i = 0; i < w; i++) { ring.push(tkey(d.placement.x + i, d.placement.z - 1), tkey(d.placement.x + i, d.placement.z + dd)); }
-        for (let j = 0; j < dd; j++) { ring.push(tkey(d.placement.x - 1, d.placement.z + j), tkey(d.placement.x + w, d.placement.z + j)); }
-        for (const k of ring) {
-          const t = g.tiles.get(k);
-          if (t && t.room === pl.roomId) spots.push({ tile: k, face: Math.atan2(c.x - (t.x + 0.5), c.z - (t.z + 0.5)) });
-        }
+        spots.push(...this.around1(d.placement, def, g.tiles));
       }
     }
     const plan: Agent['plan'] = [];
@@ -1199,9 +1260,16 @@ export class MuseumView {
         const sp = spots[Math.floor(Math.random() * spots.length)];
         plan.push({ ...sp, wait: 1.6 + Math.random() * 2.4 });
       } else {
-        const keys = [...g.tiles.keys()];
+        const keys = [...g.tiles].filter(([, q]) => g.open(q.room)).map(([k]) => k);
         plan.push({ tile: keys[Math.floor(Math.random() * keys.length)], face: Math.random() * 6, wait: 1 });
       }
+    }
+    // and something from the other rooms: a wash, a cake, a go on the slide
+    const extras = s.decor.filter(d => USES.has(d.decorId) && inSection.has(d.placement.roomId) && (s.rooms[d.placement.roomId].purpose !== 'exhibit'));
+    if (extras.length && Math.random() < 0.6) {
+      const d = extras[Math.floor(Math.random() * extras.length)], pl = d.placement;
+      const at = pl.kind === 'wall' ? (g.tiles.has(tkey(pl.x, pl.z)) ? [{ tile: tkey(pl.x, pl.z), face: Math.atan2(DX[pl.side!], DZ[pl.side!]) }] : []) : this.around1(pl, DECOR_BY_ID[d.decorId], g.tiles);
+      if (at.length) plan.splice(1 + Math.floor(Math.random() * plan.length), 0, { ...at[Math.floor(Math.random() * at.length)], wait: 2 + Math.random() * 3, use: true });
     }
     // a sit down half way round
     if (Math.random() < 0.45) {
@@ -1238,23 +1306,31 @@ export class MuseumView {
     this.agents.push(a);
   }
 
-  /** an empty place on a bench or sofa, and the tile to reach it from */
+  /** the free tiles round a thing on the floor, each looking at its middle */
+  private around1(pl: Placement, def: DecorDef, tiles: Map<string, { x: number; z: number; room: string }>): { tile: string; face: number }[] {
+    const [w, dd] = dims(def, pl.rot), c = footCenter(def, pl), ring: string[] = [];
+    for (let i = 0; i < w; i++) ring.push(tkey(pl.x + i, pl.z - 1), tkey(pl.x + i, pl.z + dd));
+    for (let j = 0; j < dd; j++) ring.push(tkey(pl.x - 1, pl.z + j), tkey(pl.x + w, pl.z + j));
+    return ring.flatMap(k => { const t = tiles.get(k); return t && t.room === pl.roomId ? [{ tile: k, face: Math.atan2(c.x - (t.x + 0.5), c.z - (t.z + 0.5)) }] : []; });
+  }
+  /** an empty place on a bench or a chair, and the tile to reach it from */
   private freeSeat(inSection: Set<string>, tiles: Map<string, { x: number; z: number; room: string }>): Agent['plan'][number] | null {
     const taken = new Set(this.agents.flatMap(a => [a.seat?.key, ...a.plan.map(p => p.seat?.key)]).filter(Boolean));
     const out: Agent['plan'] = [];
     for (const d of S().decor) {
-      const top = SEATS[d.decorId];
-      if (!top || !inSection.has(d.placement.roomId)) continue;
-      const def = DECOR_BY_ID[d.decorId], c = footCenter(def, d.placement), rot = (d.placement.rot ?? 0) * Math.PI / 2;
-      for (const side of [-0.42, 0.42]) {
-        const key = d.uid + ':' + side;
-        if (taken.has(key)) continue;
-        const x = c.x + Math.cos(rot) * side, z = c.z - Math.sin(rot) * side;
-        // sofas have a back, so people sit facing out; either way will do on a bench
-        const face = d.decorId === 'bench' && Math.random() < 0.5 ? rot + Math.PI : rot;
-        const tile = tkey(Math.floor(x + Math.sin(face)), Math.floor(z + Math.cos(face)));
-        if (tiles.has(tile)) out.push({ tile, face, wait: 5 + Math.random() * 6, seat: { x: x + Math.sin(face) * 0.06, y: top, z: z + Math.cos(face) * 0.06, face, key } });
-      }
+      const seat = SEATS[d.decorId];
+      if (!seat || d.decorId === 'staff_table' || !inSection.has(d.placement.roomId)) continue;
+      const def = DECOR_BY_ID[d.decorId], c = footCenter(def, d.placement), rot = (d.placement.rot ?? 0) * Math.PI / 2, cs = Math.cos(rot), sn = Math.sin(rot);
+      seat.at.forEach(([lx, lz, turn], i) => {
+        const key = d.uid + ':' + (d.decorId === 'bench' ? lx : i);
+        if (taken.has(key)) return;
+        const x = c.x + cs * lx + sn * lz, z = c.z - sn * lx + cs * lz, face = rot + turn;
+        const ways = [face, face + Math.PI, face + Math.PI / 2, face - Math.PI / 2];
+        // people get up from a bench forwards; from a chair, whichever way is free
+        const tile = (seat.stay ? ways : ways.slice(0, 1)).map(q => tkey(Math.floor(x + Math.sin(q) * 1.02), Math.floor(z + Math.cos(q) * 1.02)))
+          .find(k => tiles.get(k)?.room === d.placement.roomId);
+        if (tile) out.push({ tile, face, wait: (seat.stay ?? 5) + Math.random() * 6, seat: { x: x + (seat.stay ? 0 : Math.sin(face) * 0.06), y: seat.y, z: z + (seat.stay ? 0 : Math.cos(face) * 0.06), face, key } });
+      });
     }
     return out.length ? out[Math.floor(Math.random() * out.length)] : null;
   }
@@ -1280,7 +1356,7 @@ export class MuseumView {
     const s = S();
     const section = building().sections.find(x => x.id === ui.sectionId);
     if (!section) return;
-    const inSection = new Set(section.rooms.filter(r => s.rooms[r.id]?.rented).map(r => r.id));
+    const inSection = new Set(roomsIn(section.id));
     const want = new Map<number, Staffer>();
     for (const m of s.staffers) if (want.size < 16 && this.staffRooms(m, inSection).length) want.set(m.id, m);
     let changed = false;
@@ -1319,21 +1395,19 @@ export class MuseumView {
     const s = S();
     const m = s.staffers.find(x => x.id === a.staffId);
     if (!m) return null;
-    const inSection = new Set(graph.section.rooms.map(r => r.id));
+    const inSection = new Set(roomsIn(graph.section.id));
     const rooms = new Set(this.staffRooms(m, inSection));
     const desk = this.deskOf(m);
     if (desk && !m.at && rooms.has(desk.placement.roomId) && Math.random() < 0.8) {
       const def = DECOR_BY_ID[desk.decorId], pl = desk.placement;
-      const [w, dd] = dims(def, pl.rot);
-      const c = footCenter(def, pl);
-      const ring: string[] = [];
-      for (let i = 0; i < w; i++) ring.push(tkey(pl.x + i, pl.z - 1), tkey(pl.x + i, pl.z + dd));
-      for (let j = 0; j < dd; j++) ring.push(tkey(pl.x - 1, pl.z + j), tkey(pl.x + w, pl.z + j));
-      const free = ring.filter(k => graph.tiles.has(k));
-      if (free.length) {
-        const k = free[Math.floor(Math.random() * free.length)], t = graph.tiles.get(k)!;
-        return { tile: k, face: Math.atan2(c.x - (t.x + 0.5), c.z - (t.z + 0.5)), wait: 4 + Math.random() * 6 };
-      }
+      const free = this.around1(pl, def, graph.tiles);
+      if (free.length) return { ...free[Math.floor(Math.random() * free.length)], wait: 4 + Math.random() * 6 };
+    }
+    // now and then, a break in the staff room
+    const mess = !m.at && Math.random() < 0.12 ? s.decor.filter(d => d.decorId === 'staff_table' && inSection.has(d.placement.roomId))[0] : undefined;
+    if (mess) {
+      const free = this.around1(mess.placement, DECOR_BY_ID.staff_table, graph.tiles);
+      if (free.length) return { ...free[Math.floor(Math.random() * free.length)], wait: 4 + Math.random() * 4 };
     }
     const tiles = [...graph.tiles.entries()].filter(([, t]) => rooms.has(t.room));
     if (!tiles.length) return null;
@@ -1397,7 +1471,7 @@ export class MuseumView {
         const step = a.plan.shift();
         const entry = sectionEntry(graph.section);
         const goal = step ? step.tile : entry ? tkey(entry.door.x, entry.door.z) : here;
-        const route = graph.tiles.has(here) ? this.bfs(graph.next, here, goal) : null;
+        const route = graph.tiles.has(here) ? this.bfs(a.staffId != null ? graph.next : graph.visit, here, goal) : null;
         if (route) {
           for (const k of route) {
             const t = graph.tiles.get(k)!;
@@ -1408,7 +1482,7 @@ export class MuseumView {
           if (route) {
             a.wait = step.wait;
             a.arriveFace = step.face;
-            const looking = a.staffId == null && !step.coin && !step.seat;
+            const looking = a.staffId == null && !step.coin && !step.seat && !step.use;
             a.arriveEmote = looking && Math.random() < 0.42 ? SAYS[Math.floor(Math.random() * SAYS.length)] : null;
             a.pose = looking ? ([null, null, 'photo', 'point', 'chin', 'chin'] as const)[Math.floor(Math.random() * 6)] : null;
             if (step.seat) { a.seat = step.seat; a.arriveFace = null; const st = graph.tiles.get(step.tile)!; a.from = new THREE.Vector3(st.x + 0.5, 0, st.z + 0.5); }
@@ -1547,11 +1621,18 @@ export class MuseumView {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.drawing() && this.pointers.size === 1) {
+      const at = this.groundAt(e);
+      this.builder.reach = this.fingerReach(e);
+      if (at) this.builder.down(at);
+      return;
+    }
+    if (this.builder.busy) this.builder.cancel();       // a second finger: they meant to move the view
     if (this.pointers.size === 1) {
       this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
       this.dragging = false;
       // a finger on a member of staff picks them up
-      const a = hasState() && !ui.placing ? this.staffUnder(e) : null;
+      const a = hasState() && !ui.placing && !ui.build ? this.staffUnder(e) : null;
       this.carry = a ? { agent: a, id: a.staffId!, from: a.group.position.clone(), moved: false } : null;
     } else if (this.pointers.size === 2) {
       const [a, b] = [...this.pointers.values()];
@@ -1562,6 +1643,9 @@ export class MuseumView {
       this.dropCarry(false);
     }
   };
+  /** is the pointer holding a building tool? */
+  private drawing = () => hasState() && ui.build !== null && ui.build !== 'move' && !ui.modal;
+  private fingerReach = (e: PointerEvent) => THREE.MathUtils.clamp((e.pointerType === 'mouse' ? 14 : 26) * this.zoom / Math.max(1, this.canvas.clientHeight), 0.4, 0.95);
   /** the member of staff under (or very near) the pointer */
   private staffUnder(e: PointerEvent): Agent | null {
     const staff = this.agents.filter(a => a.staffId != null);
@@ -1602,7 +1686,7 @@ export class MuseumView {
     if (!c.moved) return;
     const room = place ? this.roomUnder() : null;
     const tile = tkey(Math.floor(g.position.x), Math.floor(g.position.z));
-    const ok = !!room && S().rooms[room]?.rented && sendStaff(c.id, room);
+    const ok = !!room && !!S().rooms[room] && sendStaff(c.id, room);
     if (ok) {
       fx.sound?.('place');
       this.pop('\u2728', g.position.x, g.position.z, '#bfe8ff', 0.9);
@@ -1639,6 +1723,7 @@ export class MuseumView {
     // a mouse drag whose button-up was swallowed (context menu, lost focus): let go
     if (e.pointerType === 'mouse' && e.buttons === 0) {
       this.pointers.delete(e.pointerId);
+      this.builder.cancel();
       this.downAt = null; this.dragging = false;
       return;
     }
@@ -1661,6 +1746,8 @@ export class MuseumView {
       if (Math.abs(this.twist) > 0.5) { this.rotate(this.twist > 0 ? -1 : 1); this.twist = 0; }
       return;
     }
+    if (this.builder.busy) { const at = this.groundAt(e); if (at) this.builder.move(at); return; }
+    if (this.drawing()) return;
     const slop = e.pointerType === 'mouse' ? 6 : 12;
     if (this.downAt && !this.dragging && Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > slop) this.dragging = true;
     if (this.dragging && this.carry) {
@@ -1675,6 +1762,7 @@ export class MuseumView {
     if (this.turnDrag && this.turnDrag.id === e.pointerId) { this.turnDrag = null; return; }
     const had = this.pointers.delete(e.pointerId);
     if (!had) return;
+    if (this.builder.busy) { if (e.type === 'pointerup') this.builder.up(this.groundAt(e)); else this.builder.cancel(); return; }
     if (this.pointers.size === 0) {
       if (this.carry?.moved) {
         this.raycaster.setFromCamera(this.ndc(e), this.camera);
@@ -1695,6 +1783,7 @@ export class MuseumView {
   };
 
   private hover(e: PointerEvent) {
+    if (this.drawing()) { this.builder.reach = this.fingerReach(e); this.builder.hover(this.groundAt(e)); return; }
     if (!this.ghost || !ui.placing) return;
     this.raycaster.setFromCamera(this.ndc(e), this.camera);
     const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
@@ -1713,7 +1802,7 @@ export class MuseumView {
       const hit = this.raycaster.intersectObjects(this.markers.children, false)[0];
       const room = (hit?.object.userData.room as string | undefined) ?? this.roomUnder();
       const id = ui.placing.staffId!;
-      if (room && s.rooms[room]?.rented) {
+      if (room && s.rooms[room]) {
         if (sendStaff(id, room)) {
           fx.sound?.('place');
           const g = roomGeo(room);
@@ -1740,13 +1829,20 @@ export class MuseumView {
       }
       if (best) { this.placeAt(best.userData.spot as Spot); return; }
       const room = this.roomUnder();
-      if (room && s.rooms[room]?.rented && room !== ui.focusRoom) setUi({ focusRoom: room });
+      if (room && room !== ui.focusRoom) setUi({ focusRoom: room });
       return;
     }
-    // 2. a "to let" sign
-    const signs = this.sec.children.filter(o => o.userData.rentRoom);
-    const signHit = this.raycaster.intersectObjects(signs, false)[0];
-    if (signHit) { setUi({ modal: { type: 'rent', roomId: signHit.object.userData.rentRoom as string } }); return; }
+    // while building, moving about: a tap picks out a room and nothing more
+    if (ui.build) { const id = this.roomUnder(); if (id && id !== ui.focusRoom) setUi({ focusRoom: id }); return; }
+    // 2. a "to let" sign, or a room asking what it is for
+    const signs = this.sec.children.filter(o => o.visible && (o.userData.rentLot || o.userData.askRoom));
+    const sign = this.raycaster.intersectObjects(signs, false)[0]?.object.userData;
+    if (sign?.rentLot) { setUi({ modal: { type: 'rent', lotId: sign.rentLot as string } }); return; }
+    if (sign?.askRoom) {
+      const id = sign.askRoom as string;
+      setUi(s.rooms[id]?.purpose ? { focusRoom: id, panel: 'room', selected: null } : { focusRoom: id, modal: { type: 'purpose', roomId: id } });
+      return;
+    }
     // 3. a member of staff
     const who = this.staffUnder(e);
     if (who) { setUi({ selected: { type: 'staff', id: who.staffId! }, panel: null }); return; }
@@ -1765,21 +1861,22 @@ export class MuseumView {
     }
     // 5. the floor: focus (or offer to rent) the room under the pointer
     const roomId = this.roomUnder();
-    if (roomId) {
-      if (!s.rooms[roomId].rented) { setUi({ modal: { type: 'rent', roomId }, selected: null }); return; }
-      if (roomId !== ui.focusRoom) { setUi({ focusRoom: roomId, selected: null }); return; }
-    }
+    if (roomId && roomId !== ui.focusRoom) { setUi({ focusRoom: roomId, selected: null }); return; }
+    if (!roomId) { const lotId = this.lotUnder(); if (lotId) { setUi({ modal: { type: 'rent', lotId }, selected: null }); return; } }
     if (ui.selected) setUi({ selected: null });
   }
 
   /** the room whose floor is under the raycaster's current ray */
-  private roomUnder(): string | null {
+  private roomUnder = () => this.under(roomAt);
+  /** the space for rent under it */
+  private lotUnder = () => this.under(lotAt);
+  private under(what: (section: SectionDef, x: number, z: number) => string | null): string | null {
     const ray = this.raycaster.ray;
     if (ray.direction.y >= 0) return null;
     const t = -ray.origin.y / ray.direction.y;
     const x = Math.floor(ray.origin.x + ray.direction.x * t), z = Math.floor(ray.origin.z + ray.direction.z * t);
     const section = building().sections.find(sec => sec.id === ui.sectionId);
-    return section ? roomAt(section, x, z) : null;
+    return section ? what(section, x, z) : null;
   }
 
   private placeAt(sp: Spot) {
@@ -1797,6 +1894,7 @@ export class MuseumView {
       }
     } else if (pl.what === 'decor-new' && pl.decorId) {
       // stay in placing mode so several can be bought in a row
+      const lacked = !!stats().rooms[sp.roomId]?.missing.some(m => m.decor === pl.decorId);
       if (buyDecor(pl.decorId, sp)) {
         const def = DECOR_BY_ID[pl.decorId];
         fx.sound?.('place');
@@ -1809,6 +1907,7 @@ export class MuseumView {
           const ok = !!slot && placePiece(pl.thenArt, slot);
           setUi({ placing: null, selected: ok ? { type: 'art', artId: pl.thenArt } : null });
         }
+        else if (lacked && !stats().rooms[sp.roomId]?.missing.some(m => m.decor === pl.decorId)) this.nextNeed(sp.roomId);
         else if (S().money < def.cost) { setUi({ placing: null }); toast('info', 'That was the last one you can afford.'); }
         else this.markersDirty = true;
       }

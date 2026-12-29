@@ -7,15 +7,17 @@ import {
 } from '../engine/store';
 import {
   tick, setSpeed, stats, fmt, building, newGame, starterChoices, takeStarter, currentGoal,
-  dismissEvent, chooseEvent, rentRoom, canRent, moveBuilding, moveCost, sellPiece, storePiece, standContents, standFor,
-  loanOut, sellDecor, rotateDecor, owned, loadGame, rentNow, roomRent, newScenario, ackWin, coachTip,
+  dismissEvent, chooseEvent, moveBuilding, moveCost, sellPiece, storePiece, standContents, standFor,
+  loanOut, sellDecor, rotateDecor, owned, loadGame, newScenario, ackWin, coachTip,
   staffer, staffTrouble, staffPlace, toggleStaffRoom, clearStaffRooms, fireStaff,
 } from '../engine/game';
 import type { Tip } from '../engine/game';
 import { art, artValue, pieceAppeal, isHome, loanFee, SELL_RATE, nice, THEME_MATCH, THEME_MISS, condFactor, rentedIds, canSell } from '../engine/econ';
 import * as Game from '../engine/game';
 import { ARTIFACTS } from '../data/artifacts';
-import { roomGeo, roomInfo } from '../engine/layout';
+import { roomName, roomsIn } from '../engine/layout';
+import { undoBuild } from '../engine/build';
+import { PURPOSES } from '../data/rooms';
 import { MuseumView, setView, getView } from '../three/view';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { SCENARIOS, SCENARIO_BY_ID, MAX_STARS } from '../data/scenarios';
@@ -24,7 +26,7 @@ import { scenarioOf, objectiveViews, objectiveText, currentStar, requestView } f
 import { DECOR_BY_ID } from '../data/decor';
 import { STYLES, placementKind, TYPE_ICON, wallSpan, floorSize } from '../data/styles';
 import { LEVELS, LEVEL_NAMES, LEVEL_UNLOCKS, WEEKDAYS, UNLOCK, INTRO, ROLES } from '../data/world';
-import type { Artifact } from '../data/types';
+import type { Artifact, Purpose } from '../data/types';
 import { ArtThumb, RarityTag, StyleTag, Stars, Bar, Modal, DecorThumb } from './common';
 import { useGame } from './useGame';
 import { Panel, SkillDots } from './panels';
@@ -34,7 +36,8 @@ import { vault, openVault } from '../engine/vault';
 import { Reveal } from './reveal';
 import { EventScene } from './eventscene';
 import { Num, Letters, Words } from './motion';
-import { putOnShow } from './actions';
+import { putOnShow, furnish, toGallery, roomFor, placeFor } from './actions';
+import { BuildBar, PurposeModal, RentModal } from './builder';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
 import { installState, onInstallChange, promptInstall } from './install';
 
@@ -58,14 +61,17 @@ export default function App() {
     raf = requestAnimationFrame(loop);
     const onKey = (e: KeyboardEvent) => {
       if (!hasState() || !S().started || (e.target as HTMLElement).tagName === 'INPUT') return;
+      if (ui.build && !ui.modal && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoBuild(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       if (e.key === 'Escape') {
         const m = ui.modal;
-        if (m && (m.type === 'rent' || m.type === 'move' || m.type === 'settings' || m.type === 'level' || m.type === 'needStand')) setUi({ modal: null });
+        if (m && (m.type === 'rent' || m.type === 'purpose' || m.type === 'move' || m.type === 'settings' || m.type === 'level' || m.type === 'needStand')) setUi({ modal: null });
+        else if (!m && ui.build) setUi({ build: null, draft: null });
         else if (!m) setUi({ placing: null, selected: null, panel: null });
         return;
       }
       if (ui.modal || S().eventCard || S().gameOver) return;      // minigames handle their own keys
+      if (ui.build && (e.key === ' ' || /^[0-9]$/.test(e.key))) return;      // the clock is stopped while building
       if (e.key === ' ') {
         // a focused button already reacts to Space; do not toggle the clock as well
         if ((e.target as HTMLElement).tagName === 'BUTTON') return;
@@ -96,7 +102,7 @@ export default function App() {
 
   const live = hasState();
   const started = live && S().started;
-  const panelId = ui.placing ? null : ui.panel, hasSel = !!ui.selected, placing = !!ui.placing;
+  const panelId = ui.placing ? null : ui.panel, hasSel = !!ui.selected, placing = !!ui.placing, constructing = !!ui.build;
   const [vw, setVw] = useState(0);
   useEffect(() => {
     const onResize = () => setVw(window.innerWidth * 10000 + window.innerHeight);
@@ -109,12 +115,12 @@ export default function App() {
     const narrow = window.innerWidth <= 900;
     const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
     const panel = document.querySelector('.panel')?.getBoundingClientRect();
-    const card = document.querySelector('.sel-card')?.getBoundingClientRect();
+    const card = document.querySelector('.sel-card, .build-bar')?.getBoundingClientRect();
     let bottom = 84, right = 0;
     if (panel) { if (narrow) bottom = window.innerHeight - panel.top; else right = window.innerWidth - panel.left; }
     if (card) bottom = Math.max(bottom, window.innerHeight - card.top);
     view.setInsets(top, right, bottom, 0);
-  }, [panelId, hasSel, placing, started, vw]);
+  }, [panelId, hasSel, placing, constructing, started, vw]);
   if (noGL) {
     return (
       <div className="title-screen"><div className="title-card">
@@ -132,9 +138,9 @@ export default function App() {
         <TopBar />
         <SideInfo />
         <ViewControls />
-        {ui.placing ? <PlacingBar /> : <Dock />}
-        {ui.panel && !ui.placing && <Panel />}
-        {ui.selected && !ui.placing && (
+        {ui.build ? <BuildBar /> : ui.placing ? <PlacingBar /> : <Dock />}
+        {ui.panel && !ui.placing && !ui.build && <Panel />}
+        {ui.selected && !ui.placing && !ui.build && (
           <SelectionCard key={ui.selected.type === 'art' ? ui.selected.artId : ui.selected.type === 'staff' ? 's' + ui.selected.id : 'd' + ui.selected.uid} />
         )}
         <DayRibbon />
@@ -151,7 +157,7 @@ export default function App() {
 /** drop into a freshly started (or loaded) museum with a clean interface */
 function enter(panel: string | null) {
   const b = building();
-  setUi({ sectionId: b.sections[0].id, focusRoom: b.sections[0].rooms[0].id, panel, selected: null, placing: null, modal: null });
+  setUi({ sectionId: b.sections[0].id, focusRoom: roomsIn(b.sections[0].id)[0] ?? '', panel, selected: null, placing: null, modal: null, build: null, draft: null });
 }
 
 function Title() {
@@ -423,6 +429,18 @@ function SideInfo() {
   const objs = sc ? objectiveViews(s, st) : [];
   const req = s.request?.accepted ? requestView(s, st) : null;
   const tip = coachTip();
+  const floors = b.sections.length > 1 && (
+    <div className="sections">
+      {b.sections.map(sec => (
+        <button key={sec.id} className={ui.sectionId === sec.id ? 'on' : ''}
+          onClick={() => setUi({ sectionId: sec.id, focusRoom: roomsIn(sec.id)[0] ?? '', selected: null })}>
+          {sec.name}
+        </button>
+      ))}
+    </div>
+  );
+  if (ui.build) return <div className="side-info">{floors}</div>;
+  const use = room?.purpose ? PURPOSES[room.purpose] : null;
   return (
     <div className="side-info">
       {sc && (
@@ -475,23 +493,14 @@ function SideInfo() {
       )}
       {rs && room && (
         <button className="chip room" onClick={() => { if (!ui.placing) setUi({ panel: ui.panel === 'room' ? null : 'room', selected: null }); }}>
-          <span className="chip-ico">{room.theme ? STYLES[room.theme].icon : '🚪'}</span>
+          <span className="chip-ico">{room.theme ? STYLES[room.theme].icon : use?.icon ?? '❓'}</span>
           <span className="chip-body">
-            <b>{roomInfo(ui.focusRoom).room.name}</b>
-            <small>{room.theme ? STYLES[room.theme].name : 'Mixed'} · <Stars value={rs.stars} /></small>
+            <b>{roomName(ui.focusRoom)}</b>
+            <small>{!use ? 'Choose a use' : use.id !== 'exhibit' ? (rs.works ? 'Open' : 'Not open yet') : <>{room.theme ? STYLES[room.theme].name : 'Mixed'} · <Stars value={rs.stars} /></>}</small>
           </span>
         </button>
       )}
-      {b.sections.length > 1 && (
-        <div className="sections">
-          {b.sections.map(sec => (
-            <button key={sec.id} className={ui.sectionId === sec.id ? 'on' : ''}
-              onClick={() => setUi({ sectionId: sec.id, focusRoom: sec.rooms[0].id, selected: null })}>
-              {sec.name}
-            </button>
-          ))}
-        </div>
-      )}
+      {floors}
     </div>
   );
 }
@@ -499,14 +508,17 @@ function SideInfo() {
 /** take the player to wherever the tip is about */
 function followTip(tip: Tip) {
   const base = { selected: null, placing: null } as const;
-  if (tip.go === 'stands') setUi({ ...base, panel: 'decor', tab: 'display' });
+  if (tip.go === 'stands') toGallery('display');
+  else if (tip.go === 'build') setUi({ ...base, panel: null, build: 'room' });
+  else if (tip.go === 'purpose' && tip.roomId) setUi({ ...base, focusRoom: tip.roomId, sectionId: S().rooms[tip.roomId].section, modal: { type: 'purpose', roomId: tip.roomId } });
+  else if (tip.go === 'furnish' && tip.roomId) furnish(tip.roomId);
   else if (tip.go === 'auction' || tip.go === 'donor' || tip.go === 'dig') setUi({ ...base, panel: 'acquire', tab: tip.go });
   else if (tip.go === 'collection') setUi({ ...base, panel: 'collection' });
-  else if (tip.go === 'desk') setUi({ ...base, panel: 'decor', tab: 'facility' });
+  else if (tip.go === 'desk') placeFor(tip.decorId ?? 'curator_desk');
   else if (tip.go === 'level') setUi({ ...base, modal: { type: 'level' } });
   else if (tip.go === 'money') setUi({ ...base, panel: 'museum', tab: 'money' });
   else if (tip.go === 'room' && tip.roomId) {
-    const sec = roomInfo(tip.roomId).section.id;
+    const sec = S().rooms[tip.roomId].section;
     setUi({ ...base, sectionId: sec, focusRoom: tip.roomId, panel: 'room' });
     getView()?.focus(tip.roomId);
   } else if (tip.go === 'staff') {
@@ -530,7 +542,7 @@ function ViewControls() {
   const shut = () => { setHelp(false); try { localStorage.setItem(HELP_KEY, '1'); } catch { /* ignore */ } };
   return (
     <div className="view-controls">
-      {help && !ui.panel && !ui.placing && !ui.selected && (
+      {help && !ui.panel && !ui.placing && !ui.selected && !ui.build && (
         <div className="keys-help" role="note">
           <b>Getting around</b>
           {touch ? <>
@@ -564,6 +576,7 @@ function Dock() {
   const market = s.sales.length + s.donations.length + s.loanRequests.length
     + s.expeditions.filter(e => e.returnDay <= s.day).length;
   const items: [string, string, string, number][] = [
+    ['build', '🧱', 'Build', 0],
     ['collection', '🖼', 'Collection', stored],
     ['decor', '🪴', 'Decorate', 0],
     ['acquire', '🔨', 'Get art', market],
@@ -574,7 +587,7 @@ function Dock() {
     <div className="dock">
       {items.map(([id, ico, label, badge]) => (
         <button key={id} className={ui.panel === id ? 'on' : ''}
-          onClick={() => setUi({ panel: ui.panel === id ? null : id, tab: null, selected: null })}>
+          onClick={() => setUi(id === 'build' ? { build: 'room', panel: null, selected: null } : { panel: ui.panel === id ? null : id, tab: null, selected: null })}>
           <span className="dock-ico">{ico}</span>
           <span className="dock-label">{label}</span>
           {badge > 0 && <span key={badge} className="badge">{badge}</span>}
@@ -604,7 +617,7 @@ function PlacingBar() {
   const name = a ? a.name : def?.name ?? '';
   const stand = a && placementKind(a) === 'slot' ? standFor(a) : null;
   // furniture that is not square can be turned before it is put down
-  const turnable = (def && def.kind === 'floor' && def.size && def.size[0] !== def.size[1]);
+  const turnable = def && def.kind === 'floor' && ((def.size && def.size[0] !== def.size[1]) || def.gear);
   const hint = a
     ? (stand ? `Tap a glowing place in a ${floorSize(a) === 'large' ? 'plinth' : 'pedestal or case'}. No glow? Buy a ${stand.name.toLowerCase()} under Decorate first.`
       : `Tap a glowing wall spot${wallSpan(a) > 1 ? ` (needs ${wallSpan(a)} spaces)` : ''}. Rotate the view for other walls.`)
@@ -618,7 +631,7 @@ function PlacingBar() {
         <small>{hint}</small>
       </div>
       <div className="row gap6">
-        {turnable && <button className="btn" onClick={() => setUi({ placing: { ...pl, rot: ((pl.rot ?? 0) + 1) % 4 } })}>Turn</button>}
+        {turnable && <button className="btn" onClick={() => setUi({ placing: { ...pl, rot: ((pl.rot ?? 0) + 1) % 4, turned: true } })}>Turn</button>}
         <button className="btn" onClick={() => setUi({ placing: null })}>{pl.what === 'decor-new' ? 'Done' : 'Cancel'}</button>
       </div>
     </div>
@@ -765,7 +778,7 @@ function StaffCard({ id, close }: { id: number; close: () => void }) {
         </div>
       </div>
       <div className="small"><b>Where:</b> {staffPlace(m)}</div>
-      {trouble && <div className="note">{trouble}{trouble.startsWith('Needs') ? '. Buy one under Decorate → Facilities.' : '. A staff room, and a place to work, cheer people up.'}</div>}
+      {trouble && <div className="note">{trouble}{trouble.startsWith('Needs') ? '.' : '. A staff room, and a place to work, cheer people up.'}</div>}
       {mode === 'main' && (
         <div className="row gap6 wrap">
           {mobile && (
@@ -776,7 +789,7 @@ function StaffCard({ id, close }: { id: number; close: () => void }) {
           )}
           {mobile && rooms.length > 1 && <button className="btn" onClick={() => setMode('rooms')}>Usual rooms</button>}
           {def.desk && trouble?.startsWith('Needs') && (
-            <button className="btn primary" onClick={() => setUi({ panel: 'decor', tab: 'facility', selected: null })}>Buy their workplace</button>
+            <button className="btn primary" onClick={() => placeFor(def.desk!)}>Set up their workplace</button>
           )}
           <button className="btn" onClick={() => setMode('fire')}>Let go</button>
         </div>
@@ -788,7 +801,7 @@ function StaffCard({ id, close }: { id: number; close: () => void }) {
           <div className="row gap6 wrap">
             {rooms.map(rid => (
               <button key={rid} className={'btn small toggle' + (m.rooms.includes(rid) ? ' on' : '')} onClick={() => toggleStaffRoom(m.id, rid)}>
-                {m.rooms.includes(rid) ? '✓ ' : ''}{roomInfo(rid).room.name}
+                {m.rooms.includes(rid) ? '✓ ' : ''}{roomName(rid)}
               </button>
             ))}
           </div>
@@ -880,8 +893,8 @@ function LevelModal({ close }: { close: () => void }) {
   const next = LEVELS[level];
   const floor = LEVELS[level - 1];
   const prestige = Math.round(st.prestige);
-  const go = (q: { decor?: string; role?: string }) => {
-    if (q.decor) setUi({ modal: null, selected: null, panel: 'decor', tab: DECOR_BY_ID[q.decor]?.cat === 'display' ? 'display' : 'facility' });
+  const go = (q: { room?: Purpose; role?: string }) => {
+    if (q.room) roomFor(q.room);
     else setUi({ modal: null, selected: null, panel: 'museum', tab: 'staff' });
   };
   return (
@@ -899,7 +912,7 @@ function LevelModal({ close }: { close: () => void }) {
           {st.nextReqs.map((q, i) => (
             <span key={i} className={'obj' + (q.met ? ' done' : '')}>
               <i>{q.met ? '✓' : '○'}</i><span>{q.text}</span>
-              {!q.met && <button className="link" onClick={() => go(q)}>{q.decor ? 'Buy' : 'Hire'}</button>}
+              {!q.met && <button className="link" onClick={() => go(q)}>{q.room ? 'Build' : 'Hire'}</button>}
             </span>
           ))}
         </div>
@@ -914,7 +927,7 @@ function LevelModal({ close }: { close: () => void }) {
         <p><b>How prestige grows.</b> Every piece on show adds its appeal (⭐ on its card). Rarer pieces add far more.</p>
         <p><b>Rooms multiply it.</b> A room with more stars makes its pieces count for more. Themes add +50% to matching pieces.</p>
         <p><b>Word of mouth lifts it.</b> Happy visitors, fair tickets and clean rooms spread the word.</p>
-        <p><b>Bigger levels need more than art.</b> Restrooms, a shop, staff and somewhere for them to work. They take space, which is why museums move.</p>
+        <p><b>Bigger levels need more than art.</b> Rest rooms, a shop, staff and somewhere for them to work. Build a room for each. They take space, which is why museums move.</p>
       </div>
       <button className="btn big primary" onClick={close}>OK</button>
     </Modal>
@@ -1022,26 +1035,8 @@ function Modals() {
     );
   }
   if (!m) return null;
-  if (m.type === 'rent') {
-    const { room } = roomInfo(m.roomId);
-    const ok = canRent(m.roomId);
-    return (
-      <Modal onClose={close}>
-        <h2>{room.name}</h2>
-        <p className="big-num">{fmt(roomRent(m.roomId))}<small> / week</small></p>
-        <p className="muted">{roomGeo(m.roomId).tiles.length} floor tiles. You pay {fmt(rentNow(m.roomId))} today for the rest of this week.</p>
-        {!ok && <p className="note">Rent a room next to it first.</p>}
-        {ok && s.money < rentNow(m.roomId) && <p className="note">You need {fmt(rentNow(m.roomId) - s.money)} more.</p>}
-        <div className="row gap8 center">
-          <button className="btn big primary" disabled={!ok || s.money < rentNow(m.roomId)}
-            onClick={() => { if (rentRoom(m.roomId)) setUi({ modal: null, focusRoom: m.roomId }); }}>
-            Rent it
-          </button>
-          <button className="btn big" onClick={close}>Not now</button>
-        </div>
-      </Modal>
-    );
-  }
+  if (m.type === 'rent') return <RentModal lotId={m.lotId} close={close} />;
+  if (m.type === 'purpose') return <PurposeModal key={m.roomId} roomId={m.roomId} close={close} />;
   if (m.type === 'move') {
     const b = BUILDING_BY_ID[m.buildingId];
     const cost = moveCost(b.id);
@@ -1049,13 +1044,13 @@ function Modals() {
       <Modal onClose={close}>
         <h2>Move to {b.name}?</h2>
         <p className="big-num">{fmt(cost)}<small> to move in</small></p>
-        <p className="muted">Then {fmt(b.sections[0].rooms[0].rent)} a week for the first room. Your pieces go into storage, decorations are sold at half price, and floors, paint and themes stay behind.</p>
+        <p className="muted">Then {fmt(b.sections[0].lots[0].rent)} a week for the first space, empty and yours to build in. Your pieces go into storage, furniture is sold at half price, and walls, floors and themes stay behind.</p>
         {s.money < cost && <p className="note">You need {fmt(cost - s.money)} more.</p>}
         <div className="row gap8 center">
           <button className="btn big primary" disabled={s.money < cost}
             onClick={() => {
               if (moveBuilding(b.id)) {
-                setUi({ modal: null, panel: 'collection', selected: null, sectionId: b.sections[0].id, focusRoom: b.sections[0].rooms[0].id });
+                setUi({ modal: null, panel: 'collection', selected: null, sectionId: b.sections[0].id, focusRoom: roomsIn(b.sections[0].id)[0] ?? '' });
               }
             }}>
             Sign the lease

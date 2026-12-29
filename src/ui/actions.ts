@@ -1,6 +1,9 @@
 /* what several screens need to do with a piece or a source of pieces */
 import { S, ui, setUi } from '../engine/store';
 import { building, needsStand, spotsForArt } from '../engine/game';
+import { roomsIn } from '../engine/layout';
+import { DECOR_BY_ID } from '../data/decor';
+import type { Purpose } from '../data/types';
 import { art } from '../engine/econ';
 import { placementKind } from '../data/styles';
 import { getView } from '../three/view';
@@ -16,8 +19,28 @@ export function putOnShow(artId: string) {
   const room = spots.some(p => p.roomId === ui.focusRoom) ? ui.focusRoom : spots[0]?.roomId;
   setUi({
     modal: null, panel: null, selected: null,
-    ...(sec && room && s.rooms[room]?.rented ? { sectionId: sec, focusRoom: room } : {}),
+    ...(sec && room && s.rooms[room] ? { sectionId: sec, focusRoom: room } : {}),
     placing: { what: 'art', kind: placementKind(art(artId)) === 'wall' ? 'wall' : 'floor', artId },
   });
   if (room) getView()?.focus(room);
 }
+
+/** go to a room and open the things that belong in it */
+export function furnish(roomId: string, tab: string | null = null) {
+  const r = S().rooms[roomId];
+  if (!r) return;
+  setUi({ modal: null, build: null, draft: null, placing: null, selected: null, sectionId: r.section, focusRoom: roomId, panel: 'decor', tab });
+}
+/** a gallery to put things in: the one on screen, or the nearest there is */
+export function toGallery(tab: string) {
+  const s = S(), is = (id: string) => s.rooms[id]?.purpose === 'exhibit';
+  const id = is(ui.focusRoom) ? ui.focusRoom : [...roomsIn(ui.sectionId), ...Object.keys(s.rooms)].find(is);
+  if (id) furnish(id, tab);
+}
+/** a room of this kind: furnish the one there is, or go and build one */
+export function roomFor(p: Purpose) {
+  const r = Object.values(S().rooms).find(x => x.purpose === p);
+  if (r) furnish(r.id);
+  else setUi({ modal: null, panel: null, selected: null, placing: null, build: 'room' });
+}
+export const placeFor = (decorId: string) => roomFor(DECOR_BY_ID[decorId]?.rooms?.[0] ?? 'exhibit');

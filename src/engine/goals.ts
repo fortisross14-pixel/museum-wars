@@ -5,8 +5,7 @@
 import type { GameState } from '../data/types';
 import type { MuseumStats } from './econ';
 import { rankings } from './econ';
-import { BUILDING_BY_ID } from '../data/buildings';
-import { allRooms } from './layout';
+import type { Purpose } from '../data/types';
 import { DECOR_BY_ID } from '../data/decor';
 
 export interface Goal {
@@ -18,8 +17,8 @@ export interface Goal {
 }
 
 const count = (s: GameState, k: string) => s.counters[k] ?? 0;
-const rentedRooms = (s: GameState) =>
-  allRooms(BUILDING_BY_ID[s.buildingId]).filter(r => s.rooms[r.id]?.rented).length;
+/** a room of this kind up and running */
+const runs = (st: MuseumStats, p: Purpose) => Object.values(st.rooms).some(r => r.purpose === p && r.works);
 const beats = (s: GameState, st: MuseumStats, rivalId: string) => {
   const rows = rankings(s, st.prestige);
   return rows.findIndex(r => r.you) < rows.findIndex(r => r.id === rivalId);
@@ -50,12 +49,14 @@ export const GOALS: Goal[] = [
     reward: 400, done: s => count(s, 'themes') >= 1 },
   { id: 'hire', text: 'Hire your first member of staff', hint: 'Museum → Staff. A janitor keeps the floors clean.',
     reward: 300, done: s => s.staffers.length >= 1 || count(s, 'hired') >= 1 },
-  { id: 'restroom', text: 'Build restrooms', hint: 'Decorate → Facilities. The museum cannot reach level 3 without them.',
-    reward: 600, done: s => has(s, 'restroom') || s.level >= 3 },
+  { id: 'walls', text: 'Build a room of your own', hint: 'Tap Build and drag a box on the floor. The walls go up round it, with a doorway.',
+    reward: 300, done: s => count(s, 'roomsBuilt') >= 1 || s.level >= 3 },
+  { id: 'restroom', text: 'Open a rest room', hint: 'Build a small room, choose Rest room, and put in a toilet and a wash basin. The museum cannot reach level 3 without one.',
+    reward: 600, done: (s, st) => runs(st, 'restroom') || s.level >= 3 },
   { id: 'lvl3', text: 'Reach level 3', hint: 'Keep collecting.',
     reward: 600, done: s => s.level >= 3 },
-  { id: 'room2', text: 'Rent a second room', hint: 'Tap the dark room next door.',
-    reward: 500, done: s => rentedRooms(s) >= 2 || count(s, 'moves') >= 1 },
+  { id: 'room2', text: 'Rent more space', hint: 'Tap the dark floor next door. What you build on it is up to you.',
+    reward: 500, done: s => s.leased.length >= 2 || count(s, 'moves') >= 1 },
   { id: 'stars3', text: 'Get a room to 3 stars', hint: 'A room can only rate as high as its best piece deserves: it takes a Rare one to reach 3 stars.',
     reward: 800, done: (_s, st) => starRoom(st, 3) },
   { id: 'dig', text: 'Bring a relic home from an expedition', hint: 'Get art → Expeditions.',
@@ -64,15 +65,15 @@ export const GOALS: Goal[] = [
     reward: 800, done: s => count(s, 'donors') >= 1 },
   { id: 'loan', text: 'Rent a piece out to another museum', hint: 'Tap a piece, then Rent out.',
     reward: 800, done: s => count(s, 'loansOut') >= 1 },
-  { id: 'lvl4', text: 'Reach level 4', hint: 'The museum will need a gift stand and a staff room.',
+  { id: 'lvl4', text: 'Reach level 4', hint: 'The museum will need a gift shop and a staff room.',
     reward: 1500, done: s => s.level >= 4 },
   { id: 'beat2', text: 'Overtake Maple Street Gallery', hint: 'Check Rankings to see how far ahead they are.',
     reward: 1500, done: (s, st) => beats(s, st, 'c2') },
   { id: 'move', text: 'Move to a bigger building', hint: 'Museum → Locations. Mind the rent!',
     reward: 5000, done: s => count(s, 'moves') >= 1 },
-  { id: 'curator', text: 'Hire a curator and give them a desk', hint: 'Museum → Staff, and Decorate → Facilities for the desk.',
+  { id: 'curator', text: 'Hire a curator and give them a desk', hint: 'Museum → Staff, and a research room with a desk in it.',
     reward: 3000, done: s => s.level >= 5 || (s.staffers.some(m => m.role === 'curator') && has(s, 'curator_desk')) },
-  { id: 'research', text: 'Finish a research project', hint: 'Hire a researcher, build a lab, then choose a project under Museum → Research.',
+  { id: 'research', text: 'Finish a research project', hint: 'Hire a researcher, put a research bench in a research room, then choose a project under Museum → Research.',
     reward: 6000, done: s => s.research.done.length >= 1 },
   { id: 'stars4', text: 'Get a room to 4 stars', hint: 'It takes an Epic piece, a full room and plenty of comfort.',
     reward: 8000, done: (_s, st) => starRoom(st, 4) },

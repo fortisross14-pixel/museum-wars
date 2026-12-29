@@ -2,15 +2,16 @@
    ECONOMY — prices, appeal, room quality and museum-wide stats.
    Pure functions over the game state.
    ============================================================ */
-import type { Artifact, GameState, OwnedPiece, StyleId, Staffer, Role } from '../data/types';
+import type { Artifact, GameState, OwnedPiece, Purpose, StyleId, Staffer, Role } from '../data/types';
 import { ARTIFACT_BY_ID } from '../data/artifacts';
 import { BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, PERIOD_POINTS } from '../data/decor';
+import { PURPOSES } from '../data/rooms';
 import { levelFor, RIVALS, UNLOCK, LEVEL_REQS, ROLES } from '../data/world';
 import type { LevelReq } from '../data/world';
 import { floorSize, rarityIndex } from '../data/styles';
 import { SCENARIO_BY_ID } from '../data/scenarios';
-import { roomGeo, allRooms } from './layout';
+import { roomGeo, roomsIn, lotInfo } from './layout';
 
 /* --- per-piece numbers ----------------------------------------- */
 function hash(id: string): number {
@@ -64,6 +65,13 @@ export const isHome = (p: OwnedPiece, day: number) => !(p.awayUntil && p.awayUnt
    best piece deserves.                                             */
 export interface RoomStats {
   roomId: string;
+  purpose: Purpose | null;
+  /** rooms that are not galleries: do they have what they need, what is missing, and how well do they run (0..1) */
+  works: boolean;
+  missing: { text: string; decor: string | null }[];
+  service: number;
+  /** how well equipped it is, for a museum this size */
+  gear: number;
   tiles: number;
   pieces: number;
   matching: number;         // pieces that match the room theme
@@ -113,12 +121,14 @@ export const STAR_CAP = [2, 2.5, 3, 4, 5, 5];
 /** a worn piece draws less: full appeal at 100, a bit over half at 0 */
 export const condFactor = (cond: number | undefined) => 0.55 + 0.45 * Math.min(100, Math.max(0, cond ?? 100)) / 100;
 /** art units a room of this size wants before it feels full */
-export const unitsWanted = (tiles: number) => Math.max(5, 1.25 * Math.sqrt(tiles));
+export const unitsWanted = (tiles: number) => Math.max(7, 1.25 * Math.sqrt(tiles));
+/** a bigger museum asks more of its rest rooms, shops and staff rooms */
+export const gearScale = (leasedTiles: number) => Math.min(4, Math.max(1, Math.sqrt(leasedTiles / 64)));
 
-export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
+export function roomStats(s: GameState, roomId: string, wing = 1, leasedTiles = 64): RoomStats {
   const geo = roomGeo(roomId);
   const rs = s.rooms[roomId];
-  const tiles = geo.tiles.length;
+  const tiles = Math.max(1, geo.tiles.length);
   const root = Math.sqrt(tiles);
   let base = 0, pieces = 0, matching = 0, units = 0, best = -1;
   let oneStyle: StyleId | null = null, mixed = false, value = 0;
@@ -136,12 +146,13 @@ export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
     if (oneStyle === null) oneStyle = a.style; else if (oneStyle !== a.style) mixed = true;
     units += p.placement.kind === 'wall' ? (p.placement.span ?? 1) : floorSize(a) === 'large' ? 2 : 1;
   }
-  let decorPts = 0, comfortPts = 0, hygienePts = 0, floorUsed = 0, devices = 0;
+  let decorPts = 0, comfortPts = 0, hygienePts = 0, floorUsed = 0, devices = 0, gearPts = 0;
   const seen: Record<string, number> = {};
   for (const d of s.decor) {
     if (d.placement.roomId !== roomId) continue;
     const def = DECOR_BY_ID[d.decorId];
     if (!def) continue;
+    if (def.gear && rs.purpose && def.rooms?.includes(rs.purpose)) gearPts += def.gear;
     if (def.kind === 'floor') { const [w, dd] = def.size ?? [1, 1]; floorUsed += w * dd; }
     if (def.watch) {
       // a second alarm adds nothing, and cameras past the fourth see nothing new
@@ -178,8 +189,21 @@ export function roomStats(s: GameState, roomId: string, wing = 1): RoomStats {
   const bonusStars = Math.min(artStars, decor + amenity);
   const cap = best < 0 ? 0 : STAR_CAP[best];
   const total = Math.min(cap, artStars + bonusStars);
+  // rooms that are not galleries are judged on whether they do their job
+  const use = rs.purpose ? PURPOSES[rs.purpose] : null;
+  const missing: RoomStats['missing'] = [];
+  if (use && use.id !== 'exhibit') {
+    if (tiles < use.minTiles) missing.push({ text: `More floor: ${use.minTiles} tiles at least`, decor: null });
+    for (const n of use.needs) {
+      const have = s.decor.filter(d => d.placement.roomId === roomId && n.decor.includes(d.decorId)).length;
+      if (have < n.n) missing.push({ text: n.n > 1 ? `${n.text} (${have} of ${n.n})` : n.text, decor: n.decor[0] });
+    }
+  }
+  const works = !!use && !missing.length;
+  const gear = use?.gear ? Math.min(1, gearPts / (use.gear * gearScale(leasedTiles))) : 0;
+  const service = works && use.id !== 'exhibit' ? (0.55 * gear + 0.25 * furnishing + 0.2 * finish) * (1 - 0.4 * dirt) : 0;
   return {
-    roomId, tiles, pieces, matching, base, decor, furnishing, finish, amenity, comfort, hygiene, clean, space, wing,
+    roomId, purpose: rs.purpose, works, missing, service, gear, tiles, pieces, matching, base, decor, furnishing, finish, amenity, comfort, hygiene, clean, space, wing,
     curated: false, appeal, units, unitsWanted: wanted, artStars, bonusStars, cap, best,
     oneStyle: pieces > 0 && !mixed ? oneStyle : null,
     quality: total / 5, stars: Math.floor(total * 2 + 1e-9) / 2, dirt, security: 1,
@@ -207,19 +231,20 @@ export const OFFICE_BOOST = 1.3;
 export const RESTORE_PER_DAY = 14;
 /** research points a researcher earns each day */
 export const RESEARCH_PER_DAY = 6;
-/** staff one staff room keeps happy; a small team manages without */
+/** staff each row of lockers is for (an old all-in-one staff room serves six); a small team manages without */
+export const LOCKER_SEATS = 3;
 export const STAFF_ROOM_SEATS = 6;
 export const SMALL_TEAM = 3;
 /** rooms a curator can look after */
 export const curatorReach = (m: Staffer) => 1 + m.skill;
 
-export const rentedIds = (s: GameState) =>
-  allRooms(BUILDING_BY_ID[s.buildingId]).filter(r => s.rooms[r.id]?.rented).map(r => r.id);
+export const rentedIds = (s: GameState) => Object.keys(s.rooms);
+export const galleries = (s: GameState) => rentedIds(s).filter(id => s.rooms[id].purpose === 'exhibit');
 /** the rooms someone keeps to: their own list, or the whole museum */
 export function beat(s: GameState, m: Staffer, rented: string[]): string[] {
-  const own = m.rooms.filter(id => s.rooms[id]?.rented);
+  const own = m.rooms.filter(id => s.rooms[id]);
   const list = own.length ? own : rented;
-  return m.at && s.rooms[m.at]?.rented && !list.includes(m.at) ? [...list, m.at] : list;
+  return m.at && s.rooms[m.at] && !list.includes(m.at) ? [...list, m.at] : list;
 }
 /** how many workplaces of each kind are in the building */
 export function deskCount(s: GameState, deskId: string): number {
@@ -237,7 +262,7 @@ export function working(s: GameState, role: Role): Staffer[] {
 export const hasDesk = (s: GameState, m: Staffer) => working(s, m.role).includes(m);
 
 /* --- museum stats --------------------------------------------------- */
-export interface ReqView { text: string; met: boolean; decor?: string; role?: Role; }
+export interface ReqView { text: string; met: boolean; room?: Purpose; role?: Role; }
 export interface MuseumStats {
   rooms: Record<string, RoomStats>;
   wingThemes: Record<string, StyleId | null>;   // section id -> shared theme
@@ -271,8 +296,10 @@ export interface MuseumStats {
   avgCond: number;          // average condition of the collection
   worn: number;             // pieces below 60 condition
   wagesPerDay: number;
-  /** extra draw from restrooms, food, learning and play */
+  /** extra draw from rest rooms, food, learning and play */
   services: number;
+  /** how well each kind of room serves the museum, 0..1 (all rooms of a kind together) */
+  service: Partial<Record<Purpose, number>>;
   researchRate: number;     // points a day
   restoreRate: number;      // condition points a day
   staffSeats: number;
@@ -292,9 +319,13 @@ export function museumStats(s: GameState, layoutVersion: number): MuseumStats {
   return stats;
 }
 
+/** is there a room of this kind at work (or one of the old all-in-one pieces that did the job)? */
+export const hasRoom = (s: GameState, rooms: Record<string, RoomStats>, p: Purpose) =>
+  Object.values(rooms).some(r => r.purpose === p && r.works) || s.decor.some(d => d.decorId === PURPOSES[p].retired)
+  || (p === 'shop' && s.decor.some(d => d.decorId === 'gift_stand' && d.old));
 /** is one of the things a level asks for in place? */
-export function reqMet(s: GameState, r: LevelReq): boolean {
-  if (r.decor) return s.decor.some(d => d.decorId === r.decor);
+export function reqMet(s: GameState, r: LevelReq, rooms: Record<string, RoomStats>): boolean {
+  if (r.room) return hasRoom(s, rooms, r.room);
   if (r.role) return working(s, r.role).length > 0;
   return true;
 }
@@ -307,28 +338,30 @@ export function computeStats(s: GameState): MuseumStats {
   const rooms: Record<string, RoomStats> = {};
   const wingThemes: Record<string, StyleId | null> = {};
   let rent = 0;
+  let tiles = 0;
+  for (const id of rentedIds(s)) tiles += roomGeo(id).tiles.length;
+  for (const id of s.leased) rent += lotInfo(id).lot.rent * rentMult;
   for (const sec of b.sections) {
-    const rented = sec.rooms.filter(r => s.rooms[r.id]?.rented);
+    const here = roomsIn(sec.id), shows = here.filter(id => s.rooms[id].purpose === 'exhibit');
     let shared: StyleId | null = null;
-    if (rented.length >= 2 && s.level >= UNLOCK.wingThemes) {
-      const t = s.rooms[rented[0].id].theme;
-      if (t && rented.every(r => s.rooms[r.id].theme === t)) shared = t;
+    if (shows.length >= 2 && s.level >= UNLOCK.wingThemes) {
+      const t = s.rooms[shows[0]].theme;
+      // every gallery on the floor, each with something in it
+      if (t && shows.every(id => s.rooms[id].theme === t && s.pieces.some(p => p.placement?.roomId === id))) shared = t;
     }
     wingThemes[sec.id] = shared;
-    for (const r of rented) {
-      rooms[r.id] = roomStats(s, r.id, shared ? WING_BONUS : 1);
-      rent += r.rent * rentMult;
-    }
+    for (const id of here) rooms[id] = roomStats(s, id, shared ? WING_BONUS : 1, tiles);
   }
   const ids = Object.keys(rooms);
-  let tiles = 0;
-  for (const rs of Object.values(rooms)) tiles += rs.tiles;
+  // what the working rooms do for the museum: merely open is worth something, a fine one much more
+  const service: Partial<Record<Purpose, number>> = {};
+  for (const r of Object.values(rooms)) if (r.purpose && r.purpose !== 'exhibit' && r.works) service[r.purpose] = Math.min(1, (service[r.purpose] ?? 0) + 0.4 + 0.6 * r.service);
 
   // curators lift the rooms they look after: their own list, or the best rooms going
   const curated = new Set<string>();
   for (const m of working(s, 'curator')) {
     const own = m.rooms.filter(id => rooms[id]);
-    const pool = own.length ? own : [...ids].sort((x, y) => rooms[y].base - rooms[x].base);
+    const pool = own.length ? own : ids.filter(id => rooms[id].purpose === 'exhibit').sort((x, y) => rooms[y].base - rooms[x].base);
     let n = curatorReach(m);
     for (const id of pool) { if (n <= 0) break; if (curated.has(id)) continue; curated.add(id); n--; }
   }
@@ -344,7 +377,7 @@ export function computeStats(s: GameState): MuseumStats {
     watch[id] = Math.min(1, tiles ? BASE_WATCH * TILES_PER_GUARD / tiles : 1) + rooms[id].devices;
   }
   // a security office ties the guards together
-  const office = s.decor.some(d => d.decorId === 'security_desk') ? OFFICE_BOOST : 1;
+  const office = service.security || s.decor.some(d => d.decorId === 'security_desk' && d.old) ? OFFICE_BOOST : 1;
   for (const d of s.decor) if (d.decorId === 'bin' && cleanCap[d.placement.roomId] != null) cleanCap[d.placement.roomId] += BIN_CLEAN;
   for (const m of s.staffers) {
     if (m.role !== 'janitor' && m.role !== 'guard') continue;
@@ -381,20 +414,22 @@ export function computeStats(s: GameState): MuseumStats {
   // a couple of objects is a curiosity; it takes a handful before people make the trip
   const sizeFactor = Math.min(1, 0.3 + 0.7 * displayed / FULL_SHOW);
 
-  let boxes = 0, gifts = 0, cafes = 0, food = 0, staffRooms = 0;
+  let boxes = 0, gifts = 0, cafes = 0, food = 0, seats = 0;
   const has: Record<string, boolean> = {};
   for (const d of s.decor) {
     const perk = DECOR_BY_ID[d.decorId]?.perk;
     if (perk === 'donations') boxes++;
-    else if (perk === 'gifts') gifts++;
-    else if (perk === 'cafe') cafes++;
+    // a stand in the galleries earns a little; in a proper shop or café it counts towards the room instead
+    else if (perk === 'gifts') { if (s.rooms[d.placement.roomId]?.purpose === 'exhibit') gifts++; }
+    else if (perk === 'cafe') { if (s.rooms[d.placement.roomId]?.purpose === 'exhibit') cafes++; }
     else if (perk === 'food') food++;
-    if (d.decorId === 'staff_room') staffRooms++;
+    if (d.decorId === 'staff_room') seats += STAFF_ROOM_SEATS;
+    if (d.decorId === 'locker' && rooms[d.placement.roomId]?.works) seats += LOCKER_SEATS;
     has[d.decorId] = true;
   }
   const done = (id: string) => s.research.done.includes(id);
-  const services = 1 + (has.restroom ? 0.04 : 0) + (has.food_stand ? 0.04 : 0) + (has.learning_center ? 0.06 : 0)
-    + (has.kids_playground ? 0.08 : 0) + (done('crowds') ? 0.06 : 0);
+  const draw = (p: Purpose, most: number) => most * Math.max(service[p] ?? 0, has[PURPOSES[p].retired ?? ''] ? 0.75 : 0);
+  const services = 1 + draw('restroom', 0.05) + draw('cafe', 0.05) + draw('learning', 0.06) + draw('activities', 0.08) + (done('crowds') ? 0.06 : 0);
   const visitors = appeal <= 0 ? 0
     : VISITOR_K * Math.pow(appeal, 0.7) * b.footfall * buzzMult * priceFactor * marketing * sizeFactor * services;
 
@@ -403,7 +438,8 @@ export function computeStats(s: GameState): MuseumStats {
   // a free museum is paid for at the donation box
   const generosity = (r <= 1 ? 1.5 - 0.5 * r : Math.max(0.3, 1 / (r * r))) * (rules?.freeEntry ? FREE_ENTRY_GIVING : 1);
   const donationPer = boxes > 0 ? fair * 0.22 * (0.4 + 0.9 * satisfaction) * generosity : 0;
-  const shopPer = fair * (0.10 * Math.min(gifts, 3) + 0.16 * Math.min(cafes, 2) + 0.22 * Math.min(food, 2));
+  const shopPer = fair * (Math.min(0.45, 0.10 * Math.min(gifts, 3) + 0.4 * (service.shop ?? 0))
+    + Math.min(0.76, 0.16 * Math.min(cafes, 2) + 0.22 * Math.min(food, 2) + 0.6 * (service.cafe ?? 0)));
 
   const priceMood = r <= 1 ? 1 + 0.1 * (1 - r) : Math.max(0.5, 1 - 0.4 * (r - 1));
   const buzzTarget = Math.min(100, 100 * (0.15 + 0.85 * satisfaction) * priceMood + (done('marketing') ? 8 : 0));
@@ -414,23 +450,26 @@ export function computeStats(s: GameState): MuseumStats {
   const waived = Math.max(sc?.level ?? 1, s.level);        // never lose a level, never re-earn a head start
   let level = Math.min(prestigeLevel, waived);
   for (let l = level + 1; l <= prestigeLevel; l++) {
-    if ((LEVEL_REQS[l] ?? []).some(q => !reqMet(s, q))) break;
+    if ((LEVEL_REQS[l] ?? []).some(q => !reqMet(s, q, rooms))) break;
     level = l;
   }
   const upTo = Math.max(level, s.level) + 1;
-  const nextReqs: ReqView[] = (LEVEL_REQS[upTo] ?? []).map(q => ({ text: q.text, met: reqMet(s, q), decor: q.decor, role: q.role }));
+  const nextReqs: ReqView[] = (LEVEL_REQS[upTo] ?? []).map(q => ({ text: q.text, met: reqMet(s, q, rooms), room: q.room, role: q.role }));
 
   let wagesPerDay = 0, researchRate = 0, restoreRate = 0;
   for (const m of s.staffers) wagesPerDay += m.wage;
   for (const m of working(s, 'researcher')) researchRate += RESEARCH_PER_DAY * staffPower(m);
   for (const m of working(s, 'restorer')) restoreRate += RESTORE_PER_DAY * staffPower(m);
+  // a well-kept workroom makes the work go faster
+  researchRate *= 1 + 0.25 * (service.research ?? 0);
+  restoreRate *= 1 + 0.25 * (service.workshop ?? 0);
   return {
     rooms, wingThemes, appeal, satisfaction, fair, priceRatio: r, priceFactor, visitors,
     donationPer, shopPer, prestige, level, prestigeLevel, nextReqs, rent, buzzTarget, displayed, boxes,
     pureStyle: pureStyleOf(s),
     tiles, cleanCap, share, dirt, security,
     avgCond: s.pieces.length ? condSum / s.pieces.length : 100, worn,
-    wagesPerDay, services, researchRate, restoreRate, staffSeats: staffRooms * STAFF_ROOM_SEATS,
+    wagesPerDay, services, service, researchRate, restoreRate, staffSeats: seats,
   };
 }
 
@@ -475,7 +514,4 @@ const loanBase = (v: number) => v <= LOAN_CEILING ? v : LOAN_CEILING * Math.pow(
 export const loanFee = (a: Artifact, days: number) => nice(loanBase(artValue(a)) * LOAN_RATE * days);
 export const marketingCost = (st: MuseumStats) => Math.max(200, nice(st.visitors * st.fair * 1.2));
 export const canWingTheme = (level: number) => level >= UNLOCK.wingThemes;
-export const totalTiles = (s: GameState) =>
-  allRooms(BUILDING_BY_ID[s.buildingId]).filter(r => s.rooms[r.id]?.rented)
-    .reduce((n, r) => n + roomGeo(r.id).tiles.length, 0);
 export { nice };

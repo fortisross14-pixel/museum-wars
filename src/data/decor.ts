@@ -1,37 +1,38 @@
 /* ============================================================
    DECORATION CATALOGUE — furniture, wall pieces and room finishes.
-   Every decor item adds quality points to its room; three of them
-   also earn money (donation box, gift stand, coffee cart).
+   Every decor item adds quality points to its room. `rooms` says
+   which kinds of room a thing belongs in (none = anywhere), and
+   `gear` how much it helps such a room do its job.
    ============================================================ */
-import type { DecorDef, FinishDef, StyleId } from './types';
+import type { DecorDef, FinishDef, Purpose, StyleId } from './types';
 import { STYLES, STYLE_IDS } from './styles';
 
 export const DECOR: DecorDef[] = [
   /* --- display stands: these hold the pieces ------------------ */
   { id: 'pedestal', name: 'Pedestal', kind: 'floor', cat: 'display', cost: 80, points: 0, levelReq: 1,
-    size: [1, 1], slots: 1, holds: 'small', blurb: 'Shows one small piece.' },
+    size: [1, 1], slots: 1, holds: 'small', rooms: ['exhibit'], blurb: 'Shows one small piece.' },
   { id: 'table_case', name: 'Table Case', kind: 'floor', cat: 'display', cost: 220, points: 0, levelReq: 1,
-    size: [2, 1], slots: 2, holds: 'small', blurb: 'Two small pieces under glass.' },
+    size: [2, 1], slots: 2, holds: 'small', rooms: ['exhibit'], blurb: 'Two small pieces under glass.' },
   { id: 'plinth', name: 'Statue Plinth', kind: 'floor', cat: 'display', cost: 300, points: 0, levelReq: 1,
-    size: [2, 2], slots: 1, holds: 'large', blurb: 'For one large statue.' },
+    size: [2, 2], slots: 1, holds: 'large', rooms: ['exhibit'], blurb: 'For one large statue.' },
   { id: 'vitrine', name: 'Long Vitrine', kind: 'floor', cat: 'display', cost: 420, points: 1, levelReq: 2,
-    size: [3, 1], slots: 3, holds: 'small', blurb: 'Three small pieces in a row.' },
+    size: [3, 1], slots: 3, holds: 'small', rooms: ['exhibit'], blurb: 'Three small pieces in a row.' },
   { id: 'island_case', name: 'Island Case', kind: 'floor', cat: 'display', cost: 650, points: 2, levelReq: 3,
-    size: [2, 2], slots: 4, holds: 'small', blurb: 'Four small pieces, seen from all sides.' },
+    size: [2, 2], slots: 4, holds: 'small', rooms: ['exhibit'], blurb: 'Four small pieces, seen from all sides.' },
   /* --- money makers ------------------------------------------- */
   { id: 'donation_box', name: 'Donation Box', kind: 'floor', cat: 'service', cost: 150, points: 0, levelReq: 1,
-    perk: 'donations', blurb: 'Visitors drop coins on the way out.' },
+    perk: 'donations', rooms: ['exhibit', 'shop', 'cafe', 'learning', 'activities'], blurb: 'Visitors drop coins on the way out.' },
   { id: 'gift_stand', name: 'Gift Stand', kind: 'floor', cat: 'service', cost: 900, points: 1, levelReq: 3,
-    size: [2, 1], scale: [1.5, 1.25, 1.25], perk: 'gifts', blurb: 'Postcards and souvenirs. Earns per visitor.' },
+    size: [2, 1], scale: [1.5, 1.25, 1.25], perk: 'gifts', rooms: ['exhibit', 'shop'], gear: 1.5, blurb: 'Postcards and souvenirs. Earns per visitor.' },
   { id: 'cafe_cart', name: 'Coffee Cart', kind: 'floor', cat: 'service', cost: 2200, points: 1, levelReq: 4,
-    size: [2, 1], scale: [1.5, 1.25, 1.25], perk: 'cafe', blurb: 'Espresso between galleries. Earns per visitor.' },
+    size: [2, 1], scale: [1.5, 1.25, 1.25], perk: 'cafe', rooms: ['exhibit', 'cafe'], gear: 1.5, blurb: 'Espresso between galleries. Earns per visitor.' },
   /* --- comfort and hygiene: the amenities ---------------------- */
   { id: 'bench', name: 'Gallery Bench', kind: 'floor', cat: 'comfort', cost: 120, points: 3, levelReq: 1,
     size: [2, 1], scale: [1.9, 1, 1], blurb: 'A place to sit and look.' },
   { id: 'sofa', name: 'Velvet Sofa', kind: 'floor', cat: 'comfort', cost: 520, points: 6, levelReq: 3,
     size: [2, 1], scale: [1.8, 1.15, 1.1], blurb: 'Plush seating for long visits.' },
   { id: 'sanitizer', name: 'Hand Sanitiser', kind: 'floor', cat: 'hygiene', cost: 90, points: 2, levelReq: 1,
-    blurb: 'Clean hands, cleaner cases.' },
+    gear: 0.4, blurb: 'Clean hands, cleaner cases.' },
   { id: 'bin', name: 'Litter Bin', kind: 'floor', cat: 'hygiene', cost: 50, points: 1, levelReq: 1,
     blurb: 'Keeps wrappers off the floor.' },
   /* --- decoration ---------------------------------------------- */
@@ -53,32 +54,91 @@ export const DECOR: DecorDef[] = [
     blurb: 'Instant grandeur.' },
   { id: 'fountain', name: 'Marble Fountain', kind: 'floor', cat: 'decor', cost: 3200, points: 16, levelReq: 5,
     size: [2, 2], scale: [1.9, 1.5, 1.9], blurb: 'The centrepiece of a grand hall.' },
-  /* --- facilities: big things a growing museum cannot do without --- */
+  /* --- all-in-one facilities from before rooms had uses (no longer sold) --- */
   { id: 'restroom', name: 'Restrooms', kind: 'floor', cat: 'facility', cost: 1200, points: 6, levelReq: 2,
-    size: [3, 2], blurb: 'Nobody stays long without them.' },
+    size: [3, 2], rooms: ['exhibit'], retired: true, blurb: 'Nobody stays long without them.' },
   { id: 'food_stand', name: 'Food Stand', kind: 'floor', cat: 'facility', cost: 2600, points: 2, levelReq: 5,
-    size: [2, 2], perk: 'food', blurb: 'Sandwiches and cake. Earns per visitor.' },
+    size: [2, 2], perk: 'food', rooms: ['exhibit'], retired: true, blurb: 'Sandwiches and cake. Earns per visitor.' },
   { id: 'learning_center', name: 'Learning Corner', kind: 'floor', cat: 'facility', cost: 4200, points: 4, levelReq: 6,
-    size: [3, 2], blurb: 'Tables, worksheets and a patient guide. Schools love it.' },
+    size: [3, 2], rooms: ['exhibit'], retired: true, blurb: 'Tables, worksheets and a patient guide. Schools love it.' },
   { id: 'kids_playground', name: 'Children\u2019s Corner', kind: 'floor', cat: 'facility', cost: 6500, points: 4, levelReq: 7,
-    size: [3, 3], blurb: 'Families come, and stay, when the children have somewhere to play.' },
+    size: [3, 3], rooms: ['exhibit'], retired: true, blurb: 'Families come, and stay, when the children have somewhere to play.' },
   /* --- workplaces ------------------------------------------------- */
-  { id: 'security_desk', name: 'Security Office', kind: 'floor', cat: 'security', cost: 24000, points: 0, levelReq: 6, size: [2, 2],
-    blurb: 'A bank of monitors. Every guard covers 30% more ground.' },
+  { id: 'security_desk', name: 'Monitor Bank', kind: 'floor', cat: 'security', cost: 24000, points: 0, levelReq: 6, size: [2, 2],
+    rooms: ['security'], gear: 2, blurb: 'A bank of monitors. Every guard covers 30% more ground.' },
   { id: 'staff_room', name: 'Staff Room', kind: 'floor', cat: 'staff', cost: 1500, points: 0, levelReq: 3,
-    size: [3, 2], blurb: 'Lockers, a table and a kettle. Keeps six staff happy.' },
+    size: [3, 2], rooms: ['exhibit'], retired: true, blurb: 'Lockers, a table and a kettle. Keeps six staff happy.' },
   { id: 'curator_desk', name: 'Curator\u2019s Desk', kind: 'floor', cat: 'staff', cost: 1400, points: 1, levelReq: 4,
-    size: [2, 1], blurb: 'A workplace for one curator.' },
-  { id: 'research_desk', name: 'Research Lab', kind: 'floor', cat: 'staff', cost: 3200, points: 0, levelReq: 5,
-    size: [3, 2], blurb: 'Books, a microscope and room to think. A workplace for two researchers.' },
+    size: [2, 1], rooms: ['research'], gear: 1, blurb: 'A workplace for one curator.' },
+  { id: 'research_desk', name: 'Research Bench', kind: 'floor', cat: 'staff', cost: 3200, points: 0, levelReq: 5,
+    size: [3, 2], rooms: ['research'], gear: 1.5, blurb: 'Books, a microscope and room to think. A workplace for two researchers.' },
   { id: 'restore_desk', name: 'Restoration Bench', kind: 'floor', cat: 'staff', cost: 1800, points: 0, levelReq: 4,
-    size: [2, 1], blurb: 'A workplace for one restorer.' },
+    size: [2, 1], rooms: ['workshop'], gear: 1.2, blurb: 'A workplace for one restorer.' },
+  /* --- rest room --------------------------------------------------- */
+  { id: 'toilet', name: 'Toilet Cubicle', kind: 'floor', cat: 'facility', cost: 350, points: 1, levelReq: 2,
+    rooms: ['restroom'], gear: 1, blurb: 'A door that locks. Needed in a rest room.' },
+  { id: 'sink', name: 'Wash Basin', kind: 'floor', cat: 'facility', cost: 220, points: 1, levelReq: 2,
+    rooms: ['restroom'], gear: 0.6, blurb: 'Hot, cold and a mirror. Needed in a rest room.' },
+  { id: 'hand_dryer', name: 'Hand Dryer', kind: 'wall', cat: 'facility', cost: 160, points: 1, levelReq: 2,
+    rooms: ['restroom'], gear: 0.4, blurb: 'Loud, but it works.' },
+  /* --- staff room -------------------------------------------------- */
+  { id: 'locker', name: 'Staff Lockers', kind: 'floor', cat: 'staff', cost: 320, points: 1, levelReq: 3,
+    rooms: ['staff'], gear: 0.8, blurb: 'Room for the things of three people.' },
+  { id: 'staff_table', name: 'Break Table', kind: 'floor', cat: 'staff', cost: 420, points: 2, levelReq: 3,
+    size: [2, 2], rooms: ['staff'], gear: 1.2, blurb: 'Four chairs and a biscuit tin.' },
+  { id: 'kitchenette', name: 'Kitchenette', kind: 'floor', cat: 'staff', cost: 780, points: 3, levelReq: 3,
+    size: [2, 1], rooms: ['staff'], gear: 1.4, blurb: 'A kettle, a microwave and one good mug.' },
+  { id: 'notice_board', name: 'Notice Board', kind: 'wall', cat: 'staff', cost: 90, points: 2, levelReq: 3,
+    rooms: ['staff', 'workshop', 'research', 'security'], gear: 0.4, blurb: 'Rotas, postcards and a lost glove.' },
+  /* --- gift shop --------------------------------------------------- */
+  { id: 'till', name: 'Shop Till', kind: 'floor', cat: 'service', cost: 480, points: 1, levelReq: 3,
+    size: [2, 1], rooms: ['shop'], gear: 1.2, blurb: 'A counter with a bell. Needed in a gift shop.' },
+  { id: 'book_shelf', name: 'Book Display', kind: 'floor', cat: 'service', cost: 620, points: 3, levelReq: 3,
+    size: [2, 1], rooms: ['shop'], gear: 1.3, blurb: 'Catalogues, art books and one thriller.' },
+  { id: 'poster_rack', name: 'Poster Rack', kind: 'floor', cat: 'service', cost: 260, points: 2, levelReq: 3,
+    rooms: ['shop'], gear: 0.7, blurb: 'Your best pieces, rolled in a tube.' },
+  /* --- café -------------------------------------------------------- */
+  { id: 'cafe_counter', name: 'Café Counter', kind: 'floor', cat: 'service', cost: 1600, points: 2, levelReq: 4,
+    size: [3, 1], rooms: ['cafe'], gear: 2, blurb: 'Coffee machine, till and a glass of flapjacks.' },
+  { id: 'cafe_table', name: 'Café Table', kind: 'floor', cat: 'service', cost: 340, points: 2, levelReq: 4,
+    size: [2, 1], rooms: ['cafe'], gear: 0.8, blurb: 'A round table and two chairs.' },
+  { id: 'cake_case', name: 'Cake Case', kind: 'floor', cat: 'service', cost: 720, points: 3, levelReq: 4,
+    rooms: ['cafe'], gear: 1.1, blurb: 'The most looked-at display in the building.' },
+  /* --- workshop ---------------------------------------------------- */
+  { id: 'paint_rack', name: 'Drying Rack', kind: 'floor', cat: 'staff', cost: 640, points: 1, levelReq: 4,
+    size: [2, 1], rooms: ['workshop'], gear: 1.2, blurb: 'Where wet canvases wait their turn.' },
+  { id: 'inspect_easel', name: 'Inspection Easel', kind: 'floor', cat: 'staff', cost: 900, points: 2, levelReq: 4,
+    rooms: ['workshop'], gear: 1.2, blurb: 'A bright lamp and a very large lens.' },
+  /* --- research room ----------------------------------------------- */
+  { id: 'archive_shelf', name: 'Archive Shelves', kind: 'floor', cat: 'staff', cost: 850, points: 3, levelReq: 4,
+    size: [2, 1], rooms: ['research', 'learning'], gear: 1.2, blurb: 'Boxes, ledgers and a ladder.' },
+  { id: 'map_board', name: 'Map Board', kind: 'wall', cat: 'staff', cost: 420, points: 3, levelReq: 4,
+    rooms: ['research', 'learning'], gear: 0.8, blurb: 'Pins, string and a theory.' },
+  /* --- learning room ----------------------------------------------- */
+  { id: 'learning_table', name: 'Study Table', kind: 'floor', cat: 'facility', cost: 1300, points: 2, levelReq: 6,
+    size: [2, 2], rooms: ['learning'], gear: 1.2, blurb: 'Worksheets, pencils and four stools.' },
+  { id: 'whiteboard', name: 'Whiteboard', kind: 'wall', cat: 'facility', cost: 700, points: 2, levelReq: 6,
+    rooms: ['learning'], gear: 0.8, blurb: 'Somebody has drawn a dinosaur on it.' },
+  { id: 'fossil_model', name: 'Dinosaur Skeleton', kind: 'floor', cat: 'facility', cost: 3600, points: 8, levelReq: 6,
+    size: [3, 2], rooms: ['learning', 'activities'], gear: 1.8, blurb: 'A plaster one. Nobody minds.' },
+  /* --- activity room ----------------------------------------------- */
+  { id: 'play_frame', name: 'Play Frame', kind: 'floor', cat: 'facility', cost: 4800, points: 4, levelReq: 7,
+    size: [3, 3], rooms: ['activities'], gear: 2, blurb: 'A slide, a tower and a soft landing.' },
+  { id: 'craft_table', name: 'Craft Table', kind: 'floor', cat: 'facility', cost: 1200, points: 2, levelReq: 7,
+    size: [2, 2], rooms: ['activities'], gear: 1.2, blurb: 'Paint, paper and glue in the hair.' },
+  { id: 'story_rug', name: 'Story Rug', kind: 'floor', cat: 'facility', cost: 900, points: 4, levelReq: 7,
+    size: [2, 2], rooms: ['activities', 'learning'], gear: 1, blurb: 'Cushions and a very worn picture book.' },
+  { id: 'puppet_theatre', name: 'Puppet Theatre', kind: 'floor', cat: 'facility', cost: 2200, points: 5, levelReq: 7,
+    size: [2, 1], rooms: ['activities'], gear: 1.5, blurb: 'Two shows a day. The crocodile always loses.' },
+  /* --- security office --------------------------------------------- */
+  { id: 'key_cabinet', name: 'Key Cabinet', kind: 'wall', cat: 'security', cost: 1200, points: 1, levelReq: 6,
+    rooms: ['security'], gear: 0.6, blurb: 'Every key, on its own hook, supposedly.' },
   /* --- wall ------------------------------------------------------ */
   { id: 'camera', name: 'Security Camera', kind: 'wall', cat: 'security', cost: 1500, points: 0, levelReq: 3, watch: 0.2,
     blurb: 'Watches its room and helps the police. Up to four in a room count.' },
   { id: 'alarm', name: 'Alarm System', kind: 'wall', cat: 'security', cost: 9000, points: 0, levelReq: 5, watch: 0.6,
     blurb: 'Sensors on every frame and case in its room. One to a room.' },
-    { id: 'plaque', name: 'Brass Plaque', kind: 'wall', cat: 'decor', cost: 70, points: 1, levelReq: 1,
+  { id: 'plaque', name: 'Brass Plaque', kind: 'wall', cat: 'decor', cost: 70, points: 1, levelReq: 1,
     blurb: 'A small, serious label.' },
   { id: 'sconce', name: 'Wall Sconce', kind: 'wall', cat: 'decor', cost: 110, points: 2, levelReq: 1,
     blurb: 'A soft pool of light.' },
@@ -114,13 +174,17 @@ export const PERIOD_POINTS = 11;
 for (const id of STYLE_IDS) {
   DECOR.push({
     id: 'set_' + id, name: SETTING[id], kind: 'floor', cat: 'decor', cost: 900, points: 2, levelReq: 1,
-    size: [2, 1], themed: id, research: 'set_' + id,
+    size: [2, 1], themed: id, research: 'set_' + id, rooms: ['exhibit'],
     blurb: `A period setting. Worth far more in a ${STYLES[id].name} room.`,
   });
 }
 
 export const DECOR_BY_ID: Record<string, DecorDef> =
   Object.fromEntries(DECOR.map(d => [d.id, d]));
+
+/** may this stand in a room with that use? `old` things from before rooms had uses may stay among the art */
+export const fitsRoom = (def: DecorDef, purpose: Purpose | null, old = false) =>
+  !def.rooms || (purpose !== null && def.rooms.includes(purpose)) || (old && purpose === 'exhibit');
 
 /* --- room finishes ------------------------------------------ */
 export const FLOORS: FinishDef[] = [

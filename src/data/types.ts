@@ -47,22 +47,29 @@ export interface Rect { x: number; z: number; w: number; d: number; }
 
 export interface DoorDef {
   x: number; z: number; side: Side;   // the edge of tile (x,z) on `side`
-  to: string;                         // room id, or 'outside'
+  to: string;                         // a lot (or, in a live museum, a room), or 'outside'
 }
 
-export interface RoomDef {
+/** A space for rent: bare floor. What it is divided into is up to the player. */
+export interface LotDef {
   id: string;
   name: string;
   rects: Rect[];          // union of rectangles, in section coordinates
-  rent: number;           // weekly rent for this room
+  rent: number;           // weekly rent for this space
+  /** where a way through is cut when this space and its neighbour are both rented */
   doors: DoorDef[];
 }
+
+/** what a room is for */
+export type Purpose =
+  | 'exhibit' | 'restroom' | 'staff' | 'shop' | 'cafe'
+  | 'workshop' | 'research' | 'learning' | 'activities' | 'security';
 
 export interface SectionDef {
   id: string;
   name: string;           // 'Ground Floor', 'East Wing', ...
   kind: 'floor' | 'wing';
-  rooms: RoomDef[];
+  lots: LotDef[];
 }
 
 export interface BuildingDef {
@@ -74,6 +81,7 @@ export interface BuildingDef {
   levelReq: number;       // museum level needed to sign the lease
   deposit: number;        // one-off moving cost
   ground: string;         // outdoor ground colour
+  wallCost: number;       // what one tile's length of new wall costs here
   sections: SectionDef[];
 }
 
@@ -98,6 +106,12 @@ export interface DecorDef {
   watch?: number;
   /** a period setting: worth its full points only in a room with this theme */
   themed?: StyleId;
+  /** the kinds of room it may stand in; left out = any room */
+  rooms?: Purpose[];
+  /** how much it adds to the running of the room it belongs in */
+  gear?: number;
+  /** no longer sold, but still at work in museums that have one */
+  retired?: boolean;
   /** needs this research project before it can be bought */
   research?: string;
   blurb: string;
@@ -152,11 +166,22 @@ export interface PlacedDecor {
   uid: number;
   decorId: string;
   placement: Placement;
+  /** bought before rooms had uses: it may stay in an exhibit room */
+  old?: boolean;
 }
 
+/** A room is any stretch of rented floor closed off by walls. The walls are what is saved;
+ *  which tiles belong to which room is worked out from them (see engine/layout). */
 export interface RoomState {
   id: string;
-  rented: boolean;
+  section: string;
+  name: string;
+  /** the player chose the name, so changing the use leaves it alone */
+  named?: boolean;
+  /** null until the player says what it is for */
+  purpose: Purpose | null;
+  /** any one of its tiles: enough to find it again on the plan */
+  at: { x: number; z: number };
   theme: StyleId | null;
   floor: string;          // FinishDef id
   wall: string;           // FinishDef id
@@ -271,6 +296,10 @@ export interface GameState {
   speed: number;                  // 0 pause, 1, 2, 4
   buildingId: string;
   rooms: Record<string, RoomState>;
+  /** the spaces under rent */
+  leased: string[];
+  /** walls ('w') and doorways ('d') the player has put up, by section and tile edge */
+  walls: Record<string, Record<string, 'w' | 'd'>>;
   pieces: OwnedPiece[];
   decor: PlacedDecor[];
   nextUid: number;

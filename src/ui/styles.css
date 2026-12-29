@@ -722,3 +722,57 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
   .num-jump, .day-ribbon, .scene-bit, .rays-spin { display: none; }
   .scene-lamp { opacity: .6; }
 }
+
+/* ---------- building ---------- */
+@media (min-width: 901px) { .modal:has(.uses) { width: min(680px, 94vw); max-width: none; } }
+.build-bar { position: absolute; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: grid; grid-template-columns: auto auto; gap: 8px 14px; align-items: center;
+  background: var(--paper); border-radius: 20px; padding: 10px 12px; box-shadow: var(--shadow); width: max-content; max-width: calc(100vw - 12px); animation: build-up .35s cubic-bezier(.3, 1.4, .5, 1); }
+@keyframes build-up { from { transform: translate(-50%, 60px); opacity: 0; } }
+.build-say { grid-column: 1 / -1; min-height: 38px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 12px; padding: 4px 12px; background: var(--paper-2); font-size: 13.5px; line-height: 1.25; }
+.build-say b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.build-say.ok { background: #dcecfb; color: #174a78; }
+.build-say.no { background: #fde2de; color: #96251b; }
+.build-tools { display: flex; gap: 4px; }
+.build-tools button { min-width: 64px; min-height: 52px; border-radius: 14px; padding: 6px 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.build-tools button.on { background: var(--ink); color: #fff; }
+.build-tools .build-help { min-width: 40px; font-weight: 800; color: var(--ink-soft); }
+.build-end { display: flex; gap: 6px; }
+.build-end .btn { min-height: 46px; }
+.uses { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; text-align: left; }
+.use { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1.5px solid var(--line); border-radius: 14px; padding: 9px; text-align: left; transition: transform .12s, border-color .12s; }
+.use:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-2px); }
+.use:disabled { opacity: .5; }
+.use.on { opacity: 1; border-color: var(--accent); background: #fff1ea; }
+.use.wanted { border-color: var(--gold); background: #fff8e6; }
+.use > i, .use-ico { flex: none; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-style: normal; font-size: 20px; color: #fff; }
+.use b, .use small { display: block; }
+.use small { color: var(--ink-soft); font-size: 12px; line-height: 1.3; }
+.use small.wanted-text { color: #8a5a00; font-weight: 700; } .use small.bad-text { color: #b3322a; }
+.room-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.room-head .input { margin: 0; padding: 6px 10px; }
+.room-pick { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; flex: none; }
+.room-pick button { flex: none; border: 1.5px solid var(--line); background: #fff; border-radius: 999px; padding: 7px 12px; font-size: 12.5px; font-weight: 700; min-height: 36px; }
+.room-pick button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.needs .obj { align-items: center; }
+.needs .obj > span { flex: 1; }
+.spaces-head { margin-top: 14px; }
+.demo-build { display: grid; place-items: center; }
+.demo-floor { position: relative; display: block; width: 190px; height: 104px; border-radius: 8px; border: 3px solid #8b6b4a;
+  background: repeating-linear-gradient(0deg, transparent 0 18px, rgba(60, 40, 20, .13) 18px 19px), repeating-linear-gradient(90deg, transparent 0 18px, rgba(60, 40, 20, .13) 18px 19px), #e9d9bd; }
+.demo-room { position: absolute; left: 19px; top: 18px; width: 20px; height: 20px; opacity: 0; display: grid; place-items: center; font-style: normal; font-size: 24px; border: 3px dashed #2f8fff; background: rgba(47, 143, 255, .22); border-radius: 3px; transition: width .7s, height .7s, opacity .2s; }
+.demo-floor.s1 .demo-room, .demo-floor.s2 .demo-room, .demo-floor.s3 .demo-room { opacity: 1; width: 78px; height: 58px; }
+.demo-floor.s2 .demo-room, .demo-floor.s3 .demo-room { border: 4px solid #6a4d33; background: #cfe3ee; }
+.demo-room em { position: absolute; bottom: -24px; font: 800 13px system-ui; color: #1d7a4a; white-space: nowrap; }
+.demo-finger { position: absolute; left: 14px; top: 16px; font-size: 24px; transition: left .7s, top .7s, opacity .3s; }
+.demo-floor.s1 .demo-finger { left: 92px; top: 72px; }
+.demo-floor.s2 .demo-finger, .demo-floor.s3 .demo-finger { left: 92px; top: 72px; opacity: 0; }
+@media (max-width: 900px) {
+  .build-bar { left: max(6px, env(safe-area-inset-left)); right: max(6px, env(safe-area-inset-right)); width: auto; transform: none; padding: 8px; gap: 6px; grid-template-columns: 1fr; }
+  @keyframes build-up { from { transform: translateY(60px); opacity: 0; } }
+  .build-tools button { flex: 1; min-width: 0; padding: 5px 2px; }
+  .build-tools .build-help { flex: 0 0 34px; min-width: 34px; }
+  .build-end .btn { flex: 1; min-height: 42px; }
+  .build-say { font-size: 12.5px; min-height: 34px; }
+}
+@media (max-width: 520px) { .uses { grid-template-columns: 1fr; gap: 6px; } .use { padding: 7px; } .use > i { width: 34px; height: 34px; } .dock button { padding: 6px 0; } }
+@media (prefers-reduced-motion: reduce) { .build-bar { animation: none; } .demo-room, .demo-finger { transition: none; } }

@@ -7,7 +7,7 @@ import { S, ui, setUi } from '../engine/store';
 import { fmt, openSale, owned, donorOdds, startExpedition, acceptLoanRequest, declineLoanRequest } from '../engine/game';
 import { art, artValue, rentedIds } from '../engine/econ';
 import { rulesOf } from '../engine/scenario';
-import { roomInfo } from '../engine/layout';
+import { roomName } from '../engine/layout';
 import { STYLES, RARITY_BANDS } from '../data/styles';
 import { HOUSES, HOUSE_BY_ID, SITES, SITE_BY_ID, DIG_TIERS, UNLOCK, DONOR_MOODS } from '../data/world';
 import type { Artifact } from '../data/types';
@@ -31,7 +31,7 @@ function Odds({ weights }: { weights: number[] }) {
 /** the room whose theme this piece would suit, if you have one */
 function Fits({ a }: { a: Artifact }) {
   const s = S(), id = rentedIds(s).find(r => s.rooms[r].theme === a.style);
-  return id ? <span className="fits">✓ Suits the {roomInfo(id).room.name}</span> : null;
+  return id ? <span className="fits">✓ Suits the {roomName(id)}</span> : null;
 }
 
 export function Acquire() {
