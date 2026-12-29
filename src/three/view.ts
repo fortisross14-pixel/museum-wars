@@ -11,12 +11,15 @@ import { DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, slotOffsets } from '../data/decor
 import { PURPOSES } from '../data/rooms';
 import { practice, judge, placeAt, shownRow, hangAt } from '../engine/practice';
 import { Chain } from './chain';
-import { STYLES } from '../data/styles';
+import { Cords } from './cords';
+import { STYLES, placementKind } from '../data/styles';
 import { S, hasState, ui, setUi, getLayoutVersion, fx, toast } from '../engine/store';
 import type { Placing, Selection } from '../engine/store';
 import {
   building, occupancy, placePiece, buyDecor, moveDecor, stats, fmt, spotsForArt, footCenter, dims, sendStaff,
+  swapPieces,
 } from '../engine/game';
+import { judgeRoom } from '../engine/gallery';
 import { canLease, lotRent } from '../engine/build';
 import { art, isHome, beat, rentedIds, working } from '../engine/econ';
 import { ROLES } from '../data/world';
@@ -341,7 +344,7 @@ export class MuseumView {
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG, this.bits.mesh, this.builder.group, this.hand.group, this.chain.group);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.env, this.sec, this.litterG, this.markers, this.agentsG, this.popsG, this.bits.mesh, this.builder.group, this.hand.group, this.cords.group, this.chain.group);
     studio(this.renderer, this.scene, this.hemi, this.sun);
 
     canvas.addEventListener('pointerdown', this.onDown);
@@ -535,6 +538,7 @@ export class MuseumView {
       this.builtPlacing = ui.placing; this.markersDirty = false; this.refreshHeld();
     }
     this.chain.sync(rebuilt);
+    this.cords.sync(ui.sectionId + this.rotIndex + ui.focusRoom);
     if (this.selDirty || this.builtSel !== ui.selected) {
       this.builtSel = ui.selected; this.selDirty = false; this.refreshSelection();
     }
@@ -944,6 +948,7 @@ export class MuseumView {
     sideRot: SIDE_ROT,
     scaleFor: (o, artId, span) => { if (art(artId).type === 'Painting') o.scale.setScalar(paintingScale(o, span)); else o.scale.setScalar(objectScale(o, 'pedestal')); },
     standing: uid => this.selIndex.get('d' + uid),
+    hung: id => this.selIndex.get('a' + id),
   });
   /** the cords between the pictures, in the practice room */
   private chain = new Chain({
@@ -951,6 +956,25 @@ export class MuseumView {
     out: i => { const { side } = placeAt(i); return new THREE.Vector3(-DX[side!], 0, -DZ[side!]); },
     turn: i => SIDE_ROT[placeAt(i).side!],
     standing: id => this.selIndex.get('a' + id),
+    pixel: () => this.zoom / Math.max(1, this.canvas.clientHeight),
+    still,
+  });
+  /** the cords in a real gallery */
+  private cords = new Cords({
+    at: pl => {
+      if (pl.kind === 'wall') {
+        const out = new THREE.Vector3(-DX[pl.side!], 0, -DZ[pl.side!]);
+        return { p: this.wallPoint(pl.x, pl.z, pl.side!, pl.span ?? 1, 0.62).addScaledVector(out, 0.07), out };
+      }
+      const p = this.hand.posed({ type: 'slot', roomId: pl.roomId, uid: pl.uid!, slot: pl.slot ?? 0 }, new THREE.Object3D()).position;
+      return { p: p.setY(p.y + 0.05), out: null };
+    },
+    top: (id, pl) => {
+      if (pl.kind === 'wall') return this.wallPoint(pl.x, pl.z, pl.side!, pl.span ?? 1, 2.46).add(new THREE.Vector3(-DX[pl.side!] * 0.2, 0, -DZ[pl.side!] * 0.2));
+      const p = this.hand.posed({ type: 'slot', roomId: pl.roomId, uid: pl.uid!, slot: pl.slot ?? 0 }, new THREE.Object3D()).position, o = this.selIndex.get('a' + id);
+      return p.setY(o ? new THREE.Box3().setFromObject(o).max.y + 0.35 : p.y + 1.3);
+    },
+    seen: pl => pl.kind !== 'wall' || this.wallOfEdge.get(pl.roomId + '|' + pl.x + ',' + pl.z + ',' + pl.side)?.target === 1,
     pixel: () => this.zoom / Math.max(1, this.canvas.clientHeight),
     still,
   });
@@ -1041,7 +1065,7 @@ export class MuseumView {
       m.opacity = 0.42 + Math.sin(this.markerPulse * 5) * 0.16;
     }
     this.hand.step(dt);
-    this.chain.step(dt);
+    this.chain.step(dt); this.cords.step(dt);
     // sunlight drifts through the day: pale at opening, golden towards closing time
     const s = S();
     const t = s.clock;
@@ -1244,6 +1268,8 @@ export class MuseumView {
     if (!g.tiles.has(startTile)) return;
     // things worth looking at in this section
     const inSection = new Set(roomsIn(g.section.id).filter(g.open));
+    // people drift to whatever draws them most
+    const pulls = new Map([...inSection].map(id => [id, judgeRoom(s, id).each]));
     const drill = practice(), worth = drill && judge(shownRow()).each;
     const spots: { tile: string; face: number; wall?: boolean; draw?: number }[] = [];
     const standsSeen = new Set<number>();
@@ -1256,13 +1282,13 @@ export class MuseumView {
         // a step back from the wall, to take it in
         const x = pl.x + (along ? half : 0), z = pl.z + (along ? 0 : half), back = tkey(x - SX[pl.side!], z - SZ[pl.side!]);
         const k = g.tiles.get(back)?.room === pl.roomId ? back : tkey(x, z);
-        if (g.tiles.has(k)) spots.push({ tile: k, face: Math.atan2(DX[pl.side!], DZ[pl.side!]), wall: true, draw: worth ? worth[shownRow().indexOf(p.artId)] ** 2 : 1 });
+        if (g.tiles.has(k)) spots.push({ tile: k, face: Math.atan2(DX[pl.side!], DZ[pl.side!]), wall: true, draw: worth ? worth[shownRow().indexOf(p.artId)] ** 2 : pulls.get(pl.roomId)?.[p.artId] ?? 1 });
       } else if (pl.kind === 'slot' && !standsSeen.has(pl.uid!)) {
         standsSeen.add(pl.uid!);
         const d = s.decor.find(x => x.uid === pl.uid);
         const def = d && DECOR_BY_ID[d.decorId];
         if (!d || !def) continue;
-        spots.push(...this.around1(d.placement, def, g.tiles));
+        spots.push(...this.around1(d.placement, def, g.tiles).map((q, _, l) => ({ ...q, draw: (pulls.get(pl.roomId)?.[p.artId] ?? 1) / l.length })));
       }
     }
     const plan: Agent['plan'] = [];
@@ -1878,12 +1904,17 @@ export class MuseumView {
         if (o.userData.sel && !sel) sel = o.userData.sel as Selection;
         o = o.parent;
       }
-      if (visible && sel) { setUi({ selected: sel, panel: null }); return; }
+      if (visible && sel) {
+        // hanging a show: a tap picks the piece straight up
+        if (ui.hang && sel.type === 'art') { fx.sound?.('tick'); setUi({ placing: { what: 'art', kind: placementKind(art(sel.artId)) === 'wall' ? 'wall' : 'floor', artId: sel.artId } }); return; }
+        if (ui.hang && sel.type === 'decor') continue;
+        setUi({ selected: sel, panel: null }); return;
+      }
     }
     // 5. the floor: focus (or offer to rent) the room under the pointer
     const roomId = this.roomUnder();
     if (roomId && roomId !== ui.focusRoom) { setUi({ focusRoom: roomId, selected: null }); return; }
-    if (!roomId) { const lotId = this.lotUnder(); if (lotId) { setUi({ modal: { type: 'rent', lotId }, selected: null }); return; } }
+    if (!roomId && !ui.hang) { const lotId = this.lotUnder(); if (lotId) { setUi({ modal: { type: 'rent', lotId }, selected: null }); return; } }
     if (ui.selected) setUi({ selected: null });
   }
 
@@ -1909,9 +1940,10 @@ export class MuseumView {
       return;
     }
     if (pl.what === 'art' && pl.artId) {
-      if (placePiece(pl.artId, sp)) {
+      if (this.hand.swap ? swapPieces(pl.artId, this.hand.swap) : placePiece(pl.artId, sp)) {
         fx.sound?.('place');
-        setUi({ placing: null, selected: { type: 'art', artId: pl.artId } });
+        // while a show is being hung the next piece matters more than the details of this one
+        setUi({ placing: null, selected: ui.hang ? null : { type: 'art', artId: pl.artId } });
       }
     } else if (pl.what === 'decor-move' && pl.uid != null) {
       if (moveDecor(pl.uid, sp)) {

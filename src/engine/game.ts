@@ -3,8 +3,7 @@
    ============================================================ */
 import type {
   Artifact, GameState, OwnedPiece, Placement, PieceSource, RoomState, SectionDef, Side, StyleId, LedgerDay, DecorDef,
-  GameEventCard, Staffer, Role,
-} from '../data/types';
+  GameEventCard, Staffer, Role, Brief, Review, Show, ShowResult } from '../data/types';
 import { ARTIFACTS } from '../data/artifacts';
 import { BUILDINGS, BUILDING_BY_ID } from '../data/buildings';
 import { DECOR, DECOR_BY_ID, FLOOR_BY_ID, WALL_BY_ID, LIGHTING, fitsRoom } from '../data/decor';
@@ -21,15 +20,16 @@ import {
 } from './store';
 import type { Mode } from './store';
 import { SCENARIO_BY_ID } from '../data/scenarios';
-import { scenarioOf, judge, currentStar, rulesOf, makeRequest, objectiveText } from './scenario';
+import { scenarioOf, judge, currentStar, rulesOf } from './scenario';
 import {
   art, artValue, museumStats, isHome, SELL_RATE, loanFee, themeCost, marketingCost, rivalPrestige,
-  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell,
+  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell, galleries,
 } from './econ';
 import { roomGeo, roomAt, allLots, tkey, wkey, wallAt, CELL, roomName, roomsIn, replan, openLot, lotInfo, planFor, DX, DZ } from './layout';
 import { dims, footprint, spanEdges, tidy } from './fit';
 export { dims, footprint, spanEdges };
 import { GOALS } from './goals';
+import { CROWDED, DOORS, OPEN_DAYS, PREPARE_DAYS, ROOM_NEEDS, SHOW_LEVEL, briefOk, gripe, judgeShow, likelyRooms, makeBriefs, missing, sought, MOST_FOUND, showCrowd, showDue, starsAt } from './shows';
 
 export const DAY_SECONDS = 30;
 export const START_MONEY = 2500;
@@ -96,8 +96,7 @@ export function blankState(name: string, buildingId = 'shop'): GameState {
     mode: 'sandbox',
     scenarioId: null,
     sc: { star: 0, done: [], counters: {}, seen: true, starDays: [] },
-    request: null,
-    nextRequestDay: 5,
+    show: null, briefs: [], briefsDay: 0, shows: [], review: null, tired: [], shownIds: [],
     staffers: [],
     candidates: [],
     research: { points: 0, done: [], active: null },
@@ -201,11 +200,13 @@ function sanitize(p: Partial<GameState>): GameState {
     seen: sc0.seen !== false,
     starDays: arr<number>(sc0.starDays).filter(n => Number.isFinite(n)),
   };
-  s.request = p.request && typeof p.request === 'object' && p.request.objective ? { ...p.request, accepted: p.request.accepted !== false } : null;
-  s.nextRequestDay = num(p.nextRequestDay, s.day + 4);
+  // side requests are gone: shows took their place
+  const old = p as { request?: { accepted?: boolean } | null };
+  if (old.request?.accepted) s.news = [...arr<GameState['news'][number]>(p.news), { day: s.day, kind: 'info', text: 'Challenges from town are now shows: someone brings an idea, and you hang it.' }];
+  delete (s as unknown as Record<string, unknown>).request; delete (s as unknown as Record<string, unknown>).nextRequestDay;
   if (s.mode === 'scenario' && SCENARIO_BY_ID[s.scenarioId!]?.rules?.freeEntry) { s.ticket = 0; s.autoTicket = false; }
   s.goalsDone = arr<string>(p.goalsDone).filter(g => typeof g === 'string');
-  s.news = arr<GameState['news'][number]>(p.news).filter(n => n && typeof n.text === 'string').slice(-40);
+  s.news = arr<GameState['news'][number]>(s.news).filter(n => n && typeof n.text === 'string').slice(-40);
   s.ledger = arr<LedgerDay>(p.ledger).filter(d => d && Number.isFinite(d.day)).slice(-60);
   s.today = { ...emptyDay(s.day), ...(p.today && typeof p.today === 'object' ? p.today : {}) };
 
@@ -335,10 +336,25 @@ function sanitize(p: Partial<GameState>): GameState {
   s.loanRequests = arr<GameState['loanRequests'][number]>(p.loanRequests).filter(x => x && seen.has(x.artId));
   s.expeditions = arr<GameState['expeditions'][number]>(p.expeditions).filter(x => x && SITE_BY_ID[x.siteId] && DIG_TIERS[x.tier]);
   const cardOk = (c: GameEventCard | null | undefined): c is GameEventCard =>
-    !!c && typeof c === 'object' && typeof c.title === 'string' && (!c.artId || !!ARTIFACT_BY_ID[c.artId]) && (!c.show || !!ARTIFACT_BY_ID[c.show]);
+    !!c && typeof c === 'object' && c.key !== 'request' && typeof c.title === 'string' && (!c.artId || !!ARTIFACT_BY_ID[c.artId]) && (!c.show || !!ARTIFACT_BY_ID[c.show]);
+  // shows
+  const known = (v: unknown) => arr<string>(v).filter(id => !!ARTIFACT_BY_ID[id]);
+  s.briefs = arr<Brief>(p.briefs).filter(briefOk).slice(0, 3);
+  s.briefsDay = num(p.briefsDay, 0);
+  s.shows = arr<ShowResult>(p.shows).filter(x => x && typeof x.key === 'string' && typeof x.title === 'string' && Number.isFinite(x.stars)).slice(-60);
+  s.tired = known(p.tired); s.shownIds = known(p.shownIds);
+  const w = p.show;
+  s.show = w && typeof w === 'object' && briefOk(w.brief) && ['prepare', 'open', 'held'].includes(w.phase) ? {
+    brief: w.brief, rooms: arr<string>(w.rooms).filter(id => s.rooms[id]?.purpose === 'exhibit').slice(0, w.brief.rooms), phase: w.phase,
+    opens: num(w.opens, s.day + 1), ends: num(w.ends, s.day + 1), late: w.late === true || undefined, door: w.door in DOORS ? w.door : 'usual',
+    evenings: num(w.evenings, 0), marks: num(w.marks, 0), kept: w.brief.wants.map((_, i) => num(arr<number>(w.kept)[i], 0)), hung: num(w.hung, 0),
+    visitors: num(w.visitors, 0), takings: num(w.takings, 0),
+    before: Object.fromEntries(Object.entries(w.before && typeof w.before === 'object' ? w.before : {}).filter(([id, pl]) => ARTIFACT_BY_ID[id] && pl && typeof pl.roomId === 'string' && Number.isFinite(pl.x) && Number.isFinite(pl.z))),
+  } : null;
+  const v = p.review;
+  s.review = v && typeof v === 'object' && typeof v.title === 'string' && Array.isArray(v.wants) && Number.isFinite(v.score) && Number.isFinite(v.stars) ? v : null;
   s.eventCard = cardOk(p.eventCard) ? p.eventCard : null;
   s.cardQueue = arr<GameEventCard>(p.cardQueue).filter(cardOk).slice(0, 8);
-  if (s.request && !s.request.accepted && s.eventCard?.key !== 'request' && !s.cardQueue.some(c => c.key === 'request')) s.request = null;
   if (rebuilt) {
     const card: GameEventCard = { id: s.nextUid++, icon: '🏗️', title: 'Bigger rooms, bigger plans', key: 'rebuilt',
       text: 'The builders have been in again. Every room is larger, so there is space to walk between the stands and the benches. Your collection is in storage and your old furniture was refunded.',
@@ -397,7 +413,7 @@ function taken(): Set<string> {
   return t;
 }
 export function pickArt(
-  weights: number[], opts: { style?: StyleId; noPaintings?: boolean; plain?: boolean } = {},
+  weights: number[], opts: { style?: StyleId; noPaintings?: boolean; plain?: boolean; ok?: (a: Artifact) => boolean } = {},
 ): Artifact | null {
   // in a scenario the market leans towards the traditions the objectives need
   const only = opts.plain || opts.style ? undefined : rulesOf(S())?.onlyStyles;
@@ -416,7 +432,7 @@ export function pickArt(
     for (const b of spread === 0 ? [band] : [band - spread, band + spread]) {
       if (b < 0 || b > top) continue;
       const pool = ARTIFACTS.filter(a => rarityIndex(a) === b && !used.has(a.id)
-        && (!opts.style || a.style === opts.style) && (!opts.noPaintings || a.type !== 'Painting'));
+        && (!opts.style || a.style === opts.style) && (!opts.noPaintings || a.type !== 'Painting') && (!opts.ok || opts.ok(a)));
       if (pool.length) return pick(pool);
     }
   }
@@ -431,7 +447,7 @@ let lastNotify = 0;
 
 export function tick(dt: number) {
   const s = S();
-  if (!s.started || s.practice || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || !s.sc.seen) return;
+  if (!s.started || s.practice || s.gameOver || s.speed === 0 || fx.hold || s.eventCard || !s.sc.seen || s.review || showDue(s)) return;
   const dClock = Math.min(dt, 0.25) * s.speed / DAY_SECONDS;
   const st = stats();
   const weekend = (s.day - 1) % 7 >= 5 ? 1.3 : 1;
@@ -468,6 +484,7 @@ function endDay() {
   s.ledger.push(s.today);
   if (s.ledger.length > 60) s.ledger.shift();
   const finished = s.day;
+  showEvening(s.today);
   s.day++; s.clock = 0;
   s.today = emptyDay(s.day);
 
@@ -524,7 +541,7 @@ function endDay() {
   }
   rollMarket(false);
   maybeEvent();
-  rollRequest();
+  showMorning();
   checkProgress();
   saveGame();
   notify();
@@ -539,9 +556,10 @@ function upkeep(finished: number) {
   // each room gets its share of the crowd, and dirt builds where more come through than are cleaned up after
   const visitors = s.ledger[s.ledger.length - 1]?.visitors ?? 0;
   let worst: string | null = null;
+  const packed = (id: string) => s.show?.phase === 'open' && s.show.door === 'all' && s.show.rooms.includes(id);
   for (const id of Object.keys(st.rooms)) {
     const rs = s.rooms[id];
-    const load = mess(visitors) * st.share[id] / Math.max(1, st.cleanCap[id]);
+    const load = mess(visitors) * st.share[id] / Math.max(1, st.cleanCap[id]) * (packed(id) ? 1.5 : 1);
     rs.dirt = load <= 1 ? Math.max(0, rs.dirt - 0.2 * (1.2 - load)) : Math.min(1, rs.dirt + Math.min(0.25, (load - 1) * 0.12));
     if (rs.dirt > 0.4 && (!worst || rs.dirt > s.rooms[worst].dirt)) worst = id;
   }
@@ -557,7 +575,7 @@ function upkeep(finished: number) {
   const care = s.research.done.includes('conservation') ? 0.6 : 1;
   for (const p of s.pieces) {
     if (!p.placement || !isHome(p, s.day)) continue;
-    p.cond = Math.max(15, (p.cond ?? 100) - 0.3 * (1 + (s.rooms[p.placement.roomId]?.dirt ?? 0)) * care);
+    p.cond = Math.max(15, (p.cond ?? 100) - 0.3 * (1 + (s.rooms[p.placement.roomId]?.dirt ?? 0)) * care * (packed(p.placement.roomId) ? 2 : 1));
   }
   // restorers work on the worst pieces first
   let work = st.restoreRate;
@@ -804,7 +822,6 @@ function pushCard(c: Card) {
 export function checkProgress() {
   const s = S();
   if (!s.started) return;
-  checkRequest();                 // a request's reward can lift prestige, so settle it first
   const st = stats();
   if (st.level > s.level) {
     const unlocks: string[] = [];
@@ -876,40 +893,156 @@ export function checkProgress() {
 /** the player has read the star card: the next chapter begins */
 export function ackWin() { S().sc.seen = true; saveGame(); checkProgress(); notify(); }
 
-/* --- side requests: a timed challenge from someone in town ------------- */
-const rewardText = (r: { money?: number; buzz?: number }) =>
-  [r.money ? fmt(r.money) : '', r.buzz ? `+${r.buzz} word of mouth` : ''].filter(Boolean).join(' and ');
-function checkRequest() {
+/* --- shows: a brief, days to prepare, a week open, a review ------------- */
+const incomeADay = (s: GameState) => { const st = stats(); return Math.max(60, st.visitors / showCrowd(s) * (s.ticket + st.donationPer + st.shopPer)); };
+function freshBriefs() {
   const s = S();
-  const r = s.request;
-  if (!r?.accepted) return;
-  if (!judge(r.objective, s, stats()).met) return;
-  if (r.reward.money) { s.money += r.reward.money; s.today.other += r.reward.money; }
-  if (r.reward.buzz) s.buzz = Math.min(100, s.buzz + r.reward.buzz);
-  s.request = null;
-  s.nextRequestDay = s.day + randInt(5, 9);
-  news('good', `Challenge met for ${r.who}: ${objectiveText(r.objective)}. Reward: ${rewardText(r.reward)}.`, false);
-  cheer({ icon: r.icon, title: 'Challenge met!', text: `${r.who}: ${objectiveText(r.objective)}`, reward: rewardText(r.reward) });
+  const used = taken(), top = donorOdds(s.level).reduce((m, w, i) => (w > 0 ? i : m), 0);
+  s.briefs = makeBriefs(s, incomeADay(s), nice, ARTIFACTS.filter(a => !used.has(a.id) && rarityIndex(a) <= top)); s.briefsDay = s.day;
 }
-/** at day's end: let an old request lapse, or have someone new come calling */
-function rollRequest() {
-  const s = S();
-  if (s.request) {
-    if (s.request.accepted && s.day > s.request.deadline) {
-      news('info', `Time ran out on the challenge from ${s.request.who} (${objectiveText(s.request.objective)}).`);
-      s.buzz = Math.max(0, s.buzz - 2);
-      s.request = null;
-      s.nextRequestDay = s.day + randInt(4, 8);
-    }
-    return;
+/** the doors close on another day of the show: it is marked as it hangs tonight */
+function showEvening(day: LedgerDay) {
+  const s = S(), w = s.show;
+  if (w?.phase !== 'open') return;
+  const v = judgeShow(s, w);
+  w.evenings++;
+  w.marks += Math.max(0, v.score - (w.door === 'all' ? CROWDED : 0));
+  v.wants.forEach((q, i) => { w.kept[i] = (w.kept[i] ?? 0) + q.k; });
+  w.hung += v.hang;
+  w.visitors += day.visitors; w.takings += day.tickets + day.donations + day.shop;
+  if (w.evenings === 2 && v.stars < 3) news('info', `Overheard at “${w.brief.title}”: ${gripe(v)}`);
+}
+function showMorning() {
+  const s = S(), w = s.show;
+  if (w && s.day >= w.ends && w.phase !== 'prepare') {
+    if (w.phase === 'open') { finishShow(w); return; }
+    news('info', `“${w.brief.title}” has come down.`);
+    s.show = null;
   }
-  if (s.day < s.nextRequestDay || s.eventCard) return;
-  const r = makeRequest(s, stats());
-  if (!r) { s.nextRequestDay = s.day + 3; return; }
-  s.request = r;
-  pushCard({ key: 'request', icon: r.icon, title: 'A challenge', sub: r.who, text: r.text,
-    list: [`Goal: ${objectiveText(r.objective)}`, `Time: ${r.deadline - s.day + 1} days`, `Reward: ${rewardText(r.reward)}`],
-    choices: [{ id: 'accept', label: 'Take it on' }, { id: 'decline', label: 'No, thank you' }] });
+  if (!s.show && !s.review && !s.briefs.length && s.level >= SHOW_LEVEL && s.day >= 3 && stats().displayed >= ROOM_NEEDS) {
+    const first = !s.shows.length;
+    freshBriefs();
+    if (first) pushCard({ key: 'shows', icon: '🎭', title: 'Put on a show', sub: 'The Courier', text: '"Everybody has things on the wall. Put on something worth writing about, and I will write about it."',
+      list: ['Pick one of three ideas', `Hang it: ${PREPARE_DAYS} days`, `Open for ${OPEN_DAYS} days, then read the review`] });
+  }
+}
+function finishShow(w: Show) {
+  const s = S(), v = judgeShow(s, w), n = Math.max(1, w.evenings), score = Math.round(w.marks / n), stars = starsAt(score), b = w.brief;
+  const centres = Object.values(v.hangs).flatMap(h => (h.centre ? [h.centre] : []));
+  const star = centres.sort((x, y) => art(y).score - art(x).score)[0] ?? null;
+  const money = Math.round(b.money * [0, 0.4, 0.7, 1][stars]), buzz = [-4, 6, 12, 20][stars];
+  if (money) { s.money += money; s.today.other += money; }
+  s.buzz = Math.min(100, Math.max(0, s.buzz + buzz));
+  let guest: Review['guest'];
+  if (w.door === 'private' && stars && s.donations.length < 3 && rnd() < 0.3 * stars) {
+    const a = pickArt(donorOdds(Math.min(9, s.level + 1)));
+    if (a) { guest = { donor: pick(DONOR_NAMES), artId: a.id }; s.donations.push({ id: s.nextUid++, donor: guest.donor, mood: pick(DONOR_MOODS).id, artId: a.id, expiresDay: s.day + 6 }); }
+  }
+  const result: ShowResult = { key: b.key, icon: b.icon, title: b.title, day: s.day, stars, score, visitors: w.visitors };
+  s.review = { ...result, who: b.who, takings: w.takings, wants: v.wants.map((q, i) => ({ text: q.text, k: w.kept[i] / n })), hang: w.hung / n, door: w.door,
+    star, line: gripe(v), money, buzz, guest, best: stars === 3 && !s.shows.some(q => q.key === b.key && q.stars === 3) };
+  s.shows.push(result); if (s.shows.length > 60) s.shows.shift();
+  bump('shows'); s.counters.showStars = (s.counters.showStars ?? 0) + stars;
+  // people have seen these now, and the centrepieces need a rest
+  s.tired = centres;
+  s.shownIds = [...new Set([...s.shownIds, ...Object.values(v.hangs).flatMap(h => Object.keys(h.each))])];
+  s.speed = 0;
+  news(stars ? 'good' : 'info', `The review of “${b.title}”: ${stars} of 3 stars.`, false);
+  freshBriefs();
+  bumpLayout();
+}
+/** the review has been read: keep the show up another week, or clear the way for the next */
+export function ackReview(then: 'hold' | 'back' | 'leave') {
+  const s = S(), w = s.show;
+  s.review = null;
+  if (w) { if (then === 'hold') { w.phase = 'held'; w.ends = s.day + OPEN_DAYS; } else { s.show = null; if (then === 'back') putBack(w.before); } }
+  saveGame(); bumpLayout(); checkProgress();
+}
+export function chooseBrief(i: number): boolean {
+  const s = S(), b = s.briefs[i];
+  if (!b || (s.show && s.show.phase !== 'held')) return false;
+  if (galleries(s).length < b.rooms) { toast('info', `This one needs ${b.rooms} galleries.`); return false; }
+  s.show = { brief: b, rooms: likelyRooms(s, b.rooms), phase: 'prepare', opens: s.day + PREPARE_DAYS, ends: 0, door: 'usual', evenings: 0, marks: 0, kept: b.wants.map(() => 0), hung: 0, visitors: 0, takings: 0,
+    before: Object.fromEntries(s.pieces.flatMap(p => (p.placement ? [[p.artId, { ...p.placement }]] : []))) };
+  s.briefs = [];
+  // word gets round about what is missing, and someone has just the thing
+  const short = missing(s, b)[0]?.[0] ?? 0;
+  for (let n = 0; n < Math.min(MOST_FOUND, short); n++) {
+    const hope = sought(s, b), a = hope && pickArt(donorOdds(s.level), { plain: true, ok: hope });
+    if (!a) break;
+    const donor = pick(DONOR_NAMES);
+    s.donations.push({ id: s.nextUid++, donor, mood: pick(DONOR_MOODS).id, artId: a.id, expiresDay: s.day + PREPARE_DAYS, forShow: true });
+    news('good', `${donor} heard about the show and may bring ${a.name}.`);
+  }
+  bumpLayout();
+  return true;
+}
+/** everything in the rooms of the show goes to storage, to start from bare walls */
+export function clearShowRooms(): number {
+  const s = S(), w = s.show;
+  if (w?.phase !== 'prepare') return 0;
+  let n = 0;
+  for (const p of s.pieces) if (p.placement && w.rooms.includes(p.placement.roomId)) { p.placement = null; n++; }
+  dropOcc(); bumpLayout();
+  return n;
+}
+/** is anything not where it was when the idea was picked? */
+export function hasMoved(): boolean {
+  const s = S(), was = s.show?.before ?? {};
+  return s.pieces.some(p => was[p.artId] && JSON.stringify(p.placement) !== JSON.stringify(was[p.artId]) && isHome(p, s.day));
+}
+/** put it all back where it was when the idea was picked. What has come since stays up if it is not in the way. */
+function putBack(was: Record<string, Placement>) {
+  const s = S(), back = s.pieces.filter(p => was[p.artId] && isHome(p, s.day)), rest = s.pieces.filter(p => !was[p.artId] && p.placement).map(p => [p, p.placement!] as const);
+  for (const p of back) p.placement = null;
+  for (const [p] of rest) p.placement = null;
+  dropOcc();
+  const spot = (pl: Placement): Spot => (pl.kind === 'wall' ? { type: 'wall', roomId: pl.roomId, x: pl.x, z: pl.z, side: pl.side!, span: pl.span ?? 1 } : { type: 'slot', roomId: pl.roomId, uid: pl.uid ?? -1, slot: pl.slot ?? 0 });
+  for (const p of back) if (s.rooms[was[p.artId].roomId]) setPiece(p.artId, spot(was[p.artId]));
+  for (const [p, pl] of rest) setPiece(p.artId, spot(pl));
+}
+/** use this room for the show, or stop using it */
+export function setShowRoom(roomId: string) {
+  const s = S(), w = s.show;
+  if (w?.phase !== 'prepare' || s.rooms[roomId]?.purpose !== 'exhibit') return;
+  if (w.rooms.includes(roomId)) { if (w.brief.rooms > 1) w.rooms = w.rooms.filter(id => id !== roomId); }
+  else w.rooms = [...w.rooms.slice(w.rooms.length >= w.brief.rooms ? 1 : 0), roomId];
+  bumpLayout();
+}
+export const POSTER_DAYS = OPEN_DAYS;
+export const posterCost = () => marketingCost(stats());
+export function openShow(door: Show['door'], posters: boolean): boolean {
+  const s = S(), w = s.show;
+  if (w?.phase !== 'prepare' || !judgeShow(s, w).ready) return false;
+  if (posters && s.marketingDays <= 0) { if (!spend(posterCost())) return false; s.marketingDays = POSTER_DAYS; }
+  w.phase = 'open'; w.door = door; w.opens = s.day; w.ends = s.day + OPEN_DAYS;
+  news('good', `“${w.brief.title}” is open.`, false);
+  cheer({ icon: w.brief.icon, title: 'The doors are open!', text: `“${w.brief.title}” runs for ${OPEN_DAYS} days` });
+  bumpLayout();
+  return true;
+}
+/** two more days, once: people grumble */
+export function delayShow(): boolean {
+  const s = S(), w = s.show;
+  if (w?.phase !== 'prepare' || w.late) return false;
+  w.late = true; w.opens = s.day + 2; s.buzz = Math.max(0, s.buzz - 2);
+  bumpLayout();
+  return true;
+}
+export function callOffShow() {
+  const s = S();
+  if (s.show?.phase !== 'prepare') return;
+  news('info', `“${s.show.brief.title}” was called off.`);
+  s.show = null; s.buzz = Math.max(0, s.buzz - 3);
+  freshBriefs();
+  bumpLayout();
+}
+/** other ideas, for the asking, every three days */
+export const briefsIn = () => Math.max(0, S().briefsDay + 3 - S().day);
+export function otherBriefs(): boolean {
+  if (briefsIn() || S().show?.phase === 'prepare' || S().show?.phase === 'open') return false;
+  freshBriefs(); scheduleSave(); notify();
+  return true;
 }
 export function currentGoal() {
   const s = S();
@@ -920,7 +1053,7 @@ export function currentGoal() {
 export interface Tip {
   icon: string; text: string;
   /** where tapping it should take the player */
-  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish';
+  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish' | 'show';
   roomId?: string; staffId?: number; decorId?: string;
 }
 /** is there free wall or a free stand for any of these? */
@@ -928,7 +1061,7 @@ const spotsSomewhere = (list: OwnedPiece[]) => list.slice(0, 12).some(p => build
 let tipKey = '', tipNow: Tip | null = null;
 export function coachTip(): Tip | null {
   const s = S();
-  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}:${s.sales.length}:${s.donations.length}:${s.expeditions.length}`;
+  const key = `${getLayoutVersion()}:${s.day}:${s.ticket}:${s.level}:${s.pieces.length}:${s.sales.length}:${s.donations.length}:${s.expeditions.length}:${s.briefs.length}:${s.show?.phase ?? ''}`;
   if (key === tipKey) return tipNow;
   tipKey = key;
   return (tipNow = findTip());
@@ -952,6 +1085,7 @@ function findTip(): Tip | null {
   if (stored.length && spotsSomewhere(stored)) {
     return { icon: '📦', go: 'collection', text: stored.length === 1 ? `${art(stored[0].artId).name} is still in storage. Put it on show.` : `${stored.length} pieces are still in storage. Put them on show.` };
   }
+  if (s.briefs.length && !s.show && !s.review) return { icon: '🎭', go: 'show', text: 'Three ideas for a show are waiting. Pick one.' };
   // new art waiting to be had, the kind that will not wait first
   const back = s.expeditions.find(e => e.returnDay <= s.day);
   if (back) return { icon: '⛏️', go: 'dig', text: `The ${SITE_BY_ID[back.siteId].name} team is in place. Dig for the relic.` };
@@ -1532,17 +1666,6 @@ const EVENTS: Record<string, EventDef> = {
       return { icon: '💌', title: 'Anonymous gift', text: 'An envelope of cash arrived with a note: "Keep going."', money: nice(dayIncome() * 1.8) };
     },
   },
-  request: {
-    w: 0,
-    make: () => null,
-    choose(choice) {
-      const s = S();
-      if (!s.request) return null;
-      if (choice === 'accept') { s.request.accepted = true; toast('info', `Challenge accepted. ${s.request.who} will be watching.`); }
-      else { s.request = null; s.nextRequestDay = s.day + randInt(4, 8); }
-      return null;
-    },
-  },
 };
 
 function maybeEvent() {
@@ -1813,6 +1936,12 @@ export function needsStand(artId: string): boolean {
 
 /** put a piece on a spot: a run of wall, or a free place in a display stand */
 export function placePiece(artId: string, spot: Spot): boolean {
+  if (!setPiece(artId, spot)) return false;
+  bumpLayout();
+  checkProgress();
+  return true;
+}
+function setPiece(artId: string, spot: Spot): boolean {
   const s = S();
   const p = owned(artId);
   if (!p || !isHome(p, s.day)) return false;
@@ -1834,11 +1963,22 @@ export function placePiece(artId: string, spot: Spot): boolean {
       ok = true;
     }
   }
-  if (!ok) { p.placement = prev; dropOcc(); return false; }
+  if (!ok) p.placement = prev;
   dropOcc();
-  bumpLayout();
-  checkProgress();
+  return ok;
+}
+/** two pieces of the same size change places; if one comes from storage, the other goes there */
+export function swapPieces(artId: string, other: string): boolean {
+  const p = owned(artId), q = owned(other);
+  if (!p || !q?.placement || !isHome(p, S().day) || !canSwap(artId, other)) return false;
+  [p.placement, q.placement] = [q.placement, p.placement];
+  dropOcc(); bumpLayout(); checkProgress();
   return true;
+}
+/** is one exactly as wide, or as big, as the other? */
+export function canSwap(artId: string, other: string): boolean {
+  const a = art(artId), b = art(other);
+  return artId !== other && placementKind(a) === placementKind(b) && (placementKind(a) === 'wall' ? wallSpan(a) === wallSpan(b) : floorSize(a) === floorSize(b));
 }
 export function storePiece(artId: string) {
   const p = owned(artId);
@@ -1997,6 +2137,7 @@ export function moveBuilding(buildingId: string): boolean {
   let refund = 0;
   for (const d of s.decor) refund += Math.round((DECOR_BY_ID[d.decorId]?.cost ?? 0) / 2);
   s.decor = [];
+  if (s.show) { s.show = null; news('info', 'The show came down with the move.', false); }
   earn(refund);
   for (const p of s.pieces) p.placement = null;
   moveIn(s, buildingId);
@@ -2029,15 +2170,6 @@ export function setAutoTicket(on: boolean) {
   s.autoTicket = on;
   if (on) s.ticket = fairTicket();
   notify();
-}
-export function startMarketing(): boolean {
-  const s = S();
-  if (s.marketingDays > 0) return false;
-  if (!spend(marketingCost(stats()))) return false;
-  s.marketingDays = 7;
-  toast('good', 'Posters are up all over town for a week.');
-  notify();
-  return true;
 }
 
 /* ============================================================

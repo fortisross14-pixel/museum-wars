@@ -5,15 +5,17 @@
 import type { ReactNode } from 'react';
 import { markLesson, useBeat } from './calm';
 
-export type LessonId = 'auction' | 'charm' | 'dig' | 'build' | 'hang';
+export type LessonId = 'auction' | 'charm' | 'dig' | 'build' | 'hang' | 'gallery' | 'show';
 const LESSON_STEPS: Record<LessonId, [string, string][]> = {
   auction: [['🙋', 'Bid when it is worth it'], ['😰', 'Watch faces: sweat means nearly out'], ['🔨', 'Lead at the third knock to win']],
   charm: [['👆', 'Tap as the needle meets the green'], ['⭐', 'Gold centre is worth 2 points'], ['🎁', '5 points: yours. 3: lent for 20 days']],
   build: [['🚻', 'Pick a room: bathroom, café, gallery…'], ['🔲', 'Drag its size on the floor'], ['🚽', 'Pick its furniture, tap where it goes, press Place']],
   hang: [['🖼️', 'Pick a picture, tap a place, press Place'], ['✨', 'Neighbours with the same maker, time or tradition lift each other'], ['👑', 'With five up, one with an empty place on both sides counts ×4']],
+  gallery: [['🖼️', 'Pick a piece, tap a wall or a stand, press Place'], ['✨', 'Within a metre, the same maker, time or tradition lift each other'], ['👑', 'With five up, one with over a metre clear all round counts ×4']],
+  show: [['💡', 'Pick one of three ideas'], ['🖼️', 'Five days to hang it: any piece, any time, free'], ['📰', 'Seven days open, marked every evening, then the review']],
   dig: [['⛏️', 'Dig a square, read the number'], ['🔢', 'It is the steps to the nearest find'], ['🏺', 'Reach the relic before digs run out']],
 };
-const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'How to make a room', hang: 'How to hang a room' };
+const TITLE: Record<LessonId, string> = { auction: 'How bidding works', charm: 'How to win a donor over', dig: 'How digging works', build: 'How to make a room', hang: 'How to hang a room', gallery: 'How to hang a show', show: 'How shows work' };
 
 function AuctionDemo() {
   const i = useBeat(7, 900);
@@ -76,7 +78,17 @@ function HangDemo() {
     </div>
   );
 }
-const DEMO: Record<LessonId, () => ReactNode> = { auction: AuctionDemo, charm: CharmDemo, dig: DigDemo, build: BuildDemo, hang: HangDemo };
+function ShowDemo() {
+  const i = useBeat(6, 850);
+  return (
+    <div className="demo demo-hang demo-show">
+      {i < 2 ? ['🕰️', '🤍', '🏺'].map((e, k) => <span key={e} className={'idea-dot' + (i === 1 && k === 1 ? ' on bump' : '')}>{e}</span>)
+        : i < 4 ? [0, 1, 2].map(k => <span key={k} className={k <= i - 1 ? 'pic bump' : 'gap'} style={k <= i - 1 ? { background: ['#7fb3a6', '#5f8f9f', '#a8493a'][k] } : undefined} />)
+          : <span className="star-row big">{[0, 1, 2].map(k => <i key={k} className={k < (i - 3) * 1.5 ? 'on bump' : ''}>★</i>)}</span>}
+    </div>
+  );
+}
+const DEMO: Record<LessonId, () => ReactNode> = { auction: AuctionDemo, charm: CharmDemo, dig: DigDemo, build: BuildDemo, hang: HangDemo, gallery: HangDemo, show: ShowDemo };
 
 export function Lesson({ id, done, label = 'Got it' }: { id: LessonId; done: () => void; label?: string }) {
   const Demo = DEMO[id];

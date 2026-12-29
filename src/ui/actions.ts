@@ -59,5 +59,5 @@ export const placeFor = (decorId: string) => roomFor(DECOR_BY_ID[decorId]?.rooms
 export function enterPractice() {
   openPractice();
   const sec = building().sections[0].id;
-  setUi({ sectionId: sec, focusRoom: roomsIn(sec)[0], panel: null, selected: null, placing: null, modal: null, build: null, draft: null });
+  setUi({ sectionId: sec, focusRoom: roomsIn(sec)[0], panel: null, selected: null, placing: null, modal: null, build: null, draft: null, hang: false, links: false });
 }

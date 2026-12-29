@@ -6,12 +6,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { S, ui, setUi, toast } from '../engine/store';
 import {
-  stats, fmt, building, setTicket, startMarketing, setTheme, setFinish, setLighting,
+  stats, fmt, building, setTicket, setTheme, setFinish, setLighting,
   moveCost, autoPlace, checkProgress, setAutoTicket,
   needsStand, hireStaff, staffTrouble, staffPlace, RESEARCH_ALL, researchBlock, startResearch, fairTicket, ROLE_IDS,
 } from '../engine/game';
 import {
-  art, artValue, pieceAppeal, isHome, rankings, themeCost, marketingCost, THEME_MATCH, WING_BONUS, DECOR_BONUS, AMENITY_BONUS,
+  art, artValue, pieceAppeal, isHome, rankings, themeCost, THEME_MATCH, WING_BONUS, DECOR_BONUS, AMENITY_BONUS,
   STAR_CAP, CURATOR_BONUS, working, beat, rentedIds, SMALL_TEAM,
 } from '../engine/econ';
 import { getView } from '../three/view';
@@ -27,11 +27,12 @@ import type { League } from '../data/world';
 import type { Artifact, DecorDef, OwnedPiece, StyleId, Staffer } from '../data/types';
 import { Acquire } from './acquire';
 import { pickUp, startBuild } from './actions';
+import { Shows } from './shows';
 import { RoomHead, ServiceState } from './builder';
 import { ArtThumb, DecorThumb, RarityTag, StyleTag, Stars, Bar } from './common';
 
 const TITLES: Record<string, string> = {
-  collection: 'Collection', decor: 'Decorate', acquire: 'Get new art', museum: 'Museum', rank: 'Rankings', room: 'Room',
+  collection: 'Collection', decor: 'Decorate', acquire: 'Get new art', museum: 'Museum', show: 'Shows', room: 'Room',
 };
 
 export function Panel() {
@@ -47,7 +48,7 @@ export function Panel() {
         {id === 'decor' && <Decorate key={ui.focusRoom + s.rooms[ui.focusRoom]?.purpose} />}
         {id === 'acquire' && <Acquire key={ui.tab ?? ''} />}
         {id === 'museum' && <Museum />}
-        {id === 'rank' && <Rankings />}
+        {id === 'show' && <Shows />}
         {id === 'room' && <RoomSettings />}
       </div>
     </div>
@@ -364,10 +365,12 @@ function RoomSettings() {
       <div className="breakdown">
         <div><span>🧹 Cleanliness</span><b className={q.dirt > 0.4 ? 'bad-text' : ''}>{q.dirt < 0.15 ? 'Spotless' : q.dirt < 0.4 ? 'A bit grubby' : 'Dirty'}</b></div>
         <div><span>🛡 Security</span><b className={q.security < 0.6 ? 'bad-text' : ''}>{q.security >= 1 ? 'Well watched' : q.security >= 0.6 ? 'Thinly watched' : 'Unwatched'}</b></div>
+        {q.pieces > 1 && <div><span>✨ Hanging</span><b className={q.hung > 1.005 ? 'good-text' : ''}>{q.hang.ties.length} link{q.hang.ties.length === 1 ? '' : 's'}{q.hang.centre ? ' · 👑' : ''} · {q.hung >= 1 ? '+' : '−'}{Math.abs(Math.round((q.hung - 1) * 100))}% appeal</b></div>}
         {q.pieces > 0 && <div><span>💰 On show here</span><b>{fmt(q.value)}</b></div>}
         {q.curated && <div><span>🎓 Curated</span><b className="good-text">+{Math.round((CURATOR_BONUS - 1) * 100)}% appeal</b></div>}
         {here.length > 0 && <div><span>Assigned here</span><b>{here.map(m => m.name).join(', ')}</b></div>}
       </div>
+      {q.pieces > 1 && <button className={'toggle' + (ui.links ? ' on' : '')} onClick={() => { setUi({ links: !ui.links }); if (!ui.links) return; getView()?.focus(roomId); if (window.innerWidth < 900) setUi({ panel: null }); }}><i />Show what the pieces have in common</button>}
       {q.watchNeed > 1.05 && (
         <div className={'note' + (q.security >= 1 ? ' good' : '')}>
           {q.security >= 1 ? 'Valuable pieces, and well enough guarded for them.'
@@ -378,6 +381,7 @@ function RoomSettings() {
       {more && (
         <div className="breakdown">
           <div><span>Art on show (rarity, theme, condition)</span><b>{Math.round(q.base)}</b></div>
+          <div><span>Hanging: {q.hang.ties.length} links{q.hang.centre ? ` and “${art(q.hang.centre).name}” as the centrepiece` : ', no centrepiece'}</span><b>×{q.hung.toFixed(2)}</b></div>
           <div><span>Decoration bonus</span><b>+{Math.round(q.decor * DECOR_BONUS * 100)}%</b></div>
           <div><span>Amenities bonus</span><b>+{Math.round(q.amenity * AMENITY_BONUS * 100)}%</b></div>
           {q.wing > 1 && <div><span>Themed {section.kind}</span><b>×{WING_BONUS}</b></div>}
@@ -446,9 +450,9 @@ const BuildHere = () => <button className="btn wide" onClick={() => startBuild()
 /* ------------------------------------------------------------
    MUSEUM
    ------------------------------------------------------------ */
-type MuseumTab = 'money' | 'staff' | 'research' | 'rooms' | 'move' | 'news';
+type MuseumTab = 'money' | 'staff' | 'research' | 'rooms' | 'move' | 'news' | 'rank';
 function Museum() {
-  const all: [MuseumTab, string][] = [['money', 'Money'], ['staff', 'Staff'], ['research', 'Research'], ['rooms', 'Rooms'], ['move', 'Move'], ['news', 'News']];
+  const all: [MuseumTab, string][] = [['money', 'Money'], ['staff', 'Staff'], ['research', 'Research'], ['rooms', 'Rooms'], ['move', 'Move'], ['news', 'News'], ['rank', 'Rankings']];
   const scenario = S().mode === 'scenario';
   const tabs = all.filter(t => !(scenario && t[0] === 'move'));
   const [tab, setTab] = useState<MuseumTab>(() => tabs.some(t => t[0] === ui.tab) ? ui.tab as MuseumTab : 'money');
@@ -461,6 +465,7 @@ function Museum() {
       {tab === 'rooms' && <Rooms />}
       {tab === 'move' && <Locations />}
       {tab === 'news' && <News />}
+      {tab === 'rank' && <Rankings />}
     </>
   );
 }
@@ -647,9 +652,7 @@ function Money() {
             <div className="small muted">{st.buzzTarget > s.buzz + 3 ? 'Rising' : st.buzzTarget < s.buzz - 3 ? 'Falling' : 'Steady'} · nicer rooms and fair prices raise it</div>
           </div>
         </div>
-        <button className="btn wide" disabled={s.marketingDays > 0 || s.money < marketingCost(st)} onClick={startMarketing}>
-          {s.marketingDays > 0 ? `Posters up · ${s.marketingDays} days left` : `Poster campaign · ${fmt(marketingCost(st))} · +30% visitors for a week`}
-        </button>
+        <div className="small muted">{s.marketingDays > 0 ? `Posters up for ${s.marketingDays} more day${s.marketingDays === 1 ? '' : 's'}: +30% visitors.` : 'Posters go up with a show: choose them on opening day.'}</div>
       </div>
       <div className="card">
         <h3>Last 7 days</h3>

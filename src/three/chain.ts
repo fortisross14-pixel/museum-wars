@@ -36,14 +36,14 @@ const FRAME = (() => {
   s.holes.push(hole);
   return new THREE.ShapeGeometry(s);
 })();
-const cords: Record<LinkKind, THREE.MeshBasicMaterial> = {
+export const cords: Record<LinkKind, THREE.MeshBasicMaterial> = {
   maker: new THREE.MeshBasicMaterial({ color: LINK_LOOK.maker.color, toneMapped: false }),
   era: new THREE.MeshBasicMaterial({ color: LINK_LOOK.era.color, toneMapped: false }),
   tradition: new THREE.MeshBasicMaterial({ color: LINK_LOOK.tradition.color, toneMapped: false }),
 };
 
 /** a coloured pill with a few characters in it, always facing the viewer */
-function pill(text: string, color: string, tall: number): THREE.Sprite {
+export function pill(text: string, color: string, tall: number): THREE.Sprite {
   const c = document.createElement('canvas'), g = c.getContext('2d')!, font = '800 60px system-ui, sans-serif';
   g.font = font;
   const w = Math.ceil(g.measureText(text).width) + 56;

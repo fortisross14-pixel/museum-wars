@@ -18,7 +18,7 @@ export function levelFor(prestige: number): number {
 
 /** what each level unlocks, shown on level-up */
 export const LEVEL_UNLOCKS: Record<number, string[]> = {
-  2: ['Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'New room: bathroom'],
+  2: ['Shows: pick an idea, hang it, read the review', 'Themed rooms: matching pieces earn +50%', 'Rent pieces out to other museums', 'Hire janitors and guards', 'New room: bathroom'],
   3: ['Expeditions', 'The County Saleroom', 'New rooms: gift shop, staff room and research room', 'Researchers, who find better furniture for every room', 'Island cases', 'Security cameras'],
   4: ['The Artists\u2019 Loft', 'New rooms: café and workshop', 'Curators and restorers', 'Whole-floor themes'],
   5: ['Garden Square House', 'Harringate & Cole auctioneers', 'Alarm systems'],

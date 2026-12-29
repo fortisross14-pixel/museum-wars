@@ -2,8 +2,6 @@
    TYPES — shared by data, engine, 3D view and UI.
    ============================================================ */
 
-import type { Objective } from './scenarios';
-
 /* --- art catalogue ------------------------------------------ */
 export type ArtType = 'Painting' | 'Sculpture' | 'Manuscript' | 'Object';
 
@@ -206,6 +204,8 @@ export interface DonationOffer {
   mood: string;           // flavour archetype id
   artId: string;
   expiresDay: number;
+  /** they heard what the show was missing */
+  forShow?: true;
 }
 
 export interface LoanRequest {
@@ -277,15 +277,57 @@ export interface Staffer {
   sentDay?: number;
 }
 
-export interface SideRequest {
-  who: string;
-  icon: string;
-  text: string;
-  objective: Objective;
-  deadline: number;               // last day it can be met
-  reward: { money?: number; buzz?: number };
-  /** the player took the challenge on */
-  accepted?: boolean;
+/** one thing a brief asks of a show */
+export type Want =
+  | { type: 'link'; kind?: 'maker' | 'era' | 'tradition'; n: number }
+  | { type: 'worlds' | 'stands' | 'walls' | 'fresh'; n: number }
+  | { type: 'only'; style: StyleId }
+  | { type: 'centre'; style?: StyleId }
+  | { type: 'pieces'; style: StyleId; n: number }
+  | { type: 'span' | 'ages'; years: number }
+  | { type: 'few'; max: number; each?: boolean }
+  | { type: 'each' };
+/** what someone in town would like to see */
+export interface Brief {
+  key: string; icon: string; title: string;
+  who: string; say: string;
+  rooms: number;
+  wants: Want[];
+  /** paid in full for three stars */
+  money: number;
+  /** it asked for something the collection did not have */
+  stretch: boolean;
+}
+export interface Show {
+  brief: Brief;
+  rooms: string[];
+  phase: 'prepare' | 'open' | 'held';
+  /** the day the doors open, and the day it comes down */
+  opens: number; ends: number;
+  /** the opening has been put off once */
+  late?: boolean;
+  door: 'usual' | 'all' | 'private';
+  /** sums over the evenings so far: marks, each want, the hanging */
+  evenings: number; marks: number; kept: number[]; hung: number;
+  visitors: number; takings: number;
+  /** where everything hung when the idea was picked, to put it back afterwards */
+  before: Record<string, Placement>;
+}
+export interface ShowResult {
+  key: string; icon: string; title: string; day: number;
+  stars: number; score: number; visitors: number;
+}
+/** the review waiting to be read */
+export interface Review extends ShowResult {
+  who: string; takings: number;
+  wants: { text: string; k: number }[];
+  hang: number;
+  door: Show['door'];
+  star: string | null;            // the centrepiece
+  line: string;
+  money: number; buzz: number;
+  guest?: { donor: string; artId: string };
+  best: boolean;
 }
 
 export interface GameState {
@@ -339,9 +381,15 @@ export interface GameState {
   scenarioId: string | null;
   /** scenario bookkeeping: stars earned, ticked objectives of the current star, running counters */
   sc: { star: number; done: number[]; counters: Record<string, number>; seen: boolean; starDays: number[] };
-  /** a timed side request from someone in town (both modes) */
-  request: SideRequest | null;
-  nextRequestDay: number;
+  /** the show being prepared, open, or held over; the ideas for the next one; the ones there have been */
+  show: Show | null;
+  briefs: Brief[];
+  briefsDay: number;
+  shows: ShowResult[];
+  review: Review | null;
+  /** last show's centrepieces, and every piece that has been in a show */
+  tired: string[];
+  shownIds: string[];
   level: number;                  // last level announced
   lastEventDay: number;
   goalsDone: string[];

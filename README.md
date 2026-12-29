@@ -14,6 +14,7 @@ objects; end with a palace that out-ranks the Louvre.
 - **Research** better furniture for every kind of room, period settings for themed rooms, and better ways to run the museum.
 - **Decide**: visitors, donors, buyers and shadier callers turn up with offers that branch on your answer.
 - **Get art** at auctions, from donors, on expeditions (each a minigame with a short picture lesson), and now and then from an event. One page shows what is open now, the odds and the cost.
+- **Put on shows**: pick one of three ideas, hang it from everything you own in five days, choose who may come in, and read the review a week later. What hangs next to what counts in every gallery.
 - **Practise hanging**: a room with twelve pictures and eight places, no money and no clock. Neighbours that share a maker, a time or a tradition lift each other, and one piece given space becomes the centrepiece (`src/engine/hang.ts`). For now this rule applies only there.
 - **Guard** it: late-game masterpieces cost tens of millions, and the more a room's art is worth the more watching it needs (guards, cameras, alarms, a security office). Thieves case the place, break in, and leave ransom notes.
 - **Climb** the city, national and world rankings.

@@ -12,6 +12,9 @@ import type { LevelReq } from '../data/world';
 import { floorSize, rarityIndex } from '../data/styles';
 import { SCENARIO_BY_ID } from '../data/scenarios';
 import { roomGeo, roomsIn, lotInfo } from './layout';
+import { hangFactor, judgeRoom } from './gallery';
+import type { RoomHang } from './gallery';
+import { showCrowd } from './shows';
 
 /* --- per-piece numbers ----------------------------------------- */
 function hash(id: string): number {
@@ -19,6 +22,7 @@ function hash(id: string): number {
   for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
   return (h >>> 0) / 4294967296;
 }
+
 const nice = (n: number) => {
   if (n < 1000) return Math.round(n / 10) * 10;
   if (n < 20000) return Math.round(n / 50) * 50;
@@ -82,6 +86,8 @@ export interface RoomStats {
   amenity: number; comfort: number; hygiene: number; clean: number; space: number;
   wing: number;             // wing/floor theme bonus
   curated: boolean;         // a curator looks after this room
+  /** how the pieces hang together, and what that does to the appeal */
+  hang: RoomHang; hung: number;
   appeal: number;
   units: number;            // how much art is up, in wall and floor units
   unitsWanted: number;      // how much it takes to fill the room
@@ -183,7 +189,8 @@ export function roomStats(s: GameState, roomId: string, wing = 1, leasedTiles = 
   const space = Math.min(1, Math.max(0, (free - 0.45) / 0.3));
   const amenity = 0.3 * comfort + 0.2 * hygiene + 0.3 * clean + 0.2 * space;
 
-  const appeal = base * (1 + DECOR_BONUS * decor + AMENITY_BONUS * amenity) * wing;
+  const hang = judgeRoom(s, roomId), hung = hangFactor(hang);
+  const appeal = base * (1 + DECOR_BONUS * decor + AMENITY_BONUS * amenity) * wing * hung;
   const wanted = unitsWanted(tiles);
   const artStars = 3 * Math.min(1, units / wanted);
   const bonusStars = Math.min(artStars, decor + amenity);
@@ -204,7 +211,7 @@ export function roomStats(s: GameState, roomId: string, wing = 1, leasedTiles = 
   const service = works && use.id !== 'exhibit' ? (0.55 * gear + 0.25 * furnishing + 0.2 * finish) * (1 - 0.4 * dirt) : 0;
   return {
     roomId, purpose: rs.purpose, works, missing, service, gear, tiles, pieces, matching, base, decor, furnishing, finish, amenity, comfort, hygiene, clean, space, wing,
-    curated: false, appeal, units, unitsWanted: wanted, artStars, bonusStars, cap, best,
+    curated: false, hang, hung, appeal, units, unitsWanted: wanted, artStars, bonusStars, cap, best,
     oneStyle: pieces > 0 && !mixed ? oneStyle : null,
     quality: total / 5, stars: Math.floor(total * 2 + 1e-9) / 2, dirt, security: 1,
     value, watchNeed: watchNeed(value), devices,
@@ -310,7 +317,7 @@ let cache: { key: string; stats: MuseumStats } | null = null;
 export function museumStats(s: GameState, layoutVersion: number): MuseumStats {
   let dirt = 0;
   for (const r of Object.values(s.rooms)) dirt += Math.round((r.dirt ?? 0) * 40);
-  const key = [layoutVersion, s.day, s.ticket, Math.round(s.buzz * 4), s.marketingDays > 0 ? 1 : 0, s.buildingId, s.level, dirt,
+  const key = [layoutVersion, s.day, s.ticket, Math.round(s.buzz * 4), s.marketingDays > 0 ? 1 : 0, s.show ? s.show.brief.key + s.show.phase + s.show.door + s.show.rooms.join() + s.show.opens : '', s.buildingId, s.level, dirt,
     s.research.done.length,
     s.staffers.map(m => `${m.id}:${m.rooms.join(',')}:${m.at ?? ''}:${Math.round(m.morale / 4)}`).join(';')].join('|');
   if (cache && cache.key === key) return cache.stats;
@@ -410,7 +417,7 @@ export function computeStats(s: GameState): MuseumStats {
   const r = s.ticket / fair;
   const priceFactor = Math.max(0, 1.5 - 0.5 * Math.pow(r, 1.5));
   const buzzMult = 0.75 + 0.0075 * s.buzz;
-  const marketing = s.marketingDays > 0 ? 1.3 : 1;
+  const marketing = s.marketingDays > 0 ? 1.3 : 1, showing = showCrowd(s);
   // a couple of objects is a curiosity; it takes a handful before people make the trip
   const sizeFactor = Math.min(1, 0.3 + 0.7 * displayed / FULL_SHOW);
 
@@ -431,7 +438,7 @@ export function computeStats(s: GameState): MuseumStats {
   const draw = (p: Purpose, most: number) => most * Math.max(service[p] ?? 0, has[PURPOSES[p].retired ?? ''] ? 0.75 : 0);
   const services = 1 + draw('restroom', 0.05) + draw('cafe', 0.05) + draw('learning', 0.06) + draw('activities', 0.08) + (done('crowds') ? 0.06 : 0);
   const visitors = appeal <= 0 ? 0
-    : VISITOR_K * Math.pow(appeal, 0.7) * b.footfall * buzzMult * priceFactor * marketing * sizeFactor * services;
+    : VISITOR_K * Math.pow(appeal, 0.7) * b.footfall * buzzMult * priceFactor * marketing * showing * sizeFactor * services;
 
   let condSum = 0, worn = 0;
   for (const p of s.pieces) { const c = p.cond ?? 100; condSum += c; if (c < 60) worn++; }

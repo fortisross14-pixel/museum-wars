@@ -5,14 +5,14 @@
    Where it cannot go it shows red, and `ui.aim` says why.
    ============================================================ */
 import * as THREE from 'three';
-import type { DecorDef, SectionDef, Side } from '../data/types';
+import type { DecorDef, Placement, SectionDef, Side } from '../data/types';
 import { DECOR_BY_ID, slotOffsets } from '../data/decor';
 import { placementKind, wallSpan, floorSize } from '../data/styles';
 import { S, ui, setUi } from '../engine/store';
 import type { Placing } from '../engine/store';
-import { dims, floorSpots, footCenter, fmt, slotSpots, tryFloor, tryWall, wallSpots } from '../engine/game';
+import { canSwap, dims, floorSpots, footCenter, fmt, slotSpots, tryFloor, tryWall, wallSpots } from '../engine/game';
 import type { Spot } from '../engine/game';
-import { art } from '../engine/econ';
+import { art, isHome } from '../engine/econ';
 import { CELL, alongX, roomAt, roomGeo, roomsIn, wallAt } from '../engine/layout';
 import { buildArtObject, buildWallArt } from './models';
 import { STAND_TOP, buildFurniture } from './furniture';
@@ -33,6 +33,7 @@ export interface HandHost {
   scaleFor(o: THREE.Object3D, artId: string, span: number): void;
   /** the thing as it stands in the museum, while it is being moved */
   standing(uid: number): THREE.Object3D | undefined;
+  hung(artId: string): THREE.Object3D | undefined;
 }
 
 const flat = (color: number, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
@@ -83,6 +84,10 @@ export class Hand {
   /** the middle of where it is, on the floor or along the wall */
   private at: THREE.Vector3 | null = null;
   private hidden: THREE.Object3D | null = null;
+  /** pieces out of sight while it is shown how things would be */
+  private veiled: THREE.Object3D[] = [];
+  /** the piece it would change places with */
+  swap: string | null = null;
   private pulse = 0;
   private grab: Point | null = null;
   /** taken hold of from beside it, not on it */
@@ -101,7 +106,9 @@ export class Hand {
     this.model = null; this.worn.clear(); this.at = null; this.spot = null; this.ok = false; this.key = ''; this.grab = null;
     this.plate.clear(); this.marks.clear(); this.dropGuide();
     if (this.hidden) { this.hidden.visible = true; this.hidden = null; }
+    this.unveil(); this.swap = null;
   }
+  private unveil() { for (const o of this.veiled) o.visible = true; this.veiled = []; }
   private dropGuide() {
     this.guide.traverse(o => {
       if (o.userData.ownGeo) (o as THREE.Mesh).geometry.dispose();
@@ -163,6 +170,17 @@ export class Hand {
     const here = all.filter(p => p.roomId === ui.focusRoom);
     return here.length ? here : all;
   }
+  /** places taken by a piece of just this size: it can change places with that one */
+  private swaps(): { sp: Spot; id: string }[] {
+    const held = this.pl?.artId, s = S();
+    if (!held || practice()) return [];
+    return s.pieces.flatMap(p => {
+      const pl = p.placement;
+      if (!pl || s.rooms[pl.roomId]?.section !== ui.sectionId || !isHome(p, s.day) || !canSwap(held, p.artId)) return [];
+      if (pl.kind === 'wall') return this.host.wallUp(pl.roomId, pl.x, pl.z, pl.side!) ? [{ id: p.artId, sp: { type: 'wall', roomId: pl.roomId, x: pl.x, z: pl.z, side: pl.side!, span: pl.span ?? 1 } as Spot }] : [];
+      return [{ id: p.artId, sp: { type: 'slot', roomId: pl.roomId, uid: pl.uid!, slot: pl.slot! } as Spot }];
+    });
+  }
   private middle(sp: Spot): Point {
     if (sp.type === 'floor') return { x: sp.x + sp.w / 2, z: sp.z + sp.d / 2 };
     const v = this.posed(sp).position;
@@ -174,6 +192,12 @@ export class Hand {
     if (p) {
       const own = p.row.indexOf(this.pl?.artId ?? ''), gap = p.row.indexOf(null);
       this.put(this.free()[own >= 0 ? own : Math.max(0, gap)], null);
+      return;
+    }
+    // a piece already on show starts from where it is
+    const own = this.pl?.what === 'art' ? S().pieces.find(p => p.artId === this.pl!.artId)?.placement : null;
+    if (own && !this.at && S().rooms[own.roomId]?.section === ui.sectionId && (own.kind !== 'wall' || this.host.wallUp(own.roomId, own.x, own.z, own.side!))) {
+      this.put(own.kind === 'wall' ? { type: 'wall', roomId: own.roomId, x: own.x, z: own.z, side: own.side!, span: own.span ?? 1 } : { type: 'slot', roomId: own.roomId, uid: own.uid!, slot: own.slot! }, null);
       return;
     }
     const from = this.at;
@@ -235,6 +259,10 @@ export class Hand {
     // the cell on the room's side of the wall
     const line = ax ? snap(p.z) - (side === 'S' ? CELL : 0) : snap(p.x) - (side === 'E' ? CELL : 0);
     const start = snap((ax ? p.x : p.z) - this.span / 2);
+    // right on a picture of the same width: the two change places
+    const on = this.swaps().find(q => q.sp.type === 'wall' && q.sp.roomId === roomId && q.sp.side === side && (ax ? q.sp.z : q.sp.x) === line
+      && (ax ? p.x : p.z) > (ax ? q.sp.x : q.sp.z) + 0.12 && (ax ? p.x : p.z) < (ax ? q.sp.x : q.sp.z) + q.sp.span - 0.12);
+    if (on) { this.put(on.sp, null, on.id); return; }
     let first: { sp: Spot; why: string | null } | null = null;
     for (const n of [0, 1, -1, 2, -2]) {
       const v = start + n * CELL, x = ax ? v : line, z = ax ? line : v;
@@ -255,12 +283,12 @@ export class Hand {
       if (hit) { this.wallTo(hit.roomId, hit.side, hit.at); return null; }
       if (this.grab) return null;
     }
-    let best: Spot | null = null, bestD = this.kind === 'slot' ? 60 : 90;
-    for (const sp of this.free()) {
+    let best: Spot | null = null, bestD = this.kind === 'slot' ? 60 : 90, other: string | undefined;
+    for (const { sp, id } of [...this.free().map(q => ({ sp: q, id: undefined })), ...(this.kind === 'slot' ? this.swaps() : [])]) {
       const q = this.host.screen(this.posed(sp).position), d = Math.hypot(q.x - e.clientX, q.y - e.clientY);
-      if (d < bestD) { bestD = d; best = sp; }
+      if (d < bestD) { bestD = d; best = sp; other = id; }
     }
-    if (best) { this.put(best, null); return null; }
+    if (best) { this.put(best, null, other); return null; }
     if (practice()) return null;
     const sec = this.host.section(), room = ground && sec ? roomAt(sec, Math.floor(ground.x / CELL) * CELL, Math.floor(ground.z / CELL) * CELL) : null;
     return room && room !== ui.focusRoom ? room : null;
@@ -305,8 +333,10 @@ export class Hand {
     }
     return out;
   }
-  private put(sp: Spot, why: string | null) {
-    this.spot = sp; this.ok = !why;
+  private put(sp: Spot, why: string | null, swap: string | null = null) {
+    this.spot = sp; this.ok = !why; this.swap = swap;
+    this.unveil();
+    if (this.pl?.artId && !practice()) for (const id of [this.pl.artId, swap]) { const o = id && this.host.hung(id); if (o && o.visible) { o.visible = false; this.veiled.push(o); } }
     const m = this.model;
     if (!m) return;
     m.visible = true;
@@ -340,9 +370,17 @@ export class Hand {
     if (!practice() || sp?.type !== 'wall') return undefined;
     return this.free().findIndex(q => q.type === 'wall' && q.side === sp.side && q.x === sp.x && q.z === sp.z);
   }
+  /** the place it is at, as the museum would write it down */
+  private placed(): Placement | undefined {
+    const sp = this.spot;
+    if (this.pl?.what !== 'art' || !sp || practice()) return undefined;
+    if (sp.type === 'wall') return { roomId: sp.roomId, kind: 'wall', x: sp.x, z: sp.z, side: sp.side, span: sp.span };
+    const d = sp.type === 'slot' ? S().decor.find(q => q.uid === sp.uid) : undefined;
+    return d && sp.type === 'slot' ? { roomId: sp.roomId, kind: 'slot', x: d.placement.x, z: d.placement.z, uid: sp.uid, slot: sp.slot } : undefined;
+  }
   private say(why: string | null) {
-    const now = this.pl && this.pl.what !== 'staff' ? { ok: this.ok, why, room: this.spot?.roomId ?? null, place: this.place() } : null, was = ui.aim;
-    if (was?.ok === now?.ok && was?.why === now?.why && was?.room === now?.room && was?.place === now?.place) return;
+    const now = this.pl && this.pl.what !== 'staff' ? { ok: this.ok, why, room: this.spot?.roomId ?? null, place: this.place(), at: this.ok ? this.placed() : undefined, swap: this.swap ?? undefined } : null, was = ui.aim;
+    if (was?.ok === now?.ok && was?.why === now?.why && was?.room === now?.room && was?.place === now?.place && was?.swap === now?.swap && JSON.stringify(was?.at) === JSON.stringify(now?.at)) return;
     setUi({ aim: now });
   }
   /** the grid on the floor and the clear ground in front of doorways, or the free places on stands */

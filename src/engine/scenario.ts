@@ -1,8 +1,8 @@
 /* ============================================================
-   SCENARIO RULES — judging objectives, stars and side requests
+   SCENARIO RULES — judging objectives and stars
    against the live game.
    ============================================================ */
-import type { GameState, SideRequest } from '../data/types';
+import type { GameState } from '../data/types';
 import type { Objective, ScenarioDef, StarDef, Rules } from '../data/scenarios';
 import { SCENARIO_BY_ID } from '../data/scenarios';
 import { STYLES, RARITY_BANDS, rarityIndex } from '../data/styles';
@@ -11,7 +11,7 @@ import { BUILDING_BY_ID } from '../data/buildings';
 import { DECOR_BY_ID } from '../data/decor';
 import type { MuseumStats } from './econ';
 import { roomsIn } from './layout';
-import { art, isHome, rankings, nice } from './econ';
+import { art, isHome, rankings } from './econ';
 
 export interface ObjectiveView { text: string; progress: number; now: string; done: boolean; }
 
@@ -183,55 +183,4 @@ export function objectiveViews(s: GameState, st: MuseumStats): ObjectiveView[] {
     const done = s.sc.done.includes(i);
     return { text: j.text, now: j.now, progress: done ? 1 : Math.max(0, Math.min(1, j.progress)), done };
   });
-}
-
-/* ------------------------------------------------------------
-   SIDE REQUESTS — someone in town sets a small, timed challenge
-   ------------------------------------------------------------ */
-export function makeRequest(s: GameState, st: MuseumStats): SideRequest | null {
-  const dayIncome = Math.max(60, st.visitors * (s.ticket + st.donationPer + st.shopPer));
-  const cash = (days: number) => nice(dayIncome * days);
-  const best = Math.max(0, ...Object.values(st.rooms).map(r => r.stars));
-  const week = weekVisitors(s);
-  const pool: SideRequest[] = [];
-  // only when some room's best piece allows another half star
-  if (best < 5 && Object.values(st.rooms).some(r => r.cap >= best + 0.5)) pool.push({
-    who: 'The critic', icon: '🧐', deadline: s.day + 6,
-    text: `"I shall call again within the week. Show me a room worth ${starText(best + 0.5)}."`,
-    objective: { type: 'roomStars', stars: best + 0.5 }, reward: { buzz: 12, money: cash(1) },
-  });
-  if (week > 20) pool.push({
-    who: 'The school board', icon: '🚌', deadline: s.day + 7,
-    text: 'They will send every class in the district, if you can show you cope with crowds.',
-    objective: { type: 'visitorsWeek', count: Math.ceil(week * 1.3 / 10) * 10 }, reward: { money: cash(3) },
-  });
-  pool.push({
-    who: 'A collector', icon: '🎩', deadline: s.day + 6,
-    text: '"A little thin, is it not? Put three more pieces on show and I shall make it worth your while."',
-    objective: { type: 'displayed', count: st.displayed + 3 }, reward: { money: cash(2.5) },
-  });
-  pool.push({
-    who: 'Bram the caretaker', icon: '🧹', deadline: s.day + 5,
-    text: '"Place wants cheering up. A few more nice things about, that is all I am saying."',
-    objective: { type: 'decor', count: decorCount(s) + 3 }, reward: { buzz: 8, money: cash(1) },
-  });
-  if (st.prestige > 50) pool.push({
-    who: 'Maple Street Gallery', icon: '💌', deadline: s.day + 8,
-    text: '"We wager you cannot grow your reputation by a fifth before next week."',
-    objective: { type: 'prestige', amount: Math.ceil(st.prestige * 1.2) }, reward: { money: cash(4) },
-  });
-  if (s.buzz < 85) pool.push({
-    who: 'The Courier', icon: '📰', deadline: s.day + 7,
-    text: '"Get the town talking and we will give you the front page."',
-    objective: { type: 'buzz', amount: Math.min(95, Math.round(s.buzz + 8)) }, reward: { money: cash(2), buzz: 6 },
-  });
-  // skip anything that is already true
-  const open = pool.filter(r => !judgeRaw(r.objective, s, st).met);
-  return open.length ? open[Math.floor(Math.random() * open.length)] : null;
-}
-export function requestView(s: GameState, st: MuseumStats): (ObjectiveView & { daysLeft: number }) | null {
-  const r = s.request;
-  if (!r) return null;
-  const j = judge(r.objective, s, st);
-  return { text: j.text, now: j.now, progress: Math.max(0, Math.min(1, j.progress)), done: j.met, daysLeft: r.deadline - s.day + 1 };
 }

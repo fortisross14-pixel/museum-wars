@@ -67,7 +67,7 @@ export const GOALS: Goal[] = [
     reward: 800, done: s => count(s, 'loansOut') >= 1 },
   { id: 'lvl4', text: 'Reach level 4', hint: 'The museum will need a gift shop and a staff room.',
     reward: 1500, done: s => s.level >= 4 },
-  { id: 'beat2', text: 'Overtake Maple Street Gallery', hint: 'Check Rankings to see how far ahead they are.',
+  { id: 'beat2', text: 'Overtake Maple Street Gallery', hint: 'Look under Museum, Rankings to see how far ahead they are.',
     reward: 1500, done: (s, st) => beats(s, st, 'c2') },
   { id: 'move', text: 'Move to a bigger building', hint: 'Museum → Locations. Mind the rent!',
     reward: 5000, done: s => count(s, 'moves') >= 1 },

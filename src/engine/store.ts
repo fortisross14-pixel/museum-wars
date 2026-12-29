@@ -4,7 +4,7 @@
    re-renders from a version counter; the 3D view watches
    layoutVersion to know when to rebuild meshes.
    ============================================================ */
-import type { Purpose, GameState, Toast } from '../data/types';
+import type { Placement, Purpose, GameState, Toast } from '../data/types';
 import { planFor, replan } from './layout';
 import { onVault, writeFile, readFile, allFiles, flushAndCheck, closing, mergeWith } from './vault';
 
@@ -188,22 +188,31 @@ export type Modal =
   | { type: 'dig'; expId: number }
   | { type: 'settings' }
   | { type: 'level' }
+  /** opening day: who may come in */
+  | { type: 'opening' }
   | { type: 'needStand'; artId: string }
   /** a new piece arrives: unwrap it with some ceremony */
   | { type: 'reveal'; artId: string; how: RevealHow }
   | { type: 'move'; buildingId: string };
 
 export const ui = {
-  panel: null as string | null,       // 'collection' | 'decor' | 'acquire' | 'museum' | 'rank' | 'room'
+  panel: null as string | null,       // 'collection' | 'decor' | 'acquire' | 'museum' | 'show' | 'room'
   /** which tab a panel should open on, when something sends the player there */
   tab: null as string | null,
   sectionId: '',
   focusRoom: '',
   placing: null as Placing | null,
   /** where the thing in hand is: can it be placed there, and if not, why */
-  aim: null as { ok: boolean; why: string | null; room: string | null; /** the place on the wall, in the practice room */ place?: number } | null,
+  aim: null as { ok: boolean; why: string | null; room: string | null; /** the place on the wall, in the practice room */ place?: number;
+    /** where a piece in the hand would be, and the one it would change places with */ at?: Placement; swap?: string } | null,
   selected: null as Selection,
   modal: null as Modal,
+  /** hanging the show: the pieces laid out below, the clock stopped */
+  hang: false,
+  /** the opening day the player has looked at and put off answering */
+  dueSeen: 0,
+  /** show what the pieces in this room say to each other */
+  links: false,
   build: null as BuildTool | null,
   /** the kind of room being drawn, once one is picked */
   plan: null as Purpose | null,
@@ -212,7 +221,7 @@ export const ui = {
 };
 export function setUi(patch: Partial<typeof ui>) {
   Object.assign(ui, patch);
-  // the museum waits while you read a card or move the walls
-  fx.hold = ui.modal !== null || ui.build !== null;
+  // the museum waits while you read a card, move the walls or hang a show
+  fx.hold = ui.modal !== null || ui.build !== null || ui.hang;
   notify();
 }
