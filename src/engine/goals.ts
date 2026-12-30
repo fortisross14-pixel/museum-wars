@@ -83,6 +83,8 @@ export const GOALS: Goal[] = [
     reward: 25000, done: s => s.level >= 6 },
   { id: 'city', text: 'Become the top museum in your city', hint: 'The Imperial City Museum is the one to beat.',
     reward: 150000, done: (s, st) => beats(s, st, 'c6') },
+  { id: 'hall', text: 'Open a hall in a wing of your own', hint: 'In the Grand Palace, pick Your Wing and tap the lawn by the gate.',
+    reward: 2000000, done: s => count(s, 'halls') >= 1 },
   { id: 'nation', text: 'Become the top museum in the nation', hint: 'Five national museums stand in your way.',
     reward: 1000000, done: (s, st) => beats(s, st, 'n5') },
   { id: 'world', text: 'Overtake the Louvre', hint: 'The summit.',

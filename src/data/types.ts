@@ -2,6 +2,8 @@
    TYPES — shared by data, engine, 3D view and UI.
    ============================================================ */
 
+import type { HallId } from './wing';
+
 /* --- art catalogue ------------------------------------------ */
 export type ArtType = 'Painting' | 'Sculpture' | 'Manuscript' | 'Object';
 
@@ -358,6 +360,11 @@ export interface Tour {
   was: Record<string, Placement>;
 }
 
+/** a hall on one of the plots of your own wing: open from the morning of `ready` */
+export interface Hall { kind: HallId; ready: number }
+/** a masterpiece bought from its owner, on its way */
+export interface Deal { artId: string; day: number }
+
 export interface GameState {
   version: number;
   museumName: string;
@@ -415,6 +422,9 @@ export interface GameState {
   /** the day the next rival show is announced */
   rivalNext: number;
   tour: Tour | null;
+  /** the wing beside the palace, and what has been built on it. It is yours, even after moving away. */
+  wing: { name: string; halls: Record<string, Hall> };
+  deal: Deal | null;
   /** which generation of building layouts this save was made with */
   layoutRev: number;
   /** sandbox (free play) or a campaign scenario */

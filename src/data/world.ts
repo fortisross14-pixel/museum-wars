@@ -25,7 +25,7 @@ export const LEVEL_UNLOCKS: Record<number, string[]> = {
   6: ['Dockside Warehouse', 'New rooms: learning room and security office', 'Grand expeditions'],
   7: ['The Civic Museum', 'The Belvedere Rooms', 'New room: activity room'],
   8: ['Legendary expeditions'],
-  9: ['The Grand Palace'],
+  9: ['The Grand Palace', 'Land beside it for a wing of your own'],
   10: ['You are a Wonder of the World'],
 };
 

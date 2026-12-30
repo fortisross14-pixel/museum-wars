@@ -23,7 +23,7 @@ import { judgeRoom } from '../engine/gallery';
 import { canLease, lotRent } from '../engine/build';
 import { art, isHome, beat, rentedIds, working } from '../engine/econ';
 import { ROLES } from '../data/world';
-import { roomGeo, hangY, roomAt, roomsIn, lotGeo, lotAt, lotTilesOf, edgeKind, passable, sectionBounds, sectionEntry, tkey, CELL, cellOf, SX, SZ, DX, DZ, OPP, SIDES, roomName } from '../engine/layout';
+import { roomGeo, hallOf, hangY, roomAt, roomsIn, lotGeo, lotAt, lotTilesOf, edgeKind, passable, sectionBounds, sectionEntry, tkey, CELL, cellOf, SX, SZ, DX, DZ, OPP, SIDES, roomName } from '../engine/layout';
 import type { Geo } from '../engine/layout';
 import { Builder, signSprite } from './builder';
 import { Hand } from './hand';
@@ -34,6 +34,9 @@ import { DAY, studio } from './light';
 import { GroundedMaterial, chamferBox } from './surface';
 import { floorTexture, wallTexture, lightPool, softBlob, WALL_SPAN, DADO } from './textures';
 import { buildSurroundings, stepSurroundings, texMat, BLOB_PLANE } from './surroundings';
+import { FRAME, PANE, STEEL, inlay, lawn, site, wallBars } from './plots';
+import { hallOn, hallPrice, hallsBuilt, plotOpen, siteBusy } from '../engine/wing';
+import { BUILD_DAYS, HALL_BY_ID, WING, isPlot } from '../data/wing';
 import type { Surroundings } from './surroundings';
 import { Particles } from './particles';
 
@@ -180,6 +183,8 @@ const casing = () => moulding('casing', () => [
 const AO_MAT = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
 const POOL_MAT = [0, 0.34, 0.6].map(o => new THREE.MeshBasicMaterial({ map: lightPool(), transparent: true, opacity: o, depthWrite: false, blending: THREE.AdditiveBlending }));
 const WALL_PLANE = new THREE.PlaneGeometry(1, 1);
+/** what tapping an empty space brings up: a lease, or a plot to build on */
+const offerFor = (lotId: string) => (isPlot(lotId) ? { type: 'hall' as const, lotId } : { type: 'rent' as const, lotId });
 const BRASS_MAT = new THREE.MeshStandardMaterial({ color: 0xc79a3e, roughness: 0.35, metalness: 0.7 });
 const BULB_MAT = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
 /** daylight from a window, lying across the floor */
@@ -220,11 +225,11 @@ function textSprite(lines: string[], opts: { bg?: string; fg?: string; scale?: n
   if (lines.length === 1) {
     g.font = '800 54px system-ui, sans-serif';
     if (!opts.bg) { g.lineWidth = 8; g.strokeStyle = 'rgba(40,30,20,.85)'; g.strokeText(lines[0], 128, 66); }
-    g.fillText(lines[0], 128, 66);
+    g.fillText(lines[0], 128, 66, 226);
   } else {
-    g.fillText(lines[0], 128, 46);
+    g.fillText(lines[0], 128, 46, 226);
     g.font = '700 30px system-ui, sans-serif';
-    g.fillText(lines[1], 128, 90);
+    g.fillText(lines[1], 128, 90, 226);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -270,6 +275,7 @@ export class MuseumView {
   private stood = new Map<string, string>();
   private sparkly: { o: THREE.Object3D; n: number }[] = [];
   private fountains: THREE.Object3D[] = [];
+  private cranes: THREE.Object3D[] = [];
   private leafy: { o: THREE.Object3D; phase: number }[] = [];
   private time = 0;
   private glintIn = 1;
@@ -571,7 +577,7 @@ export class MuseumView {
     const b = building();
     const e = sectionEntry(section)?.door;
     this.doorStep = e ? { x: e.x + 0.5 + DX[e.side] * 0.5, z: e.z + 0.5 + DZ[e.side] * 0.5, nx: DX[e.side], nz: DZ[e.side] } : null;
-    this.around = buildSurroundings(this.env, section, b.sections[0].id === section.id, b.ground, b.id);
+    this.around = buildSurroundings(this.env, section, b.sections[0].id === section.id || section.id === WING, b.ground, b.id);
   }
 
   private buildSection(section: SectionDef, fresh: boolean) {
@@ -585,7 +591,7 @@ export class MuseumView {
     this.pickables = [];
     this.selIndex.clear();
 
-    this.sparkly = []; this.fountains = []; this.leafy = [];
+    this.sparkly = []; this.fountains = []; this.leafy = []; this.cranes = [];
     this.drops = [];
     // ---- floors: one textured sheet for each room ----
     const ao = { p: [] as number[], c: [] as number[] };
@@ -595,6 +601,7 @@ export class MuseumView {
       ...section.lots.filter(l => !s.leased.includes(l.id)).map(l => ({ geo: lotGeo(l.id), rs: null })),
     ];
     for (const { geo, rs } of areas) {
+      if (!rs && isPlot(geo.id)) { this.buildPlot(geo); continue; }
       const fin = FLOOR_BY_ID[rs?.floor ?? ''] ?? FLOOR_BY_ID.concrete;
       const tex = rs ? floorTexture(fin.id, fin.color, fin.color2 ?? fin.color) : floorTexture('dusty', '#6b7480', '#5d6672');
       const pos: number[] = [], uv: number[] = [], nor: number[] = [];
@@ -633,6 +640,7 @@ export class MuseumView {
         this.sec.add(sign);
       }
     }
+    if (section.id === WING) for (const id of hallsBuilt(s)) { const g = lotGeo(id), m = inlay(s.wing.halls[id].kind, g.cx, g.cz); if (m) this.sec.add(m); }
     const ag = new THREE.BufferGeometry();
     ag.setAttribute('position', new THREE.Float32BufferAttribute(ao.p, 3));
     ag.setAttribute('color', new THREE.Float32BufferAttribute(ao.c, 4));
@@ -742,11 +750,32 @@ export class MuseumView {
     this.shadowDirty = true;
   }
 
+  /** a plot of your own wing that is still lawn, or a building site */
+  private buildPlot(geo: Geo) {
+    const s = S(), h = hallOn(geo.id), open = plotOpen(geo.id);
+    let sign: THREE.Sprite;
+    if (h) {
+      const left = h.ready - s.day, { group, arm } = site(geo.cx, geo.cz, 1 - left / BUILD_DAYS);
+      this.sec.add(group); this.cranes.push(arm);
+      sign = textSprite([HALL_BY_ID[h.kind].name.toUpperCase(), `opens in ${left} day${left === 1 ? '' : 's'}`], { bg: '#b8781e', scale: 4 });
+      sign.position.set(geo.cx, 2.6, geo.cz + 2.4);
+    } else {
+      this.sec.add(lawn(geo.cx, geo.cz, building().ground, open, +geo.id.slice(-1)));
+      if (!open) return;
+      sign = textSprite(['BUILD HERE', `from ${fmt(hallPrice(HALL_BY_ID.plain))}`], { bg: siteBusy() ? '#6b7480' : '#2f7d5b', scale: 3.6 });
+      sign.position.set(geo.cx, 1.1, geo.cz);
+    }
+    sign.userData.rentLot = geo.id;
+    this.sec.add(sign);
+  }
+
   /** one room's walls, merged into straight runs so a long wall is a single mesh */
   private buildWalls(section: SectionDef, geo: Geo, rs: RoomState | null, prevWall: Map<string, number>) {
     const roomId = geo.id;
     const wallColor = rs ? (WALL_BY_ID[rs.wall]?.color ?? '#e9e2d3') : '#737c88';
-    const inner = rs ? texMat(wallTexture(rs.wall in WALL_BY_ID ? rs.wall : 'plaster', wallColor), rs.way === 'dark' ? DIM : undefined) : mat(wallColor), trim = mat(rs ? TRIM : '#858e9a');
+    const hall = rs ? hallOf(S(), roomId) : null, clear = hall === 'glass', bars = hall === 'glass' || hall === 'vault' ? hall : null;
+    const outside = (x: number, z: number) => { const l = lotAt(section, x, z); return l === null || (isPlot(l) && !S().leased.includes(l)); };
+    const inner = clear ? PANE : rs ? texMat(wallTexture(rs.wall in WALL_BY_ID ? rs.wall : 'plaster', wallColor), rs.way === 'dark' ? DIM : undefined) : mat(wallColor), trim = clear ? PANE : mat(rs ? TRIM : '#858e9a');
     const dado = rs ? DADO[rs.wall] ?? 0 : 0;
     const rail = !rs ? trim : rs.wall === 'burgundy' || rs.wall === 'emerald' ? BRASS_MAT : trim;
     const own = new Set(geo.walls.map(w => w.x + ',' + w.z + ',' + w.side));
@@ -756,7 +785,7 @@ export class MuseumView {
       const along = side === 'N' || side === 'S';
       // sort edges along the wall, then cut into runs
       const edges = geo.walls.filter(w => w.side === side)
-        .map(w => ({ w, line: along ? w.z : w.x, pos: along ? w.x : w.z, ext: lotAt(section, w.x + SX[side], w.z + SZ[side]) === null }))
+        .map(w => ({ w, line: along ? w.z : w.x, pos: along ? w.x : w.z, ext: outside(w.x + SX[side], w.z + SZ[side]) }))
         .sort((a, b) => a.line - b.line || a.pos - b.pos);
       let k = 0;
       while (k < edges.length) {
@@ -790,9 +819,10 @@ export class MuseumView {
           }
           const mesh = new THREE.Mesh(wallBox(n + lo + hi, WALL_H, WALL_T), mats);
           mesh.position.set((hi - lo) / 2 * (side === 'S' ? -1 : 1), WALL_H / 2, WALL_T / 2);
-          mesh.castShadow = true; mesh.receiveShadow = true;
+          mesh.castShadow = !clear; mesh.receiveShadow = true;
           body.add(mesh);
-          detail.add(new THREE.Mesh(crown(n, dado), rail), new THREE.Mesh(skirting(n), skirtMat));
+          if (bars) { const b = new THREE.Mesh(wallBars(bars, n), clear ? FRAME : STEEL); b.castShadow = true; body.add(b); }
+          if (!clear) detail.add(new THREE.Mesh(crown(n, dado), rail), new THREE.Mesh(skirting(n), skirtMat));
         } else {
           const door = first.w.door;
           body.scale.x = n;
@@ -1134,6 +1164,7 @@ export class MuseumView {
 
   /** plants stir, fountains play, masterpieces catch the light */
   private stepLife(dt: number) {
+    for (const c of this.cranes) { c.rotation.y = 0.5 + Math.sin(this.time * 0.35) * 0.9; this.shadowDirty = true; }
     for (const p of this.leafy) p.o.rotation.z = Math.sin(this.time * 1.3 + p.phase) * 0.022;
     this.glintIn -= dt;
     if (this.glintIn > 0) return;
@@ -1901,7 +1932,7 @@ export class MuseumView {
     // 2. a "to let" sign, or a room asking what it is for
     const signs = this.sec.children.filter(o => o.visible && (o.userData.rentLot || o.userData.askRoom));
     const sign = this.raycaster.intersectObjects(signs, false)[0]?.object.userData;
-    if (sign?.rentLot) { setUi({ modal: { type: 'rent', lotId: sign.rentLot as string } }); return; }
+    if (sign?.rentLot) { setUi({ modal: offerFor(sign.rentLot as string) }); return; }
     if (sign?.askRoom) {
       const id = sign.askRoom as string;
       setUi(s.rooms[id]?.purpose ? { focusRoom: id, panel: 'room', selected: null } : { focusRoom: id, modal: { type: 'purpose', roomId: id } });
@@ -1931,7 +1962,7 @@ export class MuseumView {
     // 5. the floor: focus (or offer to rent) the room under the pointer
     const roomId = this.roomUnder();
     if (roomId && roomId !== ui.focusRoom) { setUi({ focusRoom: roomId, selected: null }); return; }
-    if (!roomId && !ui.hang) { const lotId = this.lotUnder(); if (lotId) { setUi({ modal: { type: 'rent', lotId }, selected: null }); return; } }
+    if (!roomId && !ui.hang) { const lotId = this.lotUnder(); if (lotId) { setUi({ modal: offerFor(lotId), selected: null }); return; } }
     if (ui.selected) setUi({ selected: null });
   }
 

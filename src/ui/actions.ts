@@ -1,7 +1,9 @@
 /* what several screens need to do with a piece or a source of pieces */
 import { S, ui, setUi } from '../engine/store';
+import { hallsBuilt } from '../engine/wing';
+import { WING } from '../data/wing';
 import { building, needsStand, spotsForArt, stats } from '../engine/game';
-import { roomsIn } from '../engine/layout';
+import { lotTilesOf, roomAt, roomsIn } from '../engine/layout';
 import { DECOR_BY_ID } from '../data/decor';
 import type { DecorDef, Purpose } from '../data/types';
 import { art } from '../engine/econ';
@@ -60,4 +62,12 @@ export function enterPractice() {
   openPractice();
   const sec = building().sections[0].id;
   setUi({ sectionId: sec, focusRoom: roomsIn(sec)[0], panel: null, selected: null, placing: null, modal: null, build: null, draft: null, hang: false, links: false });
+}
+
+/** go and look at a hall that stands, or at the lawn */
+export function goToWing() {
+  const s = S(), sec = building().sections.find(x => x.id === WING);
+  if (!sec) return;
+  const first = hallsBuilt(s)[0], at = first ? lotTilesOf(first)[0] : null;
+  setUi({ sectionId: WING, focusRoom: at ? roomAt(sec, at.x, at.z) ?? '' : '', panel: null, selected: null, modal: first ? null : { type: 'hall', lotId: WING + '8' } });
 }

@@ -9,7 +9,8 @@
 import type { Artifact, GameState, Placement, Side } from '../data/types';
 import { ARTIFACT_BY_ID } from '../data/artifacts/index';
 import { DECOR_BY_ID, slotOffsets } from '../data/decor';
-import { CELL, alongX, roomGeo } from './layout';
+import { GLASS_REACH } from '../data/wing';
+import { CELL, alongX, hallOf, roomGeo } from './layout';
 import { CENTRE_NEEDS, CENTRE_TIMES, LINK_BONUS, linkIn, linkOf, pull } from './hang';
 import type { LinkKind } from './hang';
 
@@ -33,6 +34,8 @@ export interface RoomHang {
   n: number;
   ties: Tie[];
   centre: string | null;
+  /** the second centrepiece of a round hall */
+  also?: string;
   /** how many times over the centrepiece counts */
   times: number;
   each: Record<string, number>;
@@ -80,7 +83,7 @@ export function judgeRoom(s: GameState, roomId: string, change: Try = {}): RoomH
     const id = list[0].id, times = s.tired?.includes(id) ? TIRED_TIMES : DARK_TIMES;
     return { total: plain * times, plain, n: 1, ties: [], centre: id, times, each: { [id]: plain * times } };
   }
-  const most = way === 'salon' ? SALON_LINKS : MOST_LINKS;
+  const hall = hallOf(s, roomId), most = hall === 'round' ? 1 : way === 'salon' ? SALON_LINKS : MOST_LINKS;
   const each: Record<string, number> = {}, near: Record<string, number> = {};
   let plain = 0;
   for (const h of list) { each[h.id] = pull(h.a); plain += each[h.id]; near[h.id] = Infinity; }
@@ -90,7 +93,7 @@ export function judgeRoom(s: GameState, roomId: string, change: Try = {}): RoomH
     if (p.side && q.side === OTHER[p.side]) continue;              // back to back, or across the room
     const g = gap(p, q);
     near[p.id] = Math.min(near[p.id], g); near[q.id] = Math.min(near[q.id], g);
-    if (g > REACH + 1e-6) continue;
+    if (g > (hall === 'glass' && !p.side && !q.side ? GLASS_REACH : REACH) + 1e-6) continue;
     // on one wall, only the next one along: nobody speaks past a third
     if (sameWall(p, q) && p.at.row !== q.at.row) {
       // one above the other: they must overlap to speak
@@ -112,17 +115,14 @@ export function judgeRoom(s: GameState, roomId: string, change: Try = {}): RoomH
     ties.push({ a, b, kind, worth });
   }
   // the centrepiece: whichever draws most of those standing clear
-  let centre: string | null = null, times = CENTRE_TIMES;
+  let centre: string | null = null, also: string | undefined, times = CENTRE_TIMES;
   if (list.length >= CENTRE_NEEDS && way !== 'salon') {
-    let top = 0;
-    for (const h of list) {
-      if (near[h.id] <= REACH + 1e-6 || !roomBeside(roomId, h)) continue;
-      const t = s.tired?.includes(h.id) ? TIRED_TIMES : CENTRE_TIMES, v = pull(h.a) * t;
-      if (v > top) { top = v; centre = h.id; times = t; }
-    }
-    if (centre) each[centre] *= times;
+    const clear = list.filter(h => near[h.id] > REACH + 1e-6 && roomBeside(roomId, h))
+      .map(h => ({ id: h.id, t: s.tired?.includes(h.id) ? TIRED_TIMES : CENTRE_TIMES, v: pull(h.a) })).sort((a, b) => b.v * b.t - a.v * a.t);
+    if (clear[0]) { centre = clear[0].id; times = clear[0].t; each[centre] *= times; }
+    if (clear[1] && hall === 'round') { also = clear[1].id; each[also] *= clear[1].t; }
   }
-  return { total: Object.values(each).reduce((n, v) => n + v, 0), plain, n: list.length, ties, centre, times, each };
+  return { total: Object.values(each).reduce((n, v) => n + v, 0), plain, n: list.length, ties, centre, ...(also ? { also } : {}), times, each };
 }
 /** a picture jammed into a corner cannot be the centre of anything: a metre of wall must run on either side of it */
 function roomBeside(roomId: string, h: Hung): boolean {
@@ -131,6 +131,9 @@ function roomBeside(roomId: string, h: Hung): boolean {
   for (const v of [-CELL, -REACH, span, span + CELL]) if (!wallMap.has(ax ? `${x + v},${z},${h.side}` : `${x},${z + v},${h.side}`)) return false;
   return true;
 }
+
+/** the centrepieces of a room: none, one, or two in a round hall */
+export const centresOf = (h: RoomHang): string[] => [h.centre, h.also].filter((x): x is string => !!x);
 
 /** how well hung a room is: 1 when nothing speaks to anything, about 2 for a fine hang */
 export const strength = (h: RoomHang) => (h.plain ? h.total / h.plain : 1);

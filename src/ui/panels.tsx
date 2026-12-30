@@ -12,10 +12,10 @@ import {
 } from '../engine/game';
 import {
   art, artValue, pieceAppeal, isHome, rankings, themeCost, THEME_MATCH, WING_BONUS, DECOR_BONUS, AMENITY_BONUS,
-  STAR_CAP, CURATOR_BONUS, payOf, working, beat, rentedIds, SMALL_TEAM,
+  STAR_CAP, CURATOR_BONUS, payOf, working, beat, rentedIds, SMALL_TEAM, safeIn,
 } from '../engine/econ';
 import { getView } from '../three/view';
-import { roomGeo, roomName, roomSection, roomsIn, allLots, lotArea } from '../engine/layout';
+import { roomGeo, roomName, roomSection, roomsIn, allLots, lotArea, hallOf } from '../engine/layout';
 import { canGiveUp, canLease, giveUpLot, lotRent } from '../engine/build';
 import { PURPOSES } from '../data/rooms';
 import { rulesOf } from '../engine/scenario';
@@ -33,6 +33,10 @@ import { TECH_BY_ID, WAYS } from '../data/techniques';
 import { crewAt } from '../data/world';
 import { RoomHead, ServiceState } from './builder';
 import { ArtThumb, DecorThumb, RarityTag, StyleTag, Stars, Bar } from './common';
+import { HallNote, WingPlan } from './wing';
+import { sectionName } from '../engine/wing';
+import { centresOf } from '../engine/gallery';
+import { WING, isPlot } from '../data/wing';
 
 const TITLES: Record<string, string> = {
   collection: 'Collection', decor: 'Decorate', acquire: 'Get new art', museum: 'Museum', show: 'Shows', room: 'Room',
@@ -46,7 +50,7 @@ export function Panel() {
         <h2>{id === 'room' ? roomName(ui.focusRoom) : TITLES[id]}</h2>
         <button className="x" aria-label="Close" onClick={() => setUi({ panel: null })}>✕</button>
       </div>
-      <div className="panel-body">
+      <div className="panel-body" key={id}>
         {id === 'collection' && <Collection />}
         {id === 'decor' && <Decorate key={ui.focusRoom + s.rooms[ui.focusRoom]?.purpose} />}
         {id === 'acquire' && <Acquire key={ui.tab ?? ''} />}
@@ -256,8 +260,9 @@ function Finishes() {
       </div>
       <div>
         <h3>Walls</h3>
+        {hallOf(s, roomId) === 'glass' && <p className="small muted">All glass, in a Glass Hall.</p>}
         <div className="swatches">
-          {WALLS.map(f => {
+          {hallOf(s, roomId) !== 'glass' && WALLS.map(f => {
             const locked = s.level < f.levelReq, on = rs.wall === f.id;
             return (
               <button key={f.id} className={'swatch' + (on ? ' on' : '')} disabled={locked || on}
@@ -345,6 +350,7 @@ function RoomSettings() {
         <div><b className="big">{q.pieces}</b><div className="small muted">pieces</div></div>
       </div>
       <button className="btn wide" onClick={() => { getView()?.focus(roomId); if (window.innerWidth < 900) setUi({ panel: null }); }}>◎ Centre the camera here</button>
+      <HallNote roomId={roomId} />
       {q.pieces > 0 && (
         <div className={'note' + (q.stars >= q.cap ? '' : ' good')}>
           Best piece here: <b>{capName}</b>, so this room can reach <b>{q.cap}★</b>.
@@ -367,15 +373,15 @@ function RoomSettings() {
       </div>
       <div className="breakdown">
         <div><span>🧹 Cleanliness</span><b className={q.dirt > 0.4 ? 'bad-text' : ''}>{q.dirt < 0.15 ? 'Spotless' : q.dirt < 0.4 ? 'A bit grubby' : 'Dirty'}</b></div>
-        <div><span>🛡 Security</span><b className={q.security < 0.6 ? 'bad-text' : ''}>{q.security >= 1 ? 'Well watched' : q.security >= 0.6 ? 'Thinly watched' : 'Unwatched'}</b></div>
-        {q.pieces > 1 && <div><span>✨ Hanging</span><b className={q.hung > 1.005 ? 'good-text' : ''}>{q.hang.ties.length} link{q.hang.ties.length === 1 ? '' : 's'}{q.hang.centre ? ' · 👑' : ''} · {q.hung >= 1 ? '+' : '−'}{Math.abs(Math.round((q.hung - 1) * 100))}% appeal</b></div>}
+        <div><span>🛡 Security</span><b className={q.security < 0.6 ? 'bad-text' : ''}>{safeIn(s, roomId) ? 'Locked in the vault' : q.security >= 1 ? 'Well watched' : q.security >= 0.6 ? 'Thinly watched' : 'Unwatched'}</b></div>
+        {q.pieces > 1 && <div><span>✨ Hanging</span><b className={q.hung > 1.005 ? 'good-text' : ''}>{q.hang.ties.length} link{q.hang.ties.length === 1 ? '' : 's'}{centresOf(q.hang).length ? ' · ' + '👑'.repeat(centresOf(q.hang).length) : ''} · {q.hung >= 1 ? '+' : '−'}{Math.abs(Math.round((q.hung - 1) * 100))}% appeal</b></div>}
         {q.pieces > 0 && <div><span>💰 On show here</span><b>{fmt(q.value)}</b></div>}
         {q.curated && <div><span>🎓 Curated</span><b className="good-text">+{Math.round((CURATOR_BONUS - 1) * 100)}% appeal</b></div>}
         {here.length > 0 && <div><span>Assigned here</span><b>{here.map(m => m.name).join(', ')}</b></div>}
       </div>
       {WAYS.some(id => s.techs.includes(id)) && <><h3>How it hangs{rs.way ? `: ${TECH_BY_ID[rs.way].name}` : ''}</h3><WayPick roomId={roomId} /></>}
       {q.pieces > 1 && <button className={'toggle' + (ui.links ? ' on' : '')} onClick={() => { setUi({ links: !ui.links }); if (!ui.links) return; getView()?.focus(roomId); if (window.innerWidth < 900) setUi({ panel: null }); }}><i />Show what the pieces have in common</button>}
-      {q.watchNeed > 1.05 && (
+      {q.watchNeed > 1.05 && !safeIn(s, roomId) && (
         <div className={'note' + (q.security >= 1 ? ' good' : '')}>
           {q.security >= 1 ? 'Valuable pieces, and well enough guarded for them.'
             : `Art worth this much draws thieves: this room needs ${q.watchNeed.toFixed(1)}× the usual watching. Assign a guard to it, or add cameras and an alarm (Decorate → Walls).`}
@@ -385,7 +391,7 @@ function RoomSettings() {
       {more && (
         <div className="breakdown">
           <div><span>Art on show (rarity, theme, condition)</span><b>{Math.round(q.base)}</b></div>
-          <div><span>Hanging: {q.hang.ties.length} links{q.hang.centre ? ` and “${art(q.hang.centre).name}” as the centrepiece` : ', no centrepiece'}</span><b>×{q.hung.toFixed(2)}</b></div>
+          <div><span>Hanging: {q.hang.ties.length} links{q.hang.centre ? ` and ${centresOf(q.hang).map(id => `“${art(id).name}”`).join(' and ')} as the centrepiece${q.hang.also ? 's' : ''}` : ', no centrepiece'}</span><b>×{q.hung.toFixed(2)}</b></div>
           <div><span>Decoration bonus</span><b>+{Math.round(q.decor * DECOR_BONUS * 100)}%</b></div>
           <div><span>Amenities bonus</span><b>+{Math.round(q.amenity * AMENITY_BONUS * 100)}%</b></div>
           {q.led !== 1 && <div><span>On the guided route</span><b>×{q.led.toFixed(2)}</b></div>}
@@ -673,7 +679,7 @@ function Money() {
         <button className="link" onClick={() => setMore(!more)}>{more ? 'Hide' : 'Yesterday'}</button>
         {more && last && <div className="small muted">Day {last.day}: {last.visitors} visitors, {fmt(last.tickets + last.donations + last.shop)} taken at the door.</div>}
       </div>
-      <div className="small muted">Rent of {fmt(st.rent)} is due every Sunday night. Miss it three weeks running and you are evicted.</div>
+      <div className="small muted">Rent{Object.keys(s.wing.halls).length ? ', and the upkeep of your halls,' : ''} of {fmt(st.rent)} is due every Sunday night. Miss it three weeks running and you are evicted.</div>
     </div>
   );
 }
@@ -687,7 +693,7 @@ function Rooms() {
       <Route />
       {b.sections.map(sec => (
         <div key={sec.id}>
-          {b.sections.length > 1 && <h3>{sec.name}{st.wingThemes[sec.id] ? ` · ${STYLES[st.wingThemes[sec.id]!].name} ${sec.kind}` : ''}</h3>}
+          {b.sections.length > 1 && <h3>{sectionName(sec)}{st.wingThemes[sec.id] ? ` · ${STYLES[st.wingThemes[sec.id]!].name} ${sec.kind}` : ''}</h3>}
           <div className="list">
             {roomsIn(sec.id).map(id => {
               const r = s.rooms[id], q = st.rooms[id], def = r.purpose ? PURPOSES[r.purpose] : null;
@@ -708,7 +714,7 @@ function Rooms() {
               );
             })}
           </div>
-          <h3 className="spaces-head">Rented space</h3>
+          {sec.id === WING ? <WingPlan /> : <><h3 className="spaces-head">Rented space</h3>
           <div className="list">
             {sec.lots.map(l => {
               const mine = s.leased.includes(l.id), stuck = mine ? canGiveUp(l.id) : null;
@@ -723,7 +729,7 @@ function Rooms() {
                 </div>
               );
             })}
-          </div>
+          </div></>}
         </div>
       ))}
     </div>
@@ -737,14 +743,14 @@ function Locations() {
       {BUILDINGS.map(b => {
         const here = b.id === s.buildingId;
         const locked = s.level < b.levelReq;
-        const lots = allLots(b);
+        const lots = allLots(b).filter(l => !isPlot(l.id)), wing = lots.length < allLots(b).length;
         const area = lots.reduce((n, l) => n + lotArea(l.id), 0);
         return (
           <div key={b.id} className={'card' + (here ? ' on' : locked ? ' locked' : '')}>
             <div className="row gap8">
               <div className="grow">
                 <b>{b.name}</b>
-                <div className="small muted">{b.district} · {lots.length} space{lots.length === 1 ? '' : 's'} · {area} m²</div>
+                <div className="small muted">{b.district} · {lots.length} space{lots.length === 1 ? '' : 's'} · {area} m²{wing ? ' · room for a wing of your own' : ''}</div>
                 <div className="small">Street traffic ×{b.footfall} · from {fmt(lots[0].rent)}/wk</div>
               </div>
               {here ? <span className="tag">You are here</span>

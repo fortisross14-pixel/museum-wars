@@ -23,9 +23,12 @@ import { SCENARIO_BY_ID } from '../data/scenarios';
 import { scenarioOf, judge, currentStar, rulesOf } from './scenario';
 import {
   art, artValue, payOf, museumStats, isHome, SELL_RATE, loanFee, themeCost, rivalPrestige,
-  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell, galleries,
+  playerRank, nice, beat, hasDesk, working, rentedIds, SMALL_TEAM, mess, canSell, galleries, safeIn,
 } from './econ';
-import { roomGeo, roomAt, allLots, tkey, wkey, wallAt, CELL, roomName, roomsIn, replan, openLot, lotInfo, planFor, DX, DZ } from './layout';
+import { roomGeo, roomAt, allLots, tkey, wkey, wallAt, CELL, roomName, roomsIn, replan, openLot, lotInfo, planFor, hallOf, DX, DZ } from './layout';
+import { HALL_BY_ID, WING, isPlot } from '../data/wing';
+import { hallPrice, siteBusy, dealMorning, noRows, readWing, reopenWing, wingMorning } from './wing';
+import { centresOf } from './gallery';
 import { UPPER, dims, footprint, rowsOf, spanEdges, tidy } from './fit';
 export { dims, footprint, spanEdges };
 import { GOALS } from './goals';
@@ -103,7 +106,7 @@ export function blankState(name: string, buildingId = 'shop'): GameState {
     staffers: [],
     candidates: [],
     research: { points: 0, done: [] },
-    favour: 0, known: [], techs: [], bring: 0, route: [], rival: null, rivalNext: 0, tour: null,
+    favour: 0, known: [], techs: [], bring: 0, route: [], rival: null, rivalNext: 0, tour: null, wing: { name: '', halls: {} }, deal: null,
     layoutRev: LAYOUT_REV,
   };
   moveIn(s, buildingId);
@@ -216,6 +219,7 @@ function sanitize(p: Partial<GameState>): GameState {
   s.today = { ...emptyDay(s.day), ...(p.today && typeof p.today === 'object' ? p.today : {}) };
 
   // building, rented spaces and walls
+  Object.assign(s, readWing(p));
   if (!BUILDING_BY_ID[s.buildingId]) s.buildingId = 'shop';
   const b = BUILDING_BY_ID[s.buildingId], lots = allLots(b);
   const rev = num(p.layoutRev, 1);
@@ -239,7 +243,7 @@ function sanitize(p: Partial<GameState>): GameState {
     }
   } else {
     const saved = arr<string>(p.leased);
-    s.leased = lots.filter((l, i) => i === 0 || saved.includes(l.id)).map(l => l.id);
+    s.leased = lots.filter((l, i) => i === 0 || (saved.includes(l.id) && (!isPlot(l.id) || s.wing.halls[l.id]?.ready <= s.day))).map(l => l.id);
     for (const sec of b.sections) {
       const w = (p.walls && typeof p.walls === 'object' ? p.walls[sec.id] : null) ?? {};
       s.walls[sec.id] = Object.fromEntries(Object.entries(w).filter(([k, v]) => /^-?\d+(\.5)?,-?\d+(\.5)?,[NW]$/.test(k) && (v === 'w' || v === 'd'))
@@ -409,11 +413,12 @@ export function takeStarter(artId: string, last: boolean) {
 /* ============================================================
    CATALOGUE PICKING
    ============================================================ */
-function taken(): Set<string> {
+export function taken(): Set<string> {
   const s = S();
   const t = new Set(s.pieces.map(p => p.artId));
   for (const sale of s.sales) for (const l of sale.lots) t.add(l);
   for (const d of s.donations) t.add(d.artId);
+  if (s.deal) t.add(s.deal.artId);
   for (const c of [s.eventCard, ...s.cardQueue]) {
     if (c?.artId) t.add(c.artId);
     if (c?.show) t.add(c.show);
@@ -550,6 +555,8 @@ function endDay() {
     news('info', `Visitors say they would happily pay more. A fair ticket is now about ${fmt(fairTicket())}.`);
   }
   tourMorning();
+  wingMorning();
+  dealMorning();
   rollMarket(false);
   maybeEvent();
   showMorning();
@@ -586,7 +593,7 @@ function upkeep(finished: number) {
   // pieces on show wear slowly, faster in a dirty room
   const care = s.research.done.includes('conservation') ? 0.6 : 1;
   for (const p of s.pieces) {
-    if (!p.placement || !isHome(p, s.day)) continue;
+    if (!p.placement || !isHome(p, s.day) || safeIn(s, p.placement.roomId)) continue;
     p.cond = Math.max(15, (p.cond ?? 100) - 0.3 * (1 + (s.rooms[p.placement.roomId]?.dirt ?? 0)) * care * (packed(p.placement.roomId) ? 2 : 1));
   }
   // restorers work on the worst pieces first
@@ -604,7 +611,7 @@ function upkeep(finished: number) {
   staffDay(finished);
 
   // an under-watched room invites trouble
-  const shown = s.pieces.filter(p => p.placement && isHome(p, s.day) && !p.returnDay);
+  const shown = s.pieces.filter(p => p.placement && isHome(p, s.day) && !p.returnDay && !safeIn(s, p.placement.roomId));
   if (finished >= 8 && shown.length >= 4 && !s.eventCard) {
     const risk = (p: OwnedPiece) => 1 - (st.rooms[p.placement!.roomId]?.security ?? 1);
     const total = shown.reduce((n, p) => n + risk(p), 0);
@@ -931,7 +938,7 @@ function showMorning() {
 }
 function finishShow(w: Show) {
   const s = S(), v = judgeShow(s, w), n = Math.max(1, w.evenings), score = Math.round(w.marks / n), stars = starsAt(score), b = w.brief;
-  const centres = Object.values(v.hangs).flatMap(h => (h.centre ? [h.centre] : []));
+  const centres = Object.values(v.hangs).flatMap(centresOf);
   const star = centres.sort((x, y) => art(y).score - art(x).score)[0] ?? null;
   const money = Math.round(b.money * [0, 0.4, 0.7, 1][stars]), buzz = [-4, 6, 12, 20][stars];
   if (money) { s.money += money; s.today.other += money; }
@@ -964,7 +971,7 @@ function finishShow(w: Show) {
 /** each gallery hangs the way it did before the show */
 function waysBack(w: Show) {
   const s = S();
-  if (w.ways) for (const r of Object.values(s.rooms)) { const was = w.ways[r.id]; if (was) r.way = was; else if (r.way) { delete r.way; for (const p of s.pieces) if (p.placement?.roomId === r.id && p.placement.row) p.placement = null; } }
+  if (w.ways) for (const r of Object.values(s.rooms)) { const was = w.ways[r.id]; if (was && !(was === 'salon' && noRows(s, r.id))) r.way = was; else if (r.way) { delete r.way; for (const p of s.pieces) if (p.placement?.roomId === r.id && p.placement.row) p.placement = null; } }
 }
 /** the review has been read: keep the show up another week, send it on tour, or clear the way for the next */
 export function ackReview(then: 'hold' | 'back' | 'leave' | typeof TOURS[number]['id']) {
@@ -1078,7 +1085,7 @@ export function currentGoal() {
 export interface Tip {
   icon: string; text: string;
   /** where tapping it should take the player */
-  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish' | 'show' | 'learn';
+  go: 'auction' | 'donor' | 'dig' | 'stands' | 'collection' | 'level' | 'room' | 'money' | 'staff' | 'desk' | 'build' | 'purpose' | 'furnish' | 'show' | 'learn' | 'wing';
   roomId?: string; staffId?: number; decorId?: string;
 }
 /** is there free wall or a free stand for any of these? */
@@ -1122,6 +1129,9 @@ function findTip(): Tip | null {
   if (sale && s.pieces.length < 6) return { icon: '🔨', go: 'auction', text: `${HOUSE_BY_ID[sale.houseId].name} is open. Bid for a new piece.` };
   const lesson = learnable();
   if (lesson) return { icon: lesson.icon, go: 'learn', text: `You have the Insight for a new way to hang: ${lesson.name}.` };
+  if (building().sections.some(x => x.id === WING) && Object.keys(s.wing.halls).length < 9 && !siteBusy() && s.money > hallPrice(HALL_BY_ID.glass) * 1.3) {
+    return Object.keys(s.wing.halls).length ? { icon: '🏗️', go: 'wing', text: 'There is money for another hall in your wing.' } : { icon: '🏗️', go: 'wing', text: 'The lawn beside the palace is yours to build on. Start a wing of your own.' };
+  }
   const idle = s.staffers.find(m => ROLES[m.role].desk && !hasDesk(s, m));
   if (idle) {
     const desk = DECOR_BY_ID[ROLES[idle.role].desk!];
@@ -1249,7 +1259,8 @@ function damageOne(amount: number, roomId?: string): OwnedPiece | null {
 
 /* --- robbery ------------------------------------------------------------ */
 /** thieves go for what is worth most and watched least */
-function robberyTarget(shown: OwnedPiece[], st = stats()): OwnedPiece | null {
+function robberyTarget(all: OwnedPiece[], st = stats()): OwnedPiece | null {
+  const shown = all.filter(p => !p.placement || !safeIn(S(), p.placement.roomId));
   if (!shown.length) return null;
   const w = (p: OwnedPiece) => Math.pow(artValue(art(p.artId)), 0.35) * (0.15 + 1 - (st.rooms[p.placement!.roomId]?.security ?? 1));
   const total = shown.reduce((n, p) => n + w(p), 0);
@@ -1874,6 +1885,7 @@ function wallProblem(roomId: string, x: number, z: number, side: Side, span: num
   const occ = occupancy(roomId), edges = spanEdges(x, z, side, span), walls = edges.map(e => wallAt(roomId, e.x, e.z, side));
   if (walls.some(w => !w)) return 'The wall ends there';
   if (walls.some(w => w!.door)) return 'A doorway is there';
+  if (!def && hallOf(s, roomId) === 'glass') return 'Under glass, a picture would fade';
   if (row && room.way !== 'salon') return 'Only a salon hang has a second row';
   if (edges.some(e => rowsOf(!!def, row).some(r => occ.wall.has(wkey(e.x, e.z, side) + r)))) return 'Something hangs there';
   return null;
@@ -1922,7 +1934,7 @@ export function wallSpots(sectionId: string, span = 1, def?: DecorDef, up: Lifte
 function wallSpotsRaw(sectionId: string, span: number, def?: DecorDef, old = false): Spot[] {
   const out: Spot[] = [];
   for (const id of roomsIn(sectionId)) {
-    if (def ? !suits(id, def, old) : S().rooms[id].purpose !== 'exhibit') continue;
+    if (def ? !suits(id, def, old) : S().rooms[id].purpose !== 'exhibit' || hallOf(S(), id) === 'glass') continue;
     for (const w of roomGeo(id).walls) {
       if (w.door) continue;
       for (const row of def || S().rooms[id].way !== 'salon' ? [undefined] : [undefined, 1 as const])
@@ -1985,7 +1997,7 @@ function setPiece(artId: string, spot: Spot): boolean {
   if (spot.type === 'wall' && placementKind(a) === 'wall') {
     const span = wallSpan(a);
     const room = s.rooms[spot.roomId], row = spot.row && room?.way === 'salon' ? 1 : undefined;
-    if (room?.purpose === 'exhibit' && (!spot.row || row) && wallFits(spot.roomId, spot.x, spot.z, spot.side, span, rowsOf(false, row))) {
+    if (room?.purpose === 'exhibit' && hallOf(s, spot.roomId) !== 'glass' && (!spot.row || row) && wallFits(spot.roomId, spot.x, spot.z, spot.side, span, rowsOf(false, row))) {
       p.placement = { roomId: spot.roomId, kind: 'wall', x: spot.x, z: spot.z, side: spot.side, span, ...(row ? { row } : {}) };
       ok = true;
     }
@@ -2142,6 +2154,7 @@ export function setFinish(roomId: string, what: 'floor' | 'wall', id: string): b
   const s = S();
   const rs = s.rooms[roomId];
   const def = (what === 'floor' ? FLOOR_BY_ID : WALL_BY_ID)[id];
+  if (what === 'wall' && hallOf(s, roomId) === 'glass') return false;          // its walls are windows
   if (!rs || !def || rs[what] === id || s.level < def.levelReq) return false;
   if (!spend(Math.round(def.costPerTile * roomGeo(roomId).area))) return false;
   rs[what] = id;
@@ -2180,6 +2193,7 @@ export function moveBuilding(buildingId: string): boolean {
   earn(refund);
   for (const p of s.pieces) p.placement = null;
   moveIn(s, buildingId);
+  if (building().sections.some(x => x.id === WING)) reopenWing(s);
   for (const m of s.staffers) { m.rooms = []; m.at = undefined; }
   bump('moves');
   news('good', `Welcome to ${b.name}! Your pieces are in storage, ready to hang.`);

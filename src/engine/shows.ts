@@ -13,7 +13,7 @@ import { roomGeo } from './layout';
 import { CENTRE_NEEDS, linkOf, makerOf, opposed, yearOf } from './hang';
 import { RIVALS } from '../data/world';
 import type { LinkKind } from './hang';
-import { judgeRoom, routeSteps, strength } from './gallery';
+import { centresOf, judgeRoom, routeSteps, strength } from './gallery';
 import type { RoomHang, Try } from './gallery';
 
 export const SHOW_LEVEL = 2;
@@ -95,7 +95,7 @@ export function judgeShow(s: GameState, show: Pick<Show, 'brief' | 'rooms'>, cha
   /** a darkened room is full with one */
   const needs = (id: string) => (s.rooms[id].way === 'dark' ? 1 : ROOM_NEEDS), asked = rooms.reduce((v, id) => v + needs(id), 0) || ROOM_NEEDS;
   const all = Object.values(inRoom).flat(), n = all.length, ties = Object.values(hangs).flatMap(h => h.ties);
-  const centres = Object.values(hangs).flatMap(h => (h.centre ? [ARTIFACT_BY_ID[h.centre]] : []));
+  const centres = Object.values(hangs).flatMap(h => centresOf(h).map(id => ARTIFACT_BY_ID[id]));
   const part = (have: number, need: number): [string, number] => [`${Math.min(have, need)} of ${need}`, Math.min(1, have / need)];
   const look = (w: Want): [string, number] => {
     switch (w.type) {

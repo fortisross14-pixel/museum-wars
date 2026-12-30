@@ -6,7 +6,7 @@ import type { DecorDef, GameState, Placement, Side } from '../data/types';
 import { DECOR_BY_ID, fitsRoom } from '../data/decor';
 import { placementKind, wallSpan, floorSize } from '../data/styles';
 import { art } from './econ';
-import { CELL, alongX, roomAt, roomGeo, replan, sectionById, tkey, wkey, wallAt } from './layout';
+import { CELL, alongX, hallOf, roomAt, roomGeo, replan, sectionById, tkey, wkey, wallAt } from './layout';
 
 /** footprint in metres once turned */
 export function dims(def: DecorDef, rot = 0): [number, number] {
@@ -75,7 +75,7 @@ export function tidy(s: GameState, sectionOf: (roomId: string) => string | undef
     let ok = false;
     if (pl.kind === 'wall' && placementKind(a) === 'wall') {
       const room = home(pl);
-      ok = !!room && s.rooms[room].purpose === 'exhibit' && (!pl.row || s.rooms[room].way === 'salon') && wallOk(room, pl.x, pl.z, pl.side, wallSpan(a), rowsOf(false, pl.row));
+      ok = !!room && s.rooms[room].purpose === 'exhibit' && (!pl.row || s.rooms[room].way === 'salon') && hallOf(s, room) !== 'glass' && wallOk(room, pl.x, pl.z, pl.side, wallSpan(a), rowsOf(false, pl.row));
       if (ok) { pl.span = wallSpan(a); pl.roomId = room!; }
     } else if (pl.kind === 'slot' && placementKind(a) === 'slot') {
       const d = byUid.get(pl.uid!), def = d && DECOR_BY_ID[d.decorId], key = pl.uid + ':' + pl.slot;
@@ -101,6 +101,8 @@ export function reshape(s: GameState): Tidied & { born: string[] } {
       Object.assign(into, { name: g.room.name, named: g.room.named, purpose: g.room.purpose, theme: g.room.theme, floor: g.room.floor, wall: g.room.wall, lighting: g.room.lighting, way: g.room.way });
     }
   }
+  // a wall may have left a gallery wholly in a round or a glass hall, where there is no second row
+  for (const r of Object.values(s.rooms)) if (r.way === 'salon' && ['glass', 'round'].includes(hallOf(s, r.id) ?? '')) delete r.way;
   // a room cut out of another starts empty and undecided, unless there is something in it already
   for (const b of born) {
     const from = b.from ? s.rooms[b.from] : null, room = s.rooms[b.id];

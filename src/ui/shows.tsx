@@ -10,7 +10,7 @@ import {
   launchCost, setShowRoom, stats, setSpeed, spotsForArt, storePiece,
 } from '../engine/game';
 import { art, isHome } from '../engine/econ';
-import { judgeRoom } from '../engine/gallery';
+import { centresOf, judgeRoom } from '../engine/gallery';
 import { CENTRE_NEEDS, linkIn, pull, yearOf } from '../engine/hang';
 import { linkKey, NEW_LINK, PRICE, swapBrief } from '../engine/circuit';
 import { WAYS, TECH_BY_ID } from '../data/techniques';
@@ -18,7 +18,7 @@ import type { TourDef } from '../data/techniques';
 import type { Launch } from '../engine/game';
 import { DOORS, OPEN_DAYS, ROOM_NEEDS, SHOW_LEVEL, STARS_AT, gripe, judgeShow, missing, showDue, rivalName, starsAt, wantText } from '../engine/shows';
 import type { Door, ShowView } from '../engine/shows';
-import { roomGeo, roomName } from '../engine/layout';
+import { hallOf, roomGeo, roomName } from '../engine/layout';
 import { STYLES, TYPE_ICON, placementKind } from '../data/styles';
 import { getView } from '../three/view';
 import { trying } from '../three/cords';
@@ -59,14 +59,14 @@ export function HangChips({ id }: { id: string }) {
   const change = trying(), h = judgeRoom(s, at.roomId, change), now = judgeRoom(s, at.roomId);
   const way = s.rooms[at.roomId]?.way;
   if (way === 'dark') return <span className="hang-chips" aria-live="polite">{h.n > 1 ? <i style={{ background: '#ffb4a8' }}>🔦 Only one piece may be in here</i> : <i style={{ background: '#ffe9a8' }}>🔦 Alone in the dark ×{h.times}</i>}</span>;
-  const links = h.ties.filter(t => t.a === id || t.b === id), centre = h.centre === id;
-  const robs = !centre && now.centre && now.centre !== id && h.centre !== now.centre;
+  const links = h.ties.filter(t => t.a === id || t.b === id), centre = centresOf(h).includes(id), glass = hallOf(s, at.roomId) === 'glass';
+  const robs = !centre && centresOf(now).some(c => c !== id && !centresOf(h).includes(c));
   return (
     <span className="hang-chips" aria-live="polite">
       {centre && <i style={{ background: '#ffe9a8' }}>👑 Centrepiece ×{h.times}</i>}
       {links.map(t => <i key={t.a + t.b} style={{ background: LINK_LOOK[t.kind].color }}>{LINK_LOOK[t.kind].icon} {LINK_LOOK[t.kind].name} +{t.worth}{s.known.includes(linkKey(t.a, t.b, t.kind)) ? '' : <em>new +{NEW_LINK[t.kind]} 💡</em>}</i>)}
       {robs && <i style={{ background: '#ffb4a8' }}>👑 Crowds the centrepiece</i>}
-      {!centre && !links.length && !robs && <small>{way !== 'salon' && h.n < CENTRE_NEEDS && h.n > 1 ? `Nothing in common nearby. ${CENTRE_NEEDS - h.n} more up and one can be the centrepiece.` : 'Nothing in common with anything within a metre.'}</small>}
+      {!centre && !links.length && !robs && <small>{way !== 'salon' && h.n < CENTRE_NEEDS && h.n > 1 ? `Nothing in common nearby. ${CENTRE_NEEDS - h.n} more up and one can be the centrepiece.` : `Nothing in common with anything within ${glass ? 'two metres' : 'a metre'}.`}</small>}
     </span>
   );
 }

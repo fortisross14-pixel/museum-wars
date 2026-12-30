@@ -5,6 +5,7 @@
 import type { GameState, OwnedPiece, PlacedDecor, Placement, Purpose, RoomState, SectionDef } from '../data/types';
 import { PURPOSES } from '../data/rooms';
 import { DECOR_BY_ID, fitsRoom } from '../data/decor';
+import { isPlot } from '../data/wing';
 import { S, bumpLayout, toast, getLayoutVersion, setUi, ui, fx } from './store';
 import { building, spend, earn, bump, checkProgress, fmt } from './game';
 import { rulesOf } from './scenario';
@@ -14,7 +15,7 @@ import type { Tidied } from './fit';
 import {
   CELL, SX, SZ, OPP, SIDES, alongX, cellOf, tkey, ekey, edgeKind, reachable, closedAreas, roomAt, roomGeo, allLots, lotInfo, lotTilesOf, openLot, shutLot, lotAt, replan,
 } from './layout';
-import type { Edge, Tile } from './layout';
+import type { Edge } from './layout';
 
 /** what a stretch of wall costs: priced by the metre, built by the half */
 export const wallCost = (edges: number) => Math.round(building().wallCost * edges * CELL);
@@ -426,23 +427,26 @@ export const lotRent = (lotId: string) => Math.round(lotInfo(lotId).lot.rent * (
 export const daysToRent = () => 7 - ((S().day - 1) % 7);
 /** what a new space costs today: only the rest of this week, the full rent comes on rent night */
 export const leaseNow = (lotId: string) => nice(lotInfo(lotId).lot.rent * (rulesOf(S())?.rentMult ?? 1) * daysToRent() / 7);
-export function leaseLot(lotId: string): string | null {
-  const s = S();
-  if (!canLease(lotId)) { toast('bad', 'Rent the space next to it first.'); return null; }
-  if (!spend(leaseNow(lotId), 'rent')) return null;
-  const { section } = lotInfo(lotId), b = busyIn(s, section);
+/** a space becomes part of the museum, with a way through to its neighbours */
+export function takeOn(lotId: string) {
+  const s = S(), b = busyIn(s, lotInfo(lotId).section);
   openLot(s, lotId, e => !hung(b, e) && !stood(b, e));
-  const t = reshape(s);
-  tellTidied(t);
+  return reshape(s);
+}
+export function leaseLot(lotId: string): string | null {
+  if (!canLease(lotId) || isPlot(lotId)) { toast('bad', 'Rent the space next to it first.'); return null; }
+  if (!spend(leaseNow(lotId), 'rent')) return null;
+  tellTidied(takeOn(lotId));
   bumpLayout();
   checkProgress();
-  const at = lotTilesOf(lotId)[0];
+  const { section } = lotInfo(lotId), at = lotTilesOf(lotId)[0];
   return roomAt(section, at.x, at.z);
 }
 /** why a space cannot be given back to the landlord, or null when it can */
 export function canGiveUp(lotId: string): string | null {
   const s = S(), { section } = lotInfo(lotId);
   if (allLots(building())[0].id === lotId) return 'This space comes with the lease.';
+  if (isPlot(lotId)) return 'You built it: it is yours.';
   const b = busyIn(s, section);
   if (lotTilesOf(lotId).some(t => b.floor.has(tkey(t.x, t.z)) || SIDES.some(q => b.wall.has(t.x + ',' + t.z + ',' + q)))) return 'Empty it first.';
   const trial = { ...s, leased: s.leased.filter(id => id !== lotId) };
@@ -459,7 +463,4 @@ export function giveUpLot(lotId: string) {
   bumpLayout();
 }
 /** the spaces a room stands on */
-export const lotsUnder = (roomId: string): string[] => {
-  const g = roomGeo(roomId);
-  return [...new Set(g.tiles.map((t: Tile) => lotAt(g.section, t.x, t.z)!))];
-};
+export { lotsOf as lotsUnder } from './layout';

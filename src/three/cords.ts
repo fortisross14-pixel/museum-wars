@@ -9,7 +9,8 @@ import * as THREE from 'three';
 import type { Placement } from '../data/types';
 import { S, ui, fx, getLayoutVersion } from '../engine/store';
 import { alongX, roomGeo, roomSection } from '../engine/layout';
-import { judgeRoom, routeSteps } from '../engine/gallery';
+import { TIRED_TIMES, centresOf, judgeRoom, routeSteps } from '../engine/gallery';
+import { CENTRE_TIMES } from '../engine/hang';
 import type { Try } from '../engine/gallery';
 import { practice } from '../engine/practice';
 import { LINK_LOOK, cords, pill } from './chain';
@@ -90,14 +91,15 @@ export class Cords {
         }
         if (isNew) news++;
       }
-      const pc = h.centre && place(h.centre);
-      if (h.centre && pc) {
-        const name = 'crown' + h.centre, isNew = !held && !first && !this.had.has(name);
+      for (const c of centresOf(h)) {
+        const pc = place(c);
+        if (!pc) continue;
+        const name = 'crown' + c, isNew = !held && !first && !this.had.has(name);
         now.add(name);
         {
           // on a wall that is folded away it stands where the picture would be
-          const crown = pill(`👑 ×${h.times}`, '#ffe9a8', 0.4);
-          crown.position.copy(this.host.top(h.centre, pc));
+          const crown = pill(`👑 ×${c === h.centre ? h.times : S().tired.includes(c) ? TIRED_TIMES : CENTRE_TIMES}`, '#ffe9a8', 0.4);
+          crown.position.copy(this.host.top(c, pc));
           if (!this.host.seen(pc)) crown.position.y = 0.75;
           this.add(crown, isNew ? 0.18 + news * 0.13 : 0, isNew ? news + 2 : -1);
         }

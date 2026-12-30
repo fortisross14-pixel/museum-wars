@@ -12,11 +12,11 @@ import { sectionBounds, sectionEntry, DX, DZ } from '../engine/layout';
 import { grassTexture, pavingTexture, stoneTexture, roadTexture, roofTexture, houseTexture, softBlob, shade } from './textures';
 import type { Relief } from './textures';
 
-const PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+export const PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
 const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), eu = new THREE.Euler(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
 
 /** collects coloured shapes and merges them into one mesh */
-class Kit {
+export class Kit {
   private parts: THREE.BufferGeometry[] = [];
   add(geo: THREE.BufferGeometry, color: string, x: number, y: number, z: number, o: { rx?: number; ry?: number; rz?: number; s?: [number, number, number]; fade?: number } = {}): this {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
@@ -83,7 +83,7 @@ function carShapes() {
 }
 
 /** a flat textured rectangle, its texture laid out in world units so neighbours line up */
-function flat(w: number, d: number, tex: { map: THREE.Texture; span: number }, x: number, y: number, z: number): THREE.Mesh {
+export function flat(w: number, d: number, tex: { map: THREE.Texture; span: number }, x: number, y: number, z: number): THREE.Mesh {
   const g = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2);
   const p = g.attributes.position, uv = g.attributes.uv;
   for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) + x) / tex.span, -(p.getZ(i) + z) / tex.span);

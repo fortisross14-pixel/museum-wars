@@ -2,10 +2,10 @@
    GET ART — one page that answers "how do I get a new piece?",
    and a page for each way of doing it.
    ============================================================ */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PRICE, firstRefusal, rivalWants } from '../engine/circuit';
 import { S, ui, setUi } from '../engine/store';
-import { fmt, openSale, owned, donorOdds, startExpedition, acceptLoanRequest, declineLoanRequest } from '../engine/game';
+import { building, fmt, openSale, owned, donorOdds, startExpedition, acceptLoanRequest, declineLoanRequest } from '../engine/game';
 import { art, artValue, rentedIds } from '../engine/econ';
 import { rulesOf } from '../engine/scenario';
 import { roomName } from '../engine/layout';
@@ -14,8 +14,11 @@ import { HOUSES, HOUSE_BY_ID, SITES, SITE_BY_ID, DIG_TIERS, UNLOCK, DONOR_MOODS 
 import type { Artifact } from '../data/types';
 import { ArtThumb, RarityTag, StyleTag } from './common';
 import { Steps } from './lessons';
+import { PrivateSale } from './wing';
+import { hallsBuilt } from '../engine/wing';
+import { WING } from '../data/wing';
 
-type Way = 'auction' | 'donor' | 'dig' | 'loan';
+type Way = 'auction' | 'donor' | 'dig' | 'loan' | 'private';
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** how likely each rarity is, as one bar */
@@ -37,15 +40,18 @@ function Fits({ a }: { a: Artifact }) {
 
 export function Acquire() {
   const s = S();
-  const [way, setWay] = useState<Way | null>(() => (['auction', 'donor', 'dig', 'loan'].includes(ui.tab ?? '') ? ui.tab as Way : null));
+  const [way, setWay] = useState<Way | null>(() => (['auction', 'donor', 'dig', 'loan', 'private'].includes(ui.tab ?? '') ? ui.tab as Way : null));
+  const top = useRef<HTMLButtonElement>(null);
+  useEffect(() => { top.current?.closest('.panel-body')?.scrollTo(0, 0); }, [way]);
   if (way) {
     return (
       <>
-        <button className="link back" onClick={() => setWay(null)}>‹ All ways to get art</button>
+        <button ref={top} className="link back" onClick={() => setWay(null)}>‹ All ways to get art</button>
         {way === 'auction' && <Auctions />}
         {way === 'donor' && <Donors />}
         {way === 'dig' && <Digs />}
         {way === 'loan' && <Loans />}
+        {way === 'private' && <PrivateSale />}
       </>
     );
   }
@@ -65,6 +71,8 @@ export function Acquire() {
     { id: 'dig', ico: '⛏️', name: 'Expeditions', line: 'Pick the style you want, then dig for it.',
       status: s.level < UNLOCK.expeditions ? `Level ${UNLOCK.expeditions}` : ready ? 'Ready to dig' : out ? `${plural(out.returnDay - s.day, 'day')} out` : 'Send a team',
       tone: s.level < UNLOCK.expeditions ? 'lock' : ready ? 'now' : 'wait', odds: (digs[digs.length - 1] ?? DIG_TIERS[0]).weights },
+    ...(building().sections.some(x => x.id === WING) ? [{ id: 'private' as const, ico: '🖋️', name: 'Private sale', line: hallsBuilt(s).length ? 'Name any great work and pay its owner.' : 'Name any great work. Opens with the first hall of your own wing.',
+      status: !hallsBuilt(s).length ? 'Build a hall' : s.deal ? `${plural(Math.max(1, s.deal.day - s.day), 'day')} away` : 'Any time', tone: !hallsBuilt(s).length ? 'lock' as const : s.deal ? 'wait' as const : 'now' as const }] : []),
   ];
   const lead = ready ? { ico: '⛏️', text: `The ${SITE_BY_ID[ready.siteId].name} team is ready`, act: 'Dig', go: () => setUi({ modal: { type: 'dig', expId: ready.id }, panel: null, selected: null }) }
     : s.donations[0] ? { ico: '☕', text: `${s.donations[0].donor} is at the door`, act: 'Meet', go: () => setUi({ modal: { type: 'charm', offerId: s.donations[0].id }, panel: null, selected: null }) }

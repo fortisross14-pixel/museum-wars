@@ -32,7 +32,9 @@ export type Objective =
   /** things done since the scenario began */
   | { type: 'tally'; what: 'auctionsWon' | 'donors' | 'relics' | 'loansOut' | 'outdone'; count: number }
   /** shows put on here that earned at least so many stars */
-  | { type: 'shows'; count: number; stars: number };
+  | { type: 'shows'; count: number; stars: number }
+  /** halls standing in a wing of your own */
+  | { type: 'halls'; count: number };
 
 export interface StartPieces { count: number; weights: number[]; style?: StyleId; }
 
@@ -334,6 +336,7 @@ export const SCENARIOS: ScenarioDef[] = [
           { type: 'wingTheme', rooms: 4 },
           { type: 'beat', rivalId: 'n4' },
           { type: 'shows', count: 3, stars: 3 },
+          { type: 'halls', count: 1 },
         ],
         done: 'On the wall of the Grand Hall hangs a small brass plate: "For Odile, who always said so."',
         reward: { money: 25000000 } },

@@ -8,6 +8,11 @@
    BOTH of them.
    ============================================================ */
 import type { BuildingDef, LotDef, Side, DoorDef } from './types';
+import { WING } from './wing';
+
+/** the nine plots of a wing of one's own, three by three, each ten metres square */
+const PLOTS = [[0, 2, 'South-west'], [1, 2, 'Gate'], [2, 2, 'South-east'], [0, 1, 'West'], [1, 1, 'Heart'], [2, 1, 'East'], [0, 0, 'North-west'], [1, 0, 'North'], [2, 0, 'North-east']] as const;
+const plotId = (c: number, r: number) => `${WING}${r * 3 + c + 1}`;
 
 const OPP: Record<Side, Side> = { N: 'S', S: 'N', E: 'W', W: 'E' };
 const DX: Record<Side, number> = { N: 0, S: 0, E: 1, W: -1 };
@@ -221,6 +226,16 @@ export const BUILDINGS: BuildingDef[] = [
           ['pl-u1', 8, 4, 'N', 'pl-u3'],
           ['pl-u1', 13, 4, 'N', 'pl-u4'],
         ]),
+      },
+      {
+        // bought and built, not rented: `rent` is what a hall costs to keep up
+        id: WING, name: 'Your Wing', kind: 'wing',
+        lots: lots(
+          PLOTS.map(([c, r, name]) => ({ id: plotId(c, r), name: `${name} Plot`, rent: 180000, rects: [{ x: c * 5, z: r * 5, w: 5, d: 5 }], ...(c === 1 && r === 2 ? { entry: [7, 14, 'S'] as [number, number, Side] } : {}) })),
+          PLOTS.flatMap(([c, r]) => [
+            ...(c < 2 ? [[plotId(c, r), c * 5 + 4, r * 5 + 2, 'E', plotId(c + 1, r)] as [string, number, number, Side, string]] : []),
+            ...(r > 0 ? [[plotId(c, r), c * 5 + 2, r * 5, 'N', plotId(c, r - 1)] as [string, number, number, Side, string]] : []),
+          ])),
       },
     ],
   },

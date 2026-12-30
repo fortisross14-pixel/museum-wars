@@ -17,7 +17,8 @@ import { DARK_AREA, ROUTE_MOST, judgeRoom, starOf } from './gallery';
 import { linkOf, makerOf, pull } from './hang';
 import type { LinkKind } from './hang';
 import { ownBrief, rivalName, sought } from './shows';
-import { roomGeo, roomName } from './layout';
+import { hallOf, roomGeo, roomName } from './layout';
+import { noRows } from './wing';
 import { art, artValue, isHome, nice, rankings } from './econ';
 import { atLeastShows, director, rememberTechnique } from './director';
 import { rulesOf } from './scenario';
@@ -175,6 +176,7 @@ export function wayBlock(roomId: string, way: Way): string | null {
   const r = S().rooms[roomId];
   if (r?.purpose !== 'exhibit') return 'Only a gallery can be hung';
   if (!knows(way)) return `Learn ${TECH_BY_ID[way].name} first`;
+  if (way === 'salon' && noRows(S(), roomId)) return hallOf(S(), roomId) === 'glass' ? 'No pictures under glass' : 'Not in a round hall';
   if (way !== 'dark') return null;
   if (roomGeo(roomId).area < DARK_AREA) return `Needs ${DARK_AREA} m² of floor`;
   return Object.values(S().rooms).some(q => q.purpose === 'exhibit' && q.id !== roomId) ? null : 'Needs a second gallery, for everything else';

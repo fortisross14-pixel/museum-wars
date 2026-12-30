@@ -43,6 +43,9 @@ import { EventScene } from './eventscene';
 import { Num, Letters, Words } from './motion';
 import { putOnShow, furnish, toGallery, roomFor, placeFor, startBuild, enterPractice } from './actions';
 import { BuildBar, PurposeModal, RentModal } from './builder';
+import { HallModal } from './wing';
+import { goToWing } from './actions';
+import { sectionName } from '../engine/wing';
 import { sfx, unlockAudio, isMuted, setMuted } from './sfx';
 import { installState, onInstallChange, promptInstall } from './install';
 
@@ -70,7 +73,7 @@ export default function App() {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
       if (e.key === 'Escape') {
         const m = ui.modal;
-        if (m && (m.type === 'rent' || m.type === 'purpose' || m.type === 'move' || m.type === 'settings' || m.type === 'level' || m.type === 'needStand')) setUi({ modal: null });
+        if (m && (m.type === 'rent' || m.type === 'hall' || m.type === 'purpose' || m.type === 'move' || m.type === 'settings' || m.type === 'level' || m.type === 'needStand')) setUi({ modal: null });
         else if (m?.type === 'opening' || (!m && openingWaits())) putOff();
         else if (!m && ui.hang) setUi(ui.placing ? { placing: null } : { hang: false });
         else if (!m && ui.build) setUi({ build: null, plan: null, draft: null });
@@ -454,7 +457,7 @@ function SideInfo() {
       {b.sections.map(sec => (
         <button key={sec.id} className={ui.sectionId === sec.id ? 'on' : ''}
           onClick={() => setUi({ sectionId: sec.id, focusRoom: roomsIn(sec.id)[0] ?? '', selected: null })}>
-          {sec.name}
+          {sectionName(sec)}
         </button>
       ))}
     </div>
@@ -523,6 +526,7 @@ function followTip(tip: Tip) {
   else if (tip.go === 'purpose' && tip.roomId) setUi({ ...base, focusRoom: tip.roomId, sectionId: S().rooms[tip.roomId].section, modal: { type: 'purpose', roomId: tip.roomId } });
   else if (tip.go === 'furnish' && tip.roomId) furnish(tip.roomId);
   else if (tip.go === 'auction' || tip.go === 'donor' || tip.go === 'dig') setUi({ ...base, panel: 'acquire', tab: tip.go });
+  else if (tip.go === 'wing') goToWing();
   else if (tip.go === 'learn') setUi({ ...base, panel: 'museum', tab: 'research' });
   else if (tip.go === 'show') setUi({ ...base, panel: 'show' });
   else if (tip.go === 'collection') setUi({ ...base, panel: 'collection' });
@@ -1052,6 +1056,7 @@ function Modals() {
   if (m?.type === 'opening' || (!m && openingWaits())) return <Opening close={putOff} />;
   if (!m) return null;
   if (m.type === 'rent') return <RentModal lotId={m.lotId} close={close} />;
+  if (m.type === 'hall') return <HallModal key={m.lotId} lotId={m.lotId} close={close} />;
   if (m.type === 'purpose') return <PurposeModal key={m.roomId} roomId={m.roomId} plan={m.plan} close={close} />;
   if (m.type === 'move') {
     const b = BUILDING_BY_ID[m.buildingId];

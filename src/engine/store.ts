@@ -183,6 +183,8 @@ export type RevealHow = 'auction' | 'gift' | 'loan' | 'dig' | 'event';
 export type Modal =
   | null
   | { type: 'rent'; lotId: string }
+  /** a plot of your own wing: what to build on it */
+  | { type: 'hall'; lotId: string }
   /** what is this room for? */
   | { type: 'purpose'; roomId: string; plan?: Purpose }
   | { type: 'auction'; saleId: number }

@@ -12,6 +12,8 @@
    ============================================================ */
 import type { BuildingDef, DoorDef, GameState, LotDef, RoomState, SectionDef, Side } from '../data/types';
 import { BUILDINGS, BUILDING_BY_ID, PRACTICE_ROOM } from '../data/buildings';
+import { WING } from '../data/wing';
+import type { HallId } from '../data/wing';
 
 export const SIDES: Side[] = ['N', 'E', 'S', 'W'];
 export const DX: Record<Side, number> = { N: 0, S: 0, E: 1, W: -1 };
@@ -266,6 +268,20 @@ export const roomSection = (roomId: string): SectionDef => roomGeo(roomId).secti
 export const roomsIn = (sectionId: string): string[] =>
   plan.for ? Object.keys(plan.for.rooms).filter(id => plan.for!.rooms[id].section === sectionId) : [];
 export const sectionById = (id: string): SectionDef | undefined => sectionIndex.get(id);
+/** the rented spaces a room stands on */
+const under = new WeakMap<Geo, string[]>();
+export function lotsOf(roomId: string): string[] {
+  const g = roomGeo(roomId);
+  let out = under.get(g);
+  if (!out) under.set(g, out = [...new Set(g.tiles.map(t => lotAt(g.section, t.x, t.z)!))]);
+  return out;
+}
+/** the kind of hall a gallery is, if it lies wholly in halls of one kind in your own wing */
+export function hallOf(s: GameState, roomId: string): HallId | null {
+  if (s.rooms[roomId]?.section !== WING) return null;
+  const kinds = lotsOf(roomId).map(id => s.wing.halls[id]?.kind);
+  return kinds.length && kinds.every(k => k === kinds[0]) ? kinds[0] ?? null : null;
+}
 /** which room owns the cell, if any */
 export const roomAt = (section: SectionDef, x: number, z: number): string | null => plan.roomOf.get(section.id)?.get(tkey(x, z)) ?? null;
 /** the edge of a rented room at that cell and side, if something stands there */

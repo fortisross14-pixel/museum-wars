@@ -11,7 +11,8 @@ import { crewAt, levelFor, RIVALS, UNLOCK, LEVEL_REQS, ROLES } from '../data/wor
 import type { LevelReq } from '../data/world';
 import { floorSize, rarityIndex } from '../data/styles';
 import { SCENARIO_BY_ID } from '../data/scenarios';
-import { roomGeo, roomsIn, lotInfo } from './layout';
+import { hallOf, roomGeo, roomsIn, lotInfo } from './layout';
+import { VAULT_DRAW } from '../data/wing';
 import { hangFactor, judgeRoom, routeLift } from './gallery';
 import type { RoomHang } from './gallery';
 import { rivalOpen, rivalPull, showCrowd } from './shows';
@@ -192,8 +193,9 @@ export function roomStats(s: GameState, roomId: string, wing = 1, leasedTiles = 
   const amenity = 0.3 * comfort + 0.2 * hygiene + 0.3 * clean + 0.2 * space;
 
   // one piece alone in the dark fills the room by itself
+  const vault = rs.purpose === 'exhibit' && hallOf(s, roomId) === 'vault';
   const hang = judgeRoom(s, roomId), alone = rs.way === 'dark' && pieces === 1, hung = alone ? hang.times : hangFactor(hang);
-  const appeal = base * (1 + DECOR_BONUS * decor + AMENITY_BONUS * amenity) * wing * hung;
+  const appeal = base * (1 + DECOR_BONUS * decor + AMENITY_BONUS * amenity) * wing * hung * (vault ? VAULT_DRAW : 1);
   const wanted = unitsWanted(tiles);
   const artStars = alone ? 3 : 3 * Math.min(1, units / wanted);
   const bonusStars = Math.min(artStars, decor + amenity);
@@ -342,6 +344,9 @@ export function reqMet(s: GameState, r: LevelReq, rooms: Record<string, RoomStat
   return true;
 }
 
+/** nothing in a vault is ever stolen, spoiled or worn */
+export const safeIn = (s: GameState, roomId: string) => hallOf(s, roomId) === 'vault';
+
 export function computeStats(s: GameState): MuseumStats {
   const b = BUILDING_BY_ID[s.buildingId];
   const sc = s.mode === 'scenario' && s.scenarioId ? SCENARIO_BY_ID[s.scenarioId] : undefined;
@@ -408,7 +413,7 @@ export function computeStats(s: GameState): MuseumStats {
   }
   let security = 0, dirt = 0;
   for (const id of ids) {
-    rooms[id].security = Math.min(1, watch[id] / rooms[id].watchNeed);
+    rooms[id].security = safeIn(s, id) ? 1 : Math.min(1, watch[id] / rooms[id].watchNeed);
     security += rooms[id].security * share[id];
     dirt += rooms[id].dirt * share[id];
   }

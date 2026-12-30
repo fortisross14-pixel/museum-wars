@@ -94,6 +94,7 @@ export function objectiveText(o: Objective): string {
       ? `Give ${o.wings} floors or wings (${o.rooms}+ galleries each) a theme of their own`
       : `Give a whole floor or wing (${o.rooms}+ galleries) one theme`;
     case 'tally': return `${TALLY[o.what][0]} ${o.count} ${TALLY[o.what][1]}${o.count > 1 ? 's' : ''}`;
+    case 'halls': return o.count > 1 ? `Open ${o.count} halls in a wing of your own` : 'Open a hall in a wing of your own';
     case 'shows': return `Put on ${o.count > 1 ? `${o.count} shows` : 'a show'} worth ${o.stars}★${o.stars < 3 ? ' or more' : ''}`;
   }
 }
@@ -153,6 +154,7 @@ function judgeRaw(o: Objective, s: GameState, st: MuseumStats): { progress: numb
         now: Math.round(st.prestige).toLocaleString('en-US') + (rival ? ' / ' + rival.prestige.toLocaleString('en-US') : ''),
       };
     }
+    case 'halls': return ratio(Object.values(s.wing.halls).filter(h => h.ready <= s.day).length, o.count);
     case 'wingTheme': {
       const b = BUILDING_BY_ID[s.buildingId];
       const need = o.wings ?? 1;

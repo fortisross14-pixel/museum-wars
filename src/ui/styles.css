@@ -704,7 +704,7 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
 /* everyone in one row, however many came */
 .bidders { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .bidder { min-width: 0 !important; text-align: center; justify-content: space-between; }
-.grid.sites { display: grid; }
+.grid.sites, .grid.themes { display: grid; }
 
 /* the dock steps aside for an open panel */
 @media (min-width: 901px) and (max-width: 1300px) { .app:has(.panel) .dock { left: calc((100vw - 410px) / 2); } .dock { transition: left .2s; } .app:has(.panel) .dock button { min-width: 0; padding: 7px 10px; } }
@@ -926,3 +926,22 @@ h2.level-up { font-size: 38px; letter-spacing: .04em; line-height: 1; color: var
 .hang-crowd { justify-self: center; font-size: 13px; font-weight: 600; background: var(--paper); border-radius: 11px; padding: 3px 11px; box-shadow: 0 2px 8px rgba(40, 35, 60, .14); }
 .route-step small { display: block; color: var(--ink-soft); font-size: 12px; } .route-step b { flex: none; text-align: right; }
 @media (max-width: 480px) { .purse > span { padding: 6px 10px; gap: 6px; font-size: 13.5px; } .pips i { width: 8px; height: 8px; } .pips i.on { box-shadow: 0 0 0 1.5px #ffe3b0; } }
+
+/* --- your own wing --- */
+.halls { display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.hall { display: flex; gap: 10px; align-items: center; text-align: left; width: 100%; padding: 10px 12px; border: 2px solid var(--line); border-radius: 14px; background: #fff; transition: border-color .12s, transform .12s; }
+.hall:active { transform: scale(.985); }
+.hall.on { border-color: var(--gold); background: #fff8e6; }
+.hall small { display: block; line-height: 1.35; margin-top: 2px; }
+.hall-ico { flex: none; font-size: 26px; width: 34px; text-align: center; }
+.hall-price { flex: none; font-size: 16px; }
+.wing-name { width: 100%; font: inherit; font-weight: 800; font-size: 16px; padding: 9px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
+.wing-plan { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px; border-radius: 14px; background: #a9c98b; }
+.plot { min-height: 62px; border-radius: 8px; border: 1.5px dashed rgba(255,255,255,.45); display: flex; flex-direction: column; align-items: center; justify-content: center; color: #2c4420; }
+.plot span { font-size: 22px; line-height: 1.15; } .plot small { font-weight: 800; font-size: 11.5px; }
+.plot.open { background: #dff0cf; border: 2px solid #3f7a35; }
+.plot.built { background: var(--paper); border: 2px solid var(--gold); color: var(--ink); }
+.plot.busy { background: #ffe3b0; border: 2px solid #c98d22; }
+.way-private { background: #ece3ff; }
+.pick { font: inherit; font-weight: 700; font-size: 13px; padding: 8px 10px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; color: var(--ink); min-height: 44px; }
+.lot-price .worth { display: block; }
